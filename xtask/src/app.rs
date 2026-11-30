@@ -18,6 +18,20 @@ pub const NAME: &str = "Bios";
 /// The same id the window gives the system (`APP_ID` in `apps/bios`).
 pub const BUNDLE_ID: &str = "com.wraae.bios.native";
 
+/// The bundle's icon, `Contents/Resources/AppIcon.icns`, named in `Info.plist` without `.icns`.
+#[cfg(any(target_os = "macos", test))]
+pub const ICON: &str = "AppIcon";
+/// Where the icon is kept at each size, drawn from the Bios mark (`bios_ui::mark::icon`).
+#[cfg(any(target_os = "macos", test))]
+pub const ICON_DIR: &str = "crates/bios-ui/assets/icon";
+
+/// The files of a macOS `.iconset` and the size of picture each one is: every point size at one
+/// and at two pixels per point.
+#[cfg(any(target_os = "macos", test))]
+pub fn iconset() -> Vec<(String, usize)> {
+    [16, 32, 128, 256, 512].into_iter().flat_map(|pt| [(format!("icon_{pt}x{pt}.png"), pt), (format!("icon_{pt}x{pt}@2x.png"), pt * 2)]).collect()
+}
+
 /// The bundle's `Info.plist` for a version such as `0.1.0`. There is no bundle off macOS, so the
 /// function is not compiled there; its test still is.
 #[cfg(any(target_os = "macos", test))]
@@ -35,6 +49,8 @@ pub fn info_plist(version: &str) -> String {
   <string>{NAME}</string>
   <key>CFBundleExecutable</key>
   <string>bios</string>
+  <key>CFBundleIconFile</key>
+  <string>{ICON}</string>
   <key>CFBundleIdentifier</key>
   <string>{BUNDLE_ID}</string>
   <key>CFBundleInfoDictionaryVersion</key>
@@ -128,6 +144,7 @@ fn place(root: &Path, release: &Path, version: &str) -> Result<PathBuf, String> 
     }
     std::fs::write(contents.join("Info.plist"), info_plist(version)).map_err(|e| io("writing", &contents.join("Info.plist"), e))?;
     std::fs::write(contents.join("PkgInfo"), "APPL????").map_err(|e| io("writing", &contents.join("PkgInfo"), e))?;
+    write_icns(root, &contents.join("Resources"))?;
 
     // An ad-hoc signature covers the bundle as a whole, which is what lets it run where it was
     // built. Without one the binary's own linker signature still does; so a failure is said, not fatal.
@@ -136,6 +153,32 @@ fn place(root: &Path, release: &Path, version: &str) -> Result<PathBuf, String> 
         _ => eprintln!("app: the bundle was not signed (codesign failed); it will still run on this machine"),
     }
     Ok(bundle)
+}
+
+/// `Resources/AppIcon.icns`, made by the system's `iconutil` from the kept icon pictures. Without
+/// it Finder and the Dock show a blank application until the window sets its own icon.
+#[cfg(target_os = "macos")]
+fn write_icns(root: &Path, resources: &Path) -> Result<(), String> {
+    use std::process::Command;
+
+    let set = root.join("dist").join(format!("{ICON}.iconset"));
+    if set.exists() {
+        std::fs::remove_dir_all(&set).map_err(|e| io("replacing", &set, e))?;
+    }
+    std::fs::create_dir_all(&set).map_err(|e| io("making", &set, e))?;
+    std::fs::create_dir_all(resources).map_err(|e| io("making", resources, e))?;
+    for (name, px) in iconset() {
+        let from = root.join(ICON_DIR).join(format!("icon_{px}.png"));
+        std::fs::copy(&from, set.join(name)).map_err(|e| io("copying", &from, e))?;
+    }
+    let icns = resources.join(format!("{ICON}.icns"));
+    let status = Command::new("iconutil").args(["--convert", "icns", "--output"]).arg(&icns).arg(&set).status();
+    let _ = std::fs::remove_dir_all(&set);
+    match status {
+        Ok(status) if status.success() => Ok(()),
+        Ok(status) => Err(format!("iconutil could not make {} ({status})", icns.display())),
+        Err(e) => Err(format!("iconutil could not start: {e}")),
+    }
 }
 
 /// `dist/bios/` with the two programs in it. See this file's note on why the name is `bios`.
@@ -165,7 +208,7 @@ fn place(_root: &Path, _release: &Path, _version: &str) -> Result<PathBuf, Strin
 
 #[cfg(test)]
 mod tests {
-    use super::{info_plist, workspace_version};
+    use super::{ICON_DIR, iconset, info_plist, workspace_version};
 
     #[test]
     fn the_version_comes_from_the_workspace_table_and_no_other() {
@@ -180,5 +223,17 @@ mod tests {
         assert!(plist.contains("<key>CFBundleExecutable</key>\n  <string>bios</string>"));
         assert_eq!(plist.matches("<string>0.3.1</string>").count(), 2);
         assert!(plist.contains("<string>com.wraae.bios.native</string>"));
+        assert!(plist.contains("<key>CFBundleIconFile</key>\n  <string>AppIcon</string>"));
+    }
+
+    #[test]
+    fn every_picture_the_iconset_asks_for_is_kept() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+        let set = iconset();
+        assert_eq!(set.len(), 10);
+        assert!(set.contains(&("icon_512x512@2x.png".to_string(), 1024)));
+        for (name, px) in set {
+            assert!(root.join(ICON_DIR).join(format!("icon_{px}.png")).is_file(), "{name} needs icon_{px}.png");
+        }
     }
 }

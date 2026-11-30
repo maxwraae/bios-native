@@ -24,6 +24,8 @@ chrono = { workspace = true }
 flate2 = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
+# Sending a problem report to usebios.bio (MIT OR Apache-2.0, already in the tree for sharing).
+ureq = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]

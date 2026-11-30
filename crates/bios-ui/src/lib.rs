@@ -36,6 +36,7 @@ pub mod primitives;
 pub mod projects_home;
 pub mod quick_open;
 pub mod rail_menu;
+pub mod report_sheet;
 pub mod row_menu;
 pub mod rows;
 pub mod selection_readout;

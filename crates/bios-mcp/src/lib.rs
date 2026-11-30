@@ -45,7 +45,8 @@ How to work here:
 - Do the DNA maths with these tools, never in your head and never with an outside script or library. Melting temperature and GC (sequence_stats), translation, open reading frames, restriction sites and digests, primer design and checking, PCR, Gibson and type IIS assembly, comparing two plasmids, quantities to weigh out: they are all here, and their answers are checked against recorded reference answers. Melting temperature is the nearest-neighbour estimate (SantaLucia 1998, 250 nM strands, 50 mM Na+) everywhere in Bios, so a figure you arrive at another way will disagree with what the person sees in the window. If a tool you need seems to be missing, say so and ask; do not put your own calculation in its place.
 - Use the sequence tools (insert_sequence, delete_range, replace_range) to change bases: features follow their bases, and the result says which moved, shrank or were removed. Tell the person about any feature that was trimmed or removed.
 - There is one copy of each plasmid. To start a variant use duplicate_plasmid, which records what it was made from. Never make copies by other means.
-- Everything you change is recorded as your work in plasmid_history, and any version can be brought back with restore_version. Say what you changed so the person can check it.";
+- Everything you change is recorded as your work in plasmid_history, and any version can be brought back with restore_version. Say what you changed so the person can check it.
+- When a Bios tool fails or answers in a way that looks wrong, say so, and offer to tell the people who make Bios with report_problem: show the person what you will send, and send it only once they agree.";
 
 /// The engine's commands as MCP tools, for one caller in one project, in a folder of projects, or
 /// in the folders the person has opened in Bios.

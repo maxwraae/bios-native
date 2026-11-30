@@ -20,6 +20,7 @@ mod picture;
 mod primers;
 mod quantities;
 mod read;
+mod report;
 mod sequence;
 mod share;
 mod show;
@@ -61,6 +62,7 @@ pub static ALL: &[&[CommandSpec]] = &[
     share::COMMANDS,
     verify::COMMANDS,
     update::COMMANDS,
+    report::COMMANDS,
 ];
 
 pub(crate) const PLASMID: Param = Param {
@@ -135,5 +137,5 @@ pub(crate) fn feature_summary(construct: &Construct, index: usize, f: &Feature) 
 
 /// Whether the command acts on Bios itself rather than on a project.
 pub(crate) fn is_app_wide(name: &str) -> bool {
-    update::COMMANDS.iter().chain(window::COMMANDS).any(|c| c.name == name)
+    update::COMMANDS.iter().chain(window::COMMANDS).chain(report::COMMANDS).any(|c| c.name == name)
 }

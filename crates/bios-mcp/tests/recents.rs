@@ -184,6 +184,7 @@ fn the_update_tools_are_listed_without_a_project_parameter() {
     assert!(schema("check_for_update").get("project").is_none());
     assert!(schema("update_bios").get("project").is_none());
     assert!(schema("what_is_open").get("project").is_none());
+    assert!(schema("report_problem").get("project").is_none());
     assert!(schema("read_plasmid").get("project").is_some());
 }
 

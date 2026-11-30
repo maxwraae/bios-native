@@ -177,3 +177,13 @@ fn any_folder_opens_without_being_written_to_and_a_dialog_that_could_not_show_is
     app.answered(Then::OpenFolder, Answer::Unavailable("no desktop portal".into()));
     assert_eq!(app.problem.as_deref(), Some("That dialog could not be shown: no desktop portal"));
 }
+
+#[test]
+fn every_window_carries_the_bios_icon_and_not_eframes() {
+    let icon = crate::decode_icon(bios_ui::mark::ICON_PNG).expect("the built-in icon decodes");
+    assert_eq!((icon.width, icon.height, icon.rgba.len()), (512, 512, 512 * 512 * 4));
+    let builder = crate::with_app_icon(egui::ViewportBuilder::default());
+    assert_eq!(builder.icon.as_deref(), Some(&*icon));
+    // A picture that is not a PNG is no icon, and the window opens with the system's default.
+    assert!(crate::decode_icon(b"not a png").is_none());
+}

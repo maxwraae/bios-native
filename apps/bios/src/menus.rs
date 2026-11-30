@@ -55,6 +55,8 @@ pub const CONNECT_AGENT: &str = "help.agent";
 pub const ABOUT: &str = "help.about";
 /// Help > Check for Updates…: the engine's `check_for_update`, and the prompt to install.
 pub const CHECK_UPDATES: &str = "help.updates";
+/// Help > Report a Problem…: the engine's `report_problem`, sent to usebios.bio (native only).
+pub const REPORT_PROBLEM: &str = "help.report";
 /// The Settings window (platform/SettingsModal.tsx).
 pub const SETTINGS: &str = "app.settings";
 /// ⌘P: go to a plasmid by typing its name (explorer/FilePalette.tsx).
@@ -207,6 +209,7 @@ pub(crate) const ITEMS: &[(&str, &str, &str, Option<Chord>)] = &[
     ("Help", WELCOME, "How Bios Works", None),
     ("Help", INTRO, "How This Place Works", Some(Chord::new(Mods::CMD, Key::Slash))),
     ("Help", CONNECT_AGENT, "Connect an Agent…", None),
+    ("Help", REPORT_PROBLEM, "Report a Problem…", None),
     ("Help", CHECK_UPDATES, "Check for Updates…", None),
     // Laid out in the app menu on macOS, under Edit elsewhere, by its role.
     ("Edit", SETTINGS, "Settings…", Some(Chord::new(Mods::CMD, Key::Comma))),

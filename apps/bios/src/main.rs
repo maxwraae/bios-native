@@ -26,6 +26,7 @@ mod oligos;
 mod palette;
 mod prefs;
 mod projects_page;
+mod reports;
 mod script;
 mod session_restore;
 mod settings_window;
@@ -35,7 +36,7 @@ mod verify;
 mod windows;
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bios_core::enzymes::CutSite;
@@ -236,6 +237,8 @@ struct App {
     folder_kinds: Vec<(String, String)>,
     /// Checking for and installing a newer Bios.
     updates: updates::Updates,
+    /// Help ▸ Report a Problem…: its sheet and the report on its way.
+    reports: reports::Reports,
     /// The projects page, shown when no project is open.
     page: projects_page::Page,
     /// The folders opened lately: the projects page and File > Open Recent, shared with
@@ -324,6 +327,7 @@ impl App {
             verify: verify::Verify::default(),
             folder_kinds: Vec::new(),
             updates: updates::Updates::default(),
+            reports: reports::Reports::default(),
             page: projects_page::Page::default(),
             recents: Recents::in_memory(),
             new_place: None,
@@ -711,6 +715,7 @@ impl App {
             // About is Settings' last section, as the web's account menu opens it.
             (menus::ABOUT, _) => self.open_settings(bios_ui::settings::Section::About),
             (menus::CHECK_UPDATES, _) => self.updates.check_now(),
+            (menus::REPORT_PROBLEM, _) => self.reports.open(""),
             (menus::SETTINGS, _) => self.open_settings(bios_ui::settings::Section::Appearance),
             _ => {}
         }
@@ -1279,6 +1284,7 @@ impl App {
             || self.place != Place::Edit
             || self.ed.ask.is_some()
             || self.prompt.is_some()
+            || self.reports.is_open()
             || self.settings.is_some()
             || self.quick_open.is_some()
             || self.docs.is_some()
@@ -1821,6 +1827,28 @@ impl App {
     }
 }
 
+/// Bios's icon (`bios_ui::mark::icon`) for the system: the Dock, the taskbar and a window's
+/// title bar. Every window is given it, since a viewport without one gets egui's own logo.
+fn with_app_icon(builder: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    static ICON: OnceLock<Option<Arc<egui::IconData>>> = OnceLock::new();
+    match ICON.get_or_init(|| decode_icon(bios_ui::mark::ICON_PNG)) {
+        Some(icon) => builder.with_icon(Arc::clone(icon)),
+        None => builder,
+    }
+}
+
+/// An 8-bit RGBA PNG as the system's icon; `None` for any other picture.
+fn decode_icon(bytes: &[u8]) -> Option<Arc<egui::IconData>> {
+    let mut reader = png::Decoder::new(std::io::Cursor::new(bytes)).read_info().ok()?;
+    let mut rgba = vec![0; reader.output_buffer_size()];
+    let info = reader.next_frame(&mut rgba).ok()?;
+    if (info.color_type, info.bit_depth) != (png::ColorType::Rgba, png::BitDepth::Eight) {
+        return None;
+    }
+    rgba.truncate(info.buffer_size());
+    Some(Arc::new(egui::IconData { rgba, width: info.width, height: info.height }))
+}
+
 fn save_png(path: &Path, image: &egui::ColorImage) -> Result<(), Box<dyn std::error::Error>> {
     let file = std::io::BufWriter::new(std::fs::File::create(path)?);
     let mut encoder = png::Encoder::new(file, image.width() as u32, image.height() as u32);
@@ -1947,6 +1975,12 @@ impl App {
                 None => self.prompt = Some((what, prompt)),
             }
         }
+        if let Some(said) = self.reports.show(ui, work_rect.center_top() + vec2(0.0, 58.0)) {
+            let message = Message { level: MessageLevel::Info, title: "Report Sent".into(), description: said, buttons: MessageButtons::Ok };
+            if let Some(dialogs) = &mut self.dialogs {
+                dialogs.ask_message(message, Then::Nothing);
+            }
+        }
         self.intro_layer(ui, work_rect);
         self.quick_open_palette(ui, work_rect);
         if let Some(docs) = self.docs.as_mut()
@@ -1994,15 +2028,17 @@ impl App {
     /// Closing one closes only it.
     fn other_windows(&mut self, ctx: &egui::Context) {
         for id in self.window_ids().into_iter().filter(|id| *id != egui::ViewportId::ROOT) {
-            let builder = egui::ViewportBuilder::default()
-                .with_title("Bios")
-                .with_fullsize_content_view(true)
-                .with_titlebar_shown(false)
-                .with_title_shown(false)
-                .with_inner_size([1200.0, 800.0])
-                .with_min_inner_size([900.0, 560.0])
-                .with_drag_and_drop(true)
-                .with_app_id(APP_ID);
+            let builder = with_app_icon(
+                egui::ViewportBuilder::default()
+                    .with_title("Bios")
+                    .with_fullsize_content_view(true)
+                    .with_titlebar_shown(false)
+                    .with_title_shown(false)
+                    .with_inner_size([1200.0, 800.0])
+                    .with_min_inner_size([900.0, 560.0])
+                    .with_drag_and_drop(true)
+                    .with_app_id(APP_ID),
+            );
             let mut closed = false;
             ctx.show_viewport_immediate(id, builder, |ui, _| {
                 let active = self.active;
@@ -2245,6 +2281,7 @@ bios [<project folder or sequence file>] [--open <plasmid>] [--select <from>..<t
   --settings start with Settings open at appearance, keyboard or about
   --go-to    start with the ⌘P palette open, this typed in it
   --docs     start with the documentation open at this page (what-bios-is, feature, …) or its contents
+  --report   start with Help ▸ Report a Problem… open, this written in it
   --intro    start with a sheet on how things work open: build, verify or welcome
   --verify-open    with --place verify: open this verification's board, or folder::sample for an alignment (@N on its Nth change)
   --translate  with --select, float the selection's amino acids in this frame: +1, +2, +3, -1, -2 or -3
@@ -2396,6 +2433,7 @@ fn start_windows(app: &mut App, new_window: bool, draw_window: Option<usize>) {
 
 fn main() -> eframe::Result {
     bios_update::set_up(bios_update::After::ThisWindow);
+    bios_engine::report::set_up();
     bios_ui::picture::set_up();
     let mut args = std::env::args().skip(1);
     let (mut path, mut shot, mut open, mut search, mut after, mut window_menu) = (None, None, None, None, 0.0, false);
@@ -2411,6 +2449,7 @@ fn main() -> eframe::Result {
     let mut go_to = None;
     let mut intro = None;
     let mut docs = None;
+    let mut report_problem = None;
     let mut verify_open: Option<String> = None;
     let (mut panel, mut enzyme_search, mut translate) = (None, None, None);
     let (mut drop_files, mut dropping) = (None, false);
@@ -2440,6 +2479,7 @@ fn main() -> eframe::Result {
             "--go-to" => go_to = args.next(),
             "--intro" => intro = args.next(),
             "--docs" => docs = args.next(),
+            "--report" => report_problem = args.next(),
             "--panel" => panel = args.next(),
             "--drop" => drop_files = args.next(),
             "--dropping" => dropping = true,
@@ -2581,6 +2621,7 @@ fn main() -> eframe::Result {
     if let Some(page) = docs {
         app.docs = Some(bios_ui::docs::Docs::open(Some(page.as_str())));
     }
+    report_problem.iter().for_each(|summary| app.reports.open(summary));
     if let Some(query) = go_to {
         app.command(menus::QUICK_OPEN);
         if let Some(palette) = app.quick_open.as_mut() {
@@ -2606,7 +2647,7 @@ fn main() -> eframe::Result {
         None => {}
     }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
+        viewport: with_app_icon(egui::ViewportBuilder::default())
             .with_title("Bios")
             // No native title bar (the web desktop build's `titleBarStyle: "hidden"`, main.cjs): the
             // window's content runs to its top edge, the traffic lights sit inside the 38pt head and

@@ -22,6 +22,7 @@ pub mod mapping;
 pub mod mapping;
 pub mod picture;
 mod refs;
+pub mod report;
 pub mod update;
 pub mod verify;
 
@@ -153,6 +154,8 @@ pub struct Session {
     control: std::sync::Mutex<verify::Control>,
     /// What `check_for_update` and `update_bios` ask, in place of the one the program set up.
     updater: Option<std::sync::Arc<dyn update::Updater>>,
+    /// Where `report_problem` sends, in place of the one the program set up.
+    reporter: Option<std::sync::Arc<dyn report::Reporter>>,
     /// What `draw_plasmid` draws with, in place of the one the program set up.
     painter: Option<std::sync::Arc<dyn picture::Painter>>,
     /// Where the window writes down what it shows (`what_is_open`), in place of the one in Bios's
@@ -211,6 +214,7 @@ impl Session {
             mapper: verify::default_mapper(),
             control: std::sync::Mutex::new(verify::Control::default()),
             updater: None,
+            reporter: None,
             painter: None,
             window_file: None,
         }
@@ -229,6 +233,17 @@ impl Session {
     pub fn with_updater(mut self, updater: std::sync::Arc<dyn update::Updater>) -> Self {
         self.updater = Some(updater);
         self
+    }
+
+    /// The same session, sending reports with `reporter` instead of the one set up for the whole
+    /// program ([`report::set_reporter`]).
+    pub fn with_reporter(mut self, reporter: std::sync::Arc<dyn report::Reporter>) -> Self {
+        self.reporter = Some(reporter);
+        self
+    }
+
+    pub(crate) fn reporter(&self) -> Option<std::sync::Arc<dyn report::Reporter>> {
+        self.reporter.clone().or_else(report::installed)
     }
 
     /// The same session, drawing with `painter` instead of the one set up for the whole program

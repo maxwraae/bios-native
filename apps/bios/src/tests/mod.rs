@@ -13,6 +13,7 @@ mod menu;
 mod oligos;
 mod palette;
 mod projects;
+mod report;
 mod restore;
 mod settings;
 mod share;

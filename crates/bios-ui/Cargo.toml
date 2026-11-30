@@ -22,3 +22,5 @@ kurbo = { workspace = true }
 [dev-dependencies]
 # The tests that run the interface without a window need a font to lay text out with.
 egui = { workspace = true, features = ["default_fonts"] }
+# The app icon's files are read back and compared with the mark they are drawn from.
+png = "0.17"
