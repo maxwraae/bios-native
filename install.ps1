@@ -47,7 +47,11 @@ try {
     if (-not $sumsAsset) {
         throw "That release has no SHA256SUMS.txt, so the download cannot be checked; nothing was installed."
     }
-    $sums = (Invoke-WebRequest -Uri $sumsAsset.browser_download_url -UseBasicParsing).Content
+    # Saved and read back as text: GitHub serves it as application/octet-stream, for which
+    # Windows PowerShell 5.1 hands back `.Content` as bytes, and no line of bytes matches below.
+    $sumsFile = Join-Path $tmp 'SHA256SUMS.txt'
+    Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsFile -UseBasicParsing
+    $sums = Get-Content -Raw -Path $sumsFile
     $want = $null
     foreach ($line in ($sums -split "`r?`n")) {
         # "<hex>  <name>", with an optional * before the name, as shasum writes it.
