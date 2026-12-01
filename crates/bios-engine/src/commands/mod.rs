@@ -15,6 +15,7 @@ mod gibson;
 mod golden_gate;
 mod history;
 mod job;
+mod notes;
 mod oligos;
 mod pcr;
 mod picture;
@@ -41,6 +42,7 @@ pub static ALL: &[&[CommandSpec]] = &[
     show::COMMANDS,
     browse::COMMANDS,
     files::COMMANDS,
+    notes::COMMANDS,
     read::COMMANDS,
     picture::COMMANDS,
     analysis::COMMANDS,

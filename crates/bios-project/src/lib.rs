@@ -28,6 +28,7 @@ pub use folder_bytes::write_outside_bytes;
 mod folders;
 pub mod home;
 mod journal;
+pub mod notes;
 mod project;
 pub mod recents;
 pub mod window;

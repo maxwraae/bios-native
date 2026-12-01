@@ -14,7 +14,7 @@ use crate::{Args, CommandSpec, Effect, Failure, Run, Session};
 
 pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
     name: "what_is_open",
-    description: "What the person has open in the Bios window right now: the project (its name and folder path), the place (edit, build, verify, or the projects page), the plasmid in front (id, path as list_plasmids shows it, name, length, circular), the open tabs, and the selected bases (1-based, inclusive). Call this first, before anything else, to learn which project and plasmid the person is looking at, and again whenever they refer to what is on their screen: \"this plasmid\", \"the open one\" or \"here\" means its `plasmid`, \"this project\" its `project`, and \"the selection\" or \"these bases\" its `selection`. Pass the project's path as `project` and the plasmid's path as `plasmid` to the other tools. When no Bios window is open it says so, and names the folder opened most recently as a hint. It changes nothing.",
+    description: "What the person has open in the Bios window right now: the project (its name and folder path), the place (edit, build, verify, or the projects page), the plasmid in front (id, path as list_plasmids shows it, name, length, circular), the open tabs, and the selected bases (1-based, inclusive). With them come the project's notes (`project_notes`, the newest part when they are long): what it is for and what was decided, by whoever worked on it before you; read them before working there. Call this first, before anything else, to learn which project and plasmid the person is looking at, and again whenever they refer to what is on their screen: \"this plasmid\", \"the open one\" or \"here\" means its `plasmid`, \"this project\" its `project`, and \"the selection\" or \"these bases\" its `selection`. Pass the project's path as `project` and the plasmid's path as `plasmid` to the other tools. When no Bios window is open it says so, and names the folder opened most recently as a hint. It changes nothing.",
     params: &[],
     effect: Effect::Read,
     run: Run::Call(what_is_open),
@@ -61,9 +61,12 @@ fn described(record: &Record) -> Value {
     if let Some(s) = front.selection {
         said.push_str(&format!(" Bases {}..{} are selected.", s.start, s.end));
     }
+    // The notes of the project on screen come with it, so an agent starts from where things stand.
+    let notes = front.project.as_ref().and_then(|p| super::notes::shown(&p.path));
     json!({
         "window_open": true,
         "project": front.project.as_ref().map(|p| json!({ "name": p.name, "path": p.path.display().to_string() })),
+        "project_notes": notes,
         "place": front.place,
         "plasmid": front.plasmid,
         "tabs": front.tabs,

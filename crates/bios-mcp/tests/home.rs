@@ -80,6 +80,27 @@ fn the_tools_are_the_commands_with_a_project_plus_listing_and_making_projects() 
 }
 
 #[test]
+fn an_agent_leaves_a_note_and_the_next_one_finds_it_on_opening_the_project() {
+    let dir = home();
+    let replies = session(dir.path(), &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})]);
+    let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
+    assert!(instructions.contains("NOTES.md") && instructions.contains("add_note"), "agents are told to read and keep the notes");
+
+    let first =
+        calls(dir.path(), &[("add_note", json!({"project": "Lab", "note": "wrap_demo is the backbone for the exon 10 swap.", "by": "Claude Code"}))]);
+    assert_eq!(body(&first[0])["added"], true);
+
+    // Another connection, as the next conversation would be: opening the project brings the notes.
+    let lab = dir.path().join("Lab").display().to_string();
+    let next = calls(dir.path(), &[("open_project", json!({"path": lab}))]);
+    let notes = body(&next[0])["notes"].as_str().unwrap_or_default().to_string();
+    assert!(notes.contains("Claude Code via mcp") && notes.contains("the backbone for the exon 10 swap"), "{notes}");
+    // A project with none says nothing about them.
+    let cloning = dir.path().join("Cloning").display().to_string();
+    assert!(body(&calls(dir.path(), &[("open_project", json!({"path": cloning}))])[0]).get("notes").is_none());
+}
+
+#[test]
 fn asked_to_update_bios_an_agent_is_pointed_at_the_app_and_not_at_sharing() {
     // "can we check for update bios" was read as syncing a shared project, and the update tools
     // were never called: the instructions named neither of them.

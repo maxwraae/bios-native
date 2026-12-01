@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use bios_engine::{CommandSpec, Effect, Kind, Session};
+use bios_project::notes::{SHOWN, latest};
 use bios_project::recents::{self, Recents};
 use bios_project::window;
 use bios_project::{Actor, Project, Who};
@@ -57,6 +58,7 @@ How to work here:
 - There is one copy of each plasmid. To start a variant use duplicate_plasmid, which records what it was made from. Never make copies by other means.
 - Everything you change is recorded as your work in plasmid_history, and any version can be brought back with restore_version. Say what you changed so the person can check it.
 - When a Bios tool fails or answers in a way that looks wrong, say so, and offer to tell the people who make Bios with report_problem: show the person what you will send, and send it only once they agree.
+- Each project keeps notes in NOTES.md at the top of its folder: what it is for, what was decided and why, what is under way, written by the people and agents who worked on it. They come with open_project and what_is_open (read_notes gives them all); read them before working in a project. When you finish something or decide something, add_note what you did and why, in a sentence or a few, so whoever comes next starts from there.
 - \"Update Bios\", \"is Bios up to date\" and the like are about the Bios app itself: check_for_update says whether a newer version is out, and update_bios installs it once the person agrees. Bringing in what other people saved on a shared project is sync_project, and only when they ask about sharing.";
 
 /// The engine's commands as MCP tools, for one caller in one project, in a folder of projects, or
@@ -265,6 +267,10 @@ impl Many {
         let project = self.open_path(Path::new(path))?;
         let mut row = Many::row(&label(project.root()), &project);
         row["is_project_yet"] = json!(project.is_saved());
+        // Its notes come with it, so the agent starts from where things stand.
+        if let Ok(Some(notes)) = project.notes() {
+            row["notes"] = json!(latest(&notes, SHOWN));
+        }
         Ok(row)
     }
 
@@ -567,7 +573,14 @@ fn reply(outcome: Result<Value, String>) -> Value {
 impl Tools for BiosTools {
     fn instructions(&self) -> String {
         let told = match &self.scope {
-            Scope::One(session) => format!("{ONE_PROJECT}\n\n{INSTRUCTIONS}\n\nThis project is \"{}\".", session.project().name()),
+            Scope::One(session) => {
+                let project = session.project();
+                let mut told = format!("{ONE_PROJECT}\n\n{INSTRUCTIONS}\n\nThis project is \"{}\".", project.name());
+                if let Ok(Some(notes)) = project.notes() {
+                    told.push_str(&format!("\n\nIts notes, the newest last:\n\n{}", latest(&notes, SHOWN)));
+                }
+                told
+            }
             Scope::Many(many) => match &many.source {
                 Source::Folder(root) => format!("{HOME}\n\n{DEFAULT_PROJECT}\n\n{INSTRUCTIONS}\n\nThe folder of projects is {}.", root.display()),
                 Source::Recent(_) => format!("{RECENT}\n\n{DEFAULT_PROJECT}\n\n{INSTRUCTIONS}"),
