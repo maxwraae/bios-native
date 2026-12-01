@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use bios_engine::{CommandSpec, Effect, Kind, Session};
 use bios_project::recents::{self, Recents};
@@ -16,6 +17,15 @@ use bios_project::window;
 use bios_project::{Actor, Project, Who};
 use craft_mcp_server::{Info, Server, Tools, object, text_result, tool};
 use serde_json::{Map, Value, json};
+
+mod updates;
+
+/// How long connecting waits for the question of whether a newer Bios is out. An answer later
+/// than this still reaches the agent, on the first `what_is_open` or `list_projects`.
+const UPDATE_AT_CONNECT: Duration = Duration::from_millis(1500);
+
+/// The calls an agent starts a conversation with, so the ones that carry news of a newer Bios.
+const FIRST_CALLS: [&str; 2] = ["what_is_open", "list_projects"];
 
 /// The longest request line read. A whole GenBank file can arrive in one call.
 const MAX_LINE: usize = 64 * 1024 * 1024;
@@ -46,12 +56,15 @@ How to work here:
 - Use the sequence tools (insert_sequence, delete_range, replace_range) to change bases: features follow their bases, and the result says which moved, shrank or were removed. Tell the person about any feature that was trimmed or removed.
 - There is one copy of each plasmid. To start a variant use duplicate_plasmid, which records what it was made from. Never make copies by other means.
 - Everything you change is recorded as your work in plasmid_history, and any version can be brought back with restore_version. Say what you changed so the person can check it.
-- When a Bios tool fails or answers in a way that looks wrong, say so, and offer to tell the people who make Bios with report_problem: show the person what you will send, and send it only once they agree.";
+- When a Bios tool fails or answers in a way that looks wrong, say so, and offer to tell the people who make Bios with report_problem: show the person what you will send, and send it only once they agree.
+- \"Update Bios\", \"is Bios up to date\" and the like are about the Bios app itself: check_for_update says whether a newer version is out, and update_bios installs it once the person agrees. Bringing in what other people saved on a shared project is sync_project, and only when they ask about sharing.";
 
 /// The engine's commands as MCP tools, for one caller in one project, in a folder of projects, or
 /// in the folders the person has opened in Bios.
 pub struct BiosTools {
     scope: Scope,
+    /// Whether a newer Bios is out, when this connection asks ([`BiosTools::checking_for_updates`]).
+    updates: Option<updates::Updates>,
 }
 
 enum Scope {
@@ -83,7 +96,17 @@ struct Many {
 
 impl BiosTools {
     pub fn new(session: Session) -> Self {
-        BiosTools { scope: Scope::One(session) }
+        BiosTools { scope: Scope::One(session), updates: None }
+    }
+
+    /// Asks, from the start and then about hourly, whether a newer Bios is out, and tells the
+    /// agent when one is: in the instructions it is given on connecting and in the answers of
+    /// `what_is_open` and `list_projects`. Off unless asked for, so a test never reaches GitHub.
+    pub fn checking_for_updates(mut self) -> Self {
+        let updates = updates::Updates::new(Who { actor: Actor::Agent, source: "mcp".into(), session: None });
+        updates.refresh();
+        self.updates = Some(updates);
+        self
     }
 
     /// An agent working in `project` over MCP. Everything it changes is journaled as an agent's
@@ -94,13 +117,13 @@ impl BiosTools {
 
     /// An agent working in every project inside `root`, a folder of projects.
     pub fn for_agent_in_home(root: &Path) -> Self {
-        BiosTools { scope: Scope::Many(Many::new(Source::Folder(root.to_path_buf()), agent())) }
+        BiosTools { scope: Scope::Many(Many::new(Source::Folder(root.to_path_buf()), agent())), updates: None }
     }
 
     /// An agent working in the folders the person has opened in Bios, and any other folder it is
     /// given by path, which then joins that list.
     pub fn for_agent_in_recents(recents: Recents) -> Self {
-        BiosTools { scope: Scope::Many(Many::new(Source::Recent(recents), agent())) }
+        BiosTools { scope: Scope::Many(Many::new(Source::Recent(recents), agent())), updates: None }
     }
 }
 
@@ -543,12 +566,16 @@ fn reply(outcome: Result<Value, String>) -> Value {
 
 impl Tools for BiosTools {
     fn instructions(&self) -> String {
-        match &self.scope {
+        let told = match &self.scope {
             Scope::One(session) => format!("{ONE_PROJECT}\n\n{INSTRUCTIONS}\n\nThis project is \"{}\".", session.project().name()),
             Scope::Many(many) => match &many.source {
                 Source::Folder(root) => format!("{HOME}\n\n{DEFAULT_PROJECT}\n\n{INSTRUCTIONS}\n\nThe folder of projects is {}.", root.display()),
                 Source::Recent(_) => format!("{RECENT}\n\n{DEFAULT_PROJECT}\n\n{INSTRUCTIONS}"),
             },
+        };
+        match self.updates.as_ref().and_then(|u| u.notice(UPDATE_AT_CONNECT)) {
+            Some(notice) => format!("{told}\n\nA newer Bios is out. {notice}"),
+            None => told,
         }
     }
 
@@ -563,10 +590,21 @@ impl Tools for BiosTools {
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Value {
-        reply(match &mut self.scope {
+        let mut outcome = match &mut self.scope {
             Scope::One(session) => session.execute(name, args).map_err(|failure| failure.0),
             Scope::Many(many) => many.dispatch(name, args),
-        })
+        };
+        if let (Some(updates), Ok(answer)) = (&self.updates, &mut outcome) {
+            if name == "update_bios" && answer["updated"] == json!(true) {
+                updates.installed();
+            } else if FIRST_CALLS.contains(&name) {
+                updates.refresh();
+                if let (Some(notice), Some(fields)) = (updates.notice(Duration::ZERO), answer.as_object_mut()) {
+                    fields.insert("bios_update".into(), json!(notice));
+                }
+            }
+        }
+        reply(outcome)
     }
 }
 

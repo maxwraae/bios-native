@@ -142,7 +142,8 @@ fn mcp(folder: &Path) -> Result<(), String> {
         bios_mcp::BiosTools::for_agent_in_home(folder)
     } else {
         bios_mcp::BiosTools::for_agent(Project::open(folder).map_err(|e| e.to_string())?)
-    };
+    }
+    .checking_for_updates();
     let stdin = std::io::stdin();
     bios_mcp::serve(tools, stdin.lock(), std::io::stdout()).map_err(|e| e.to_string())
 }
@@ -154,7 +155,7 @@ fn holds_projects(folder: &Path) -> bool {
 
 /// Serves the folders opened in Bios: what the window lists on its projects page.
 fn mcp_recents() -> Result<(), String> {
-    let tools = bios_mcp::BiosTools::for_agent_in_recents(Recents::standard(&[]));
+    let tools = bios_mcp::BiosTools::for_agent_in_recents(Recents::standard(&[])).checking_for_updates();
     let stdin = std::io::stdin();
     bios_mcp::serve(tools, stdin.lock(), std::io::stdout()).map_err(|e| e.to_string())
 }

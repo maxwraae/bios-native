@@ -80,6 +80,21 @@ fn the_tools_are_the_commands_with_a_project_plus_listing_and_making_projects() 
 }
 
 #[test]
+fn asked_to_update_bios_an_agent_is_pointed_at_the_app_and_not_at_sharing() {
+    // "can we check for update bios" was read as syncing a shared project, and the update tools
+    // were never called: the instructions named neither of them.
+    let dir = home();
+    let replies = session(dir.path(), &[json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})]);
+    let instructions = replies[0]["result"]["instructions"].as_str().unwrap();
+    let line = instructions.lines().find(|l| l.contains("\"Update Bios\"")).expect("a line on updating Bios");
+    let tools = replies[1]["result"]["tools"].as_array().unwrap();
+    for name in ["check_for_update", "update_bios"] {
+        assert!(line.contains(name), "{line}");
+        assert!(tools.iter().any(|t| t["name"] == name), "{name} is a tool");
+    }
+}
+
+#[test]
 fn list_projects_shows_only_projects_with_their_plasmid_counts() {
     let dir = home();
     let listed = body(&calls(dir.path(), &[("list_projects", json!({}))])[0]);
