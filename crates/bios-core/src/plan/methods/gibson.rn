@@ -1,0 +1,231 @@
+// Gibson assembly. The whole method is here, and nothing about it is in Bios's code.
+//
+// Open the parent, and give each piece a copy of its neighbour's bases where they meet. The
+// reaction runs at ONE temperature, so the junctions are not sized one at a time: the method finds
+// the hottest temperature every junction can reach, and sizes every arm to that.
+//
+// An arm is not 40 bases. It is "homology from the neighbour, 18 to 60 bases, every junction at
+// one temperature" — and the length is whatever reaching that temperature takes. Reaching it is
+// the only requirement; a 21-base arm that reaches 65 °C is finished.
+
+const ARM_MIN = 18;
+const ARM_MAX = 60;
+const TARGET_TM = 65.0;
+// Below this, a supplier will not make a fragment as a synthetic piece.
+const SYNTHESIS_FLOOR = 125;
+// A boundary prefers to leave this much beside a recognition site, so that the removed stretch
+// never touches one and neither edge lands inside it. That is what keeps the sites you opened with
+// in the plasmid you make, and lets you cut it again.
+const SITE_MARGIN = 1;
+
+pub fn about() {
+    #{
+        name: "gibson",
+        title: "Gibson assembly",
+        about: "Open the parent and give each piece a copy of its neighbour's bases where they meet. One reaction, one temperature, so every seam is solved together rather than each to its own target.",
+        also_known_as: ["HiFi", "NEBuilder", "isothermal assembly", "SLIC", "CPEC"],
+    }
+}
+
+// The hottest temperature this stretch can reach within the arm's range, and the shortest arm that
+// reaches a given temperature. Walking out from the junction is the whole of "size by temperature".
+fn hottest(bases, from_the_end) {
+    let best = 0.0;
+    for bp in ARM_MIN..=ARM_MAX {
+        if let Some(t) = bios::tm(window(bases, bp, from_the_end)) {
+            if t > best { best = t; }
+        }
+    }
+    best
+}
+
+fn shortest_reaching(bases, target, from_the_end) {
+    for bp in ARM_MIN..=ARM_MAX {
+        if let Some(t) = bios::tm(window(bases, bp, from_the_end)) {
+            if t >= target { return bp; }
+        }
+    }
+    ARM_MAX
+}
+
+// `from_the_end` picks which end of the stretch the arm is taken from: an arm that sits before a
+// junction is the stretch's tail, and one that sits after it is its head.
+fn window(bases, bp, from_the_end) {
+    let n = bases.len();
+    if bp >= n { return bases; }
+    if from_the_end { bases[(n - bp)..n] } else { bases[0..bp] }
+}
+
+pub fn plan(job) {
+    let parent = job.parent();
+    let at = job.at();
+    let inserts = job.inserts();
+
+    if inserts.is_empty() {
+        return #{ refused: "this method joins pieces, and nothing was given to put in" };
+    }
+    if !parent.circular {
+        return #{ refused: `${parent.name} is linear, and this method closes a ring` };
+    }
+    for insert in inserts {
+        if !bios::is_dna(insert.bases) {
+            return #{ refused: `"${insert.name}" holds a base that is not A, C, G or T, and this method sizes its arms by melting temperature, which an ambiguous base has none of` };
+        }
+    }
+
+    // Where the parent opens, as 0-based bases on it: the last base of what runs up to the join,
+    // and the first base after it. Everything else follows from these two.
+    let last_before = 0;
+    let first_after = 0;
+    let n = parent.length;
+    if at.kind == "point" {
+        last_before = at.after - 1;
+        first_after = at.after % n;
+    } else if at.kind == "span" {
+        last_before = at.from - 2;
+        first_after = at.to % n;
+    } else if at.kind == "enzymes" {
+        // Cut with two enzymes instead of amplifying. The geometry comes from the enzyme table,
+        // and the rule is that the removed stretch may not touch either recognition site.
+        let names = at.enzymes();
+        if names.len() != 2 {
+            return #{ refused: "give two enzymes to open the parent between" };
+        }
+        let found = bios::find_sites(parent.bases, parent.circular, at.enzymes());
+        for i in 0..names.len() {
+            let name = names[i];
+            let hits = 0;
+            for j in 0..found.len() {
+                if found[j].enzyme == name { hits += 1; }
+            }
+            if hits == 0 {
+                return #{ refused: `${name} does not cut ${parent.name}, so there is nothing to open at. Name an enzyme that cuts it once, or give a position instead` };
+            }
+            if hits > 1 {
+                return #{ refused: `${name} cuts ${parent.name} ${hits} times, so which cut to open at is not decided. Name an enzyme that cuts it once, or give a position instead` };
+            }
+        }
+        let a = found[0];
+        let b = found[1];
+        let lo = if a.recognition_start < b.recognition_start { a } else { b };
+        let hi = if a.recognition_start < b.recognition_start { b } else { a };
+        // Both sites are kept, with a base of clearance beside each.
+        last_before = lo.recognition_start + lo.site.len() + SITE_MARGIN - 1;
+        first_after = hi.recognition_start - SITE_MARGIN;
+        if first_after <= last_before {
+            return #{ refused: `${lo.enzyme} and ${hi.enzyme} read overlapping DNA in ${parent.name}, so there is no stretch between them to remove` };
+        }
+    } else {
+        return #{ refused: `this method cannot open a parent by ${at.kind}; it opens at a point, across a stretch that leaves, or between two enzymes` };
+    }
+
+    // The part of the parent that stays, read round the circle from the join.
+    let backbone = bios::arc(parent.bases, first_after, last_before);
+    if backbone.len() < ARM_MAX * 2 {
+        return #{ refused: `only ${backbone.len()} bases of ${parent.name} would be kept, which is too little to take arms from both ends of` };
+    }
+
+    // ── ONE REACTION, ONE TEMPERATURE ────────────────────────────────────────────────────────
+    // Every junction's arm is taken from the piece before it, except the last, which is taken
+    // from the front of the backbone. The reaction settles at the hottest temperature all of them
+    // can reach, which is what a shared temperature MEANS.
+    let stretches = [];
+    stretches.push(#{ bases: backbone, tail: true });
+    for i in 0..(inserts.len() - 1) {
+        stretches.push(#{ bases: inserts[i].bases, tail: true });
+    }
+    stretches.push(#{ bases: backbone, tail: false });
+
+    let settled = TARGET_TM;
+    for s in stretches {
+        let reach = hottest(s.bases, s.tail);
+        if reach < settled { settled = reach; }
+    }
+    if settled <= 0.0 {
+        return #{ refused: "no junction in this assembly has a melting temperature, so there is nothing to size an arm by" };
+    }
+
+    let arms = [];
+    for s in stretches {
+        arms.push(shortest_reaching(s.bases, settled, s.tail));
+    }
+
+    // ── THE PIECES ───────────────────────────────────────────────────────────────────────────
+    // The backbone carries no arm: all the homology lives on the pieces that are made, which is
+    // why its two primers have no tail and why a tailed primer is never ordered for it.
+    let pieces = [];
+    let oligos = [];
+    let warnings = [];
+
+    let backbone_piece = #{ name: parent.name, middle: backbone, left: #{ carry: "native", bases: "" }, right: #{ carry: "native", bases: "" } };
+    if at.kind == "enzymes" {
+        // Cut, not amplified: an opening with an enzyme at it costs no oligo at all.
+        backbone_piece.source = "cut";
+        backbone_piece.template = parent.name;
+        backbone_piece.kept_from = first_after;
+        backbone_piece.kept_to = last_before;
+    } else {
+        // Nothing is cut, so the backbone is amplified: a divergent pair reading outwards from the
+        // join. THIS is the opening that costs two oligos.
+        let f_anneal = bios::arc(parent.bases, first_after, first_after + 24);
+        let r_anneal = bios::revcomp(bios::arc(parent.bases, last_before - 24, last_before));
+        oligos.push(#{ name: `${parent.name}-F`, sequence: f_anneal, forward: true, anneal_from: first_after, anneal_to: first_after + 24, what: "primer" });
+        oligos.push(#{ name: `${parent.name}-R`, sequence: r_anneal, forward: false, anneal_from: last_before - 24, anneal_to: last_before, what: "primer" });
+        backbone_piece.source = "amplify";
+        backbone_piece.template = parent.name;
+        backbone_piece.forward = 0;
+        backbone_piece.reverse = 1;
+    }
+    pieces.push(backbone_piece);
+
+    let last = inserts.len() - 1;
+    for i in 0..inserts.len() {
+        let insert = inserts[i];
+        // The arm before this piece is a copy of whatever runs up to it.
+        let before = if i == 0 { backbone } else { inserts[i - 1].bases };
+        let left_bp = arms[i];
+        let left = window(before, left_bp, true);
+        // Only the last piece reaches over the far join, back onto the front of the backbone.
+        let right = if i == last { window(backbone, arms[arms.len() - 1], false) } else { "" };
+
+        // A piece too short for anyone to synthesise is a fact about THIS piece, so it is said
+        // against this piece: on the order sheet it then lands on the row somebody has to do
+        // something about, rather than as a sentence about the whole job.
+        let bought = left.len() + insert.bases.len() + right.len();
+        let notes = [];
+        if bought < SYNTHESIS_FLOOR {
+            notes.push(`${bought} bp is below the ${SYNTHESIS_FLOOR} bp a supplier will make as a synthetic fragment. Lengthen the arms, or order it as a pair of long oligos.`);
+        }
+        pieces.push(#{
+            name: insert.name,
+            source: "order",
+            what: "fragment",
+            middle: insert.bases,
+            left: #{ carry: "neighbour", bases: left },
+            right: #{ carry: "neighbour", bases: right },
+            notes: notes,
+        });
+    }
+
+    // Two junctions in one tube that read the same bases let the pieces join in more than one
+    // order. The method says so itself, because the method is the only thing that knows.
+    for i in 0..pieces.len() {
+        for j in (i + 1)..pieces.len() {
+            let a = pieces[i].left.bases;
+            let b = pieces[j].left.bases;
+            if a != "" && a == b {
+                warnings.push(`Two junctions in this tube read the same ${a.len()} bases, so the pieces can join in more than one order.`);
+            }
+        }
+    }
+
+    // The temperature belongs to the tube, so it is said on the step. Every arm above was cut to
+    // reach exactly this, which is the whole of what this method does — so a sheet that leaves the
+    // column blank is hiding the one number the bench needs.
+    #{
+        pieces: pieces,
+        oligos: oligos,
+        warnings: warnings,
+        steps: [#{ name: "assemble", all_pieces: true, one_temperature: #{ asked_for: TARGET_TM, settled_at: settled } }],
+    }
+}

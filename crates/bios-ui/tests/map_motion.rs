@@ -43,7 +43,7 @@ impl Run {
         let mut gesture = None;
         let (c, view, motion) = (&self.c, &mut self.view, &mut self.motion);
         let out = self.ctx.run_ui(input, |ui| {
-            gesture = map::show_moving(ui, MAP, c, &MapCursor::default(), view, motion, &[], Default::default());
+            gesture = map::show_moving(ui, MAP, c, &MapCursor::default(), view, motion, &[], Default::default(), Default::default());
         });
         out.drop_without_applying_deltas();
         gesture

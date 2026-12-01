@@ -21,9 +21,10 @@ use bios_core::build::{EnzymeOption, common_enzyme_options, is_opening, is_sheet
 use bios_core::enzymes::find_cut_sites;
 use bios_engine::Session;
 use bios_layout::overview::bands::{BandSeam, BandSegment, OuterBand};
-use bios_project::{Actor, Listed, Project, Who};
+use bios_project::{Actor, ConstructId, Listed, Project, Who};
 use bios_ui::build_console::{self as console, Action, Arc, CutMode, EnzymePick, Inputs, Phase, Row, Stage};
 use bios_ui::build_folder::{self as folder_page, DesignRow, PieceRow};
+use bios_ui::job_panel;
 use bios_ui::rail_menu::{Item, Menu, Shown};
 use bios_ui::{map, theme, view_tab};
 use egui::{Align2, Rect, Ui, pos2, vec2};
@@ -42,6 +43,18 @@ pub enum Request {
     Say(String),
     /// Ask for sequence files or sheets from this machine; they come back through [`Build::take_files`].
     AskForFiles,
+    /// Go to this verification in the Verify place: the loop from Build closes here.
+    GoVerify(String),
+    /// Hold these oligos against the plasmid just opened, by name and bases, as binders.
+    ///
+    /// This is how a build's primers are shown on a parent. A plan reports its pieces as bases
+    /// and never as positions — the whole verification rests on that — so where a primer sits is
+    /// a question asked of the parent's own sequence, which is what a binder is. Nothing is
+    /// written: a binder is window state, like the selection.
+    Hold(Vec<(String, String)>),
+    /// Ask which plasmid to put into the build whose page is open. The window owns the palette,
+    /// and the palette is the project's plasmids — which the Build place's own column is not.
+    AskWhatGoesIn,
 }
 
 /// One thing to put in the opening. ONE PLASMID EACH: five inserts is five designs.
@@ -101,6 +114,13 @@ pub struct Build {
     all_cutters: bool,
     /// The folder's page instead of the console, once a build has landed in one.
     open_folder: Option<String>,
+    /// THE CONSOLE IS NOT WHERE THE BUILD PLACE LANDS. It used to be: with no job and no folder
+    /// open, Build drew the console against whatever plasmid happened to be in front, so simply
+    /// walking into the place put you in a half-filled design screen you had not asked for — and
+    /// in a place whose column lists builds rather than plasmids, often with no plasmid in front
+    /// at all, it could only say "open a plasmid", which is not a thing you can do from there.
+    /// It is now a screen you have to arrive at, from a build folder's own "Build more".
+    console: bool,
     /// What `read_build_folder` last said about it.
     page: Option<Value>,
     /// The plasmid each of its designs made, in the page's own order, for the map under each row.
@@ -126,6 +146,44 @@ pub struct Build {
     order_to: PathBuf,
     /// Compute as soon as there is a backbone to compute against (`--build-compute`, for a picture).
     compute_when_ready: bool,
+    /// Where the divider between this panel and the plasmid beside it stands, as a share of the
+    /// work column from the left. The panel is the left side and the narrower one: wide enough for
+    /// its own rows, and the plasmid keeps the rest.
+    pub divider: f32,
+    /// The job folder whose page is open, instead of the console.
+    job: Option<String>,
+    /// What `read_job` last said about it. Read once when the job is opened, not every frame: it
+    /// reads every parent the table names.
+    job_page: Option<Value>,
+    /// What `plan_job` last said: every child worked out, and one order across the job. None
+    /// until Run has been pressed; nothing of it is saved.
+    plan: Option<Value>,
+    /// The page the plan was worked out from. The table or a parent changing makes the plan stale,
+    /// and a list that no longer matches its inputs has to say so rather than be read as current.
+    planned_for: Option<String>,
+    /// A Run in flight, on a thread of its own.
+    planning: Option<Receiver<Result<Value, String>>>,
+    /// The child being looked at, by name.
+    chosen: Option<String>,
+    /// A freeze in flight, and where the last one landed.
+    freezing: Option<Receiver<Result<Value, String>>>,
+    frozen: Option<String>,
+    /// A hand-off to Verify in flight: it copies a map per child, which is a written file each.
+    verifying: Option<Receiver<Result<Value, String>>>,
+    /// The order whose bench sheet is open, and what `read_order` said about it. Kept so the two
+    /// sheets are read once when it is opened and not on every frame.
+    bench_on: Option<String>,
+    bench: Option<(String, Value)>,
+    /// What this build takes out of a parent, for the map of the plasmid beside the panel: whose
+    /// it is, and the stretch that leaves, half-open as the map's wash wants it. None where
+    /// nothing is removed — a backbone amplified outward from a point loses nothing.
+    opening_on: Option<(ConstructId, Option<(i64, i64)>)>,
+    /// What goes INTO that parent, standing over the opening: whose map it belongs on, and one
+    /// band for the child the pressed row stands for. Empty for a row that plans nothing.
+    band_on: Option<(ConstructId, Vec<OuterBand>)>,
+    /// The same build's junctions, where they land on the parent's own bases, for the rows to
+    /// draw once the map has handed over to them.
+    joins_on: Option<(ConstructId, Vec<bios_ui::rows::Join>)>,
 }
 
 impl Default for Build {
@@ -139,6 +197,7 @@ impl Default for Build {
             phase: Phase::default(),
             preview: 0,
             all_cutters: false,
+            console: false,
             open_folder: None,
             page: None,
             page_products: Vec::new(),
@@ -153,15 +212,42 @@ impl Default for Build {
             options_for: String::new(),
             order_to: PathBuf::new(),
             compute_when_ready: false,
+            divider: DIVIDER,
+            job: None,
+            job_page: None,
+            plan: None,
+            planned_for: None,
+            planning: None,
+            chosen: None,
+            freezing: None,
+            frozen: None,
+            verifying: None,
+            bench_on: None,
+            bench: None,
+            opening_on: None,
+            band_on: None,
+            joins_on: None,
         }
     }
 }
+
+/// Where the divider starts: the panel 400 wide in a 1200-wide work column, which is its rows at
+/// their own width and no more. The plasmid beside it takes the rest.
+const DIVIDER: f32 = 1.0 / 3.0;
+
+/// How many of an order's tubes the panel draws. Max's own note on this: at ten thousand it stops
+/// being a list and becomes a plate map, which is a later question — so the list is bounded and
+/// says what it left, rather than laying out ten thousand tubes nobody can read.
+const BENCH_TUBES: usize = 60;
 
 /// What the place is drawn against: the plasmid in front, and the project around it.
 pub struct Ctx<'a> {
     pub backbone: Option<&'a Construct>,
     /// The backbone's path, as a listing shows it.
     pub plasmid: Option<String>,
+    /// Where the caret or the selection in that plasmid is, written the way a build's table
+    /// writes a place. The one place in Build that somebody has actually pointed at.
+    pub at: Option<String>,
     pub listing: &'a [Listed],
     pub folders: &'a [PathBuf],
     pub root: &'a Path,
@@ -253,8 +339,211 @@ impl Build {
     /// Show a folder's page rather than the console: the two ends of one object's life.
     pub fn show_folder(&mut self, folder: &str) {
         self.open_folder = Some(folder.to_string());
+        self.console = false;
+        self.job = None;
         self.page = None;
         self.page_products.clear();
+    }
+
+    /// Show a job folder's page: the table of combinations, what it makes, and what it could not.
+    pub fn show_job(&mut self, folder: &str) {
+        let same = self.job.as_deref() == Some(folder);
+        self.job = Some(folder.to_string());
+        self.console = false;
+        self.open_folder = None;
+        self.job_page = None;
+        // Going to another job leaves its plan behind; coming back to the same one keeps it, so
+        // checking a parent and returning does not throw away what Run worked out.
+        if !same {
+            self.plan = None;
+            self.planned_for = None;
+        }
+    }
+
+    /// The job folder whose page is open, if one is.
+    pub fn job_open(&self) -> Option<&str> {
+        self.job.as_deref()
+    }
+
+    /// The project changed under us: read the job again, so the page says what the table says now
+    /// and a plan worked out from the old one is marked stale rather than read as current.
+    pub fn project_changed(&mut self) {
+        self.job_page = None;
+    }
+
+    /// What this build takes out of `plasmid`, for its map to wash: the stretch that leaves.
+    /// `None` for any other plasmid, and for an opening that removes nothing.
+    pub fn opening_on(&self, plasmid: Option<&ConstructId>) -> Option<(i64, i64)> {
+        let (whose, dim) = self.opening_on.as_ref()?;
+        (Some(whose) == plasmid).then_some(*dim).flatten()
+    }
+
+    /// What is going into `plasmid`, for its map to stand over the opening. Nothing for any other
+    /// plasmid, and nothing before a row has been planned.
+    pub fn bands_on(&self, plasmid: Option<&ConstructId>) -> &[OuterBand] {
+        match &self.band_on {
+            Some((whose, bands)) if Some(whose) == plasmid => bands,
+            _ => &[],
+        }
+    }
+
+    /// The junctions that build will make on bases `plasmid` keeps, for the rows and the strip.
+    pub fn joins_on(&self, plasmid: Option<&ConstructId>) -> &[bios_ui::rows::Join] {
+        match &self.joins_on {
+            Some((whose, joins)) if Some(whose) == plasmid => joins,
+            _ => &[],
+        }
+    }
+
+    /// Works out what the build does to one parent, so its map can show it, and says which plasmid
+    /// to open. One row is planned on the spot: it is one method call and it is what makes the
+    /// view true — the opening drawn is the one that will be ordered, not one worked out again
+    /// here from the cell.
+    fn open_parent(&mut self, session: &Session, ctx: &Ctx, parent: &str) -> Vec<Request> {
+        let Some(job) = self.job.clone() else {
+            return Vec::new();
+        };
+        let Some(listed) = self.parent_named(ctx, &job, parent).cloned() else {
+            return Vec::new();
+        };
+        self.opening_on = Some((listed.id.clone(), None));
+        self.band_on = None;
+        self.joins_on = None;
+        // The first line of the table that opens this parent. A parent opened two ways has two,
+        // and the first is the one its row stands for.
+        let row = self
+            .job_page
+            .as_ref()
+            .and_then(|page| page["makes"].as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .find(|m| m["parent"].as_str() == Some(parent))
+            .and_then(|m| m["name"].as_str().map(str::to_string));
+        let mut out = vec![Request::Open(crate::label(&listed.path))];
+        if let Some(name) = row {
+            out.extend(self.show_on_parent(session, &job, &listed, &name));
+        }
+        out
+    }
+
+    /// THE FRAGMENTS AND THE PARENT, which is the picture the web app's Build had and the one Max
+    /// asked for back (2026-11-28): "the original build showed the fragments and the parent … so
+    /// you click and on the right side it shows it there, like we had".
+    ///
+    /// Pressing a child opens the parent it is built on, beside the panel, with THAT child's
+    /// pieces standing over the opening they go into. Which parent is the plan's answer and not a
+    /// guess from the name: one insert may go into three backbones, and the children are named
+    /// after both.
+    fn open_child(&mut self, session: &Session, ctx: &Ctx, child: &str) -> Vec<Request> {
+        let (Some(job), Some(plan)) = (self.job.clone(), self.plan.as_ref()) else {
+            return Vec::new();
+        };
+        let Some(parent) = plan["children"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|c| c["name"].as_str() == Some(child))
+            .and_then(|c| c["parent"].as_str())
+            .map(str::to_string)
+        else {
+            return Vec::new();
+        };
+        let Some(listed) = self.parent_named(ctx, &job, &parent).cloned() else {
+            return Vec::new();
+        };
+        let mut out = vec![Request::Open(crate::label(&listed.path))];
+        out.extend(self.show_on_parent(session, &job, &listed, child));
+        out
+    }
+
+    /// The plasmid a parent cell names. A parent is named, not pathed, and two plasmids in a
+    /// project may share a name; the job's own folder wins, as it does when the engine resolves
+    /// the same cell.
+    /// Looks at a child, or stops looking at it when it is the one already chosen. The one way
+    /// in, whichever side of the window it was pressed on: the left column lists what a build
+    /// makes, and the page draws the one being looked at.
+    ///
+    /// THE FRAGMENTS AND THE PARENT, on the right (Max, 2026-11-28). The ring says what this
+    /// child is made of; the parent beside it says where those pieces are going and what they
+    /// lie over, which is the picture the web app's Build had and the one a person believes the
+    /// plan by.
+    pub(crate) fn choose_child(&mut self, session: &Session, ctx: &Ctx, name: &str) -> Vec<Request> {
+        // BEFORE RUN THERE IS NO PLAN TO DRAW. Cold on a job ordered a fortnight ago the column
+        // still lists what it makes, and those children are plasmids on disk by now — so pressing
+        // one opens the thing itself rather than lighting a row and doing nothing. A child that
+        // has neither been worked out nor written down is not anything yet, and says so by not
+        // taking the press.
+        if self.plan.is_none() {
+            self.chosen = None;
+            return self.made(ctx, name).map(Request::Open).into_iter().collect();
+        }
+        let shut = self.chosen.as_deref() == Some(name);
+        self.chosen = (!shut).then(|| name.to_string());
+        if shut {
+            // Pressing the one already open closes it, and takes its drawing off the parent with
+            // it: the list is what you step along.
+            self.opening_on = None;
+            self.band_on = None;
+            self.joins_on = None;
+            return Vec::new();
+        }
+        self.open_child(session, ctx, name)
+    }
+
+    /// The child being looked at, for the column to light its row.
+    pub(crate) fn chosen_child(&self) -> Option<&str> {
+        self.chosen.as_deref()
+    }
+
+    /// What the open job makes, for Build's own column: every child the table names, with how
+    /// big it comes out and whether it could be checked once Run has said so.
+    ///
+    /// THE NAMES COME FROM THE TABLE, not from the plan, so a build says what it makes before
+    /// anything has been worked out — a column that filled up only after Run would read as a
+    /// build that makes nothing.
+    pub(crate) fn nav_children(&self, ctx: &Ctx) -> Vec<bios_ui::build_nav::NavChild> {
+        let Some(page) = self.job_page.as_ref() else {
+            return Vec::new();
+        };
+        let planned = self.plan.as_ref().map(|plan| children_of(plan, &|name: &str| self.made(ctx, name).is_some())).unwrap_or_default();
+        page["makes"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| m["name"].as_str())
+            .map(|name| match planned.iter().find(|c| c.name == name) {
+                Some(child) => {
+                    bios_ui::build_nav::NavChild { name: child.name.clone(), bp: child.bp, ok: Some(child.ok && !child.refused), made: child.made }
+                }
+                None => bios_ui::build_nav::NavChild { name: name.to_string(), bp: None, ok: None, made: self.made(ctx, name).is_some() },
+            })
+            .collect()
+    }
+
+    fn parent_named<'a>(&self, ctx: &'a Ctx, job: &str, parent: &str) -> Option<&'a Listed> {
+        let within = |l: &&Listed| l.name == parent && crate::label(&l.path).starts_with(&format!("{job}/"));
+        ctx.listing.iter().find(within).or_else(|| ctx.listing.iter().find(|l| l.name == parent))
+    }
+
+    /// What one child does to its parent, drawn on the parent: the opening washed, the pieces
+    /// standing over it, the junctions on the bases that stay, and the oligos held as binders.
+    ///
+    /// ONE ROW IS PLANNED ON THE SPOT. It is one method call, and it is what makes the view true:
+    /// the opening drawn is the one that will be ordered, not one worked out again here.
+    fn show_on_parent(&mut self, session: &Session, job: &str, listed: &Listed, child: &str) -> Vec<Request> {
+        self.opening_on = Some((listed.id.clone(), None));
+        self.band_on = None;
+        self.joins_on = None;
+        let Ok(planned) = session.execute("plan_job", &json!({ "job": job, "only": [child] })) else {
+            return Vec::new();
+        };
+        let length = listed.length as i64;
+        self.opening_on = Some((listed.id.clone(), leaves(&planned["children"][0], length)));
+        let band = band_of(&planned["children"][0], length);
+        self.joins_on = Some((listed.id.clone(), band.as_ref().map(|b| joins_of(b, length)).unwrap_or_default()));
+        self.band_on = Some((listed.id.clone(), band.into_iter().collect()));
+        let oligos = oligos_of(&planned, child);
+        if oligos.is_empty() { Vec::new() } else { vec![Request::Hold(oligos)] }
     }
 
     pub fn folder_open(&self) -> Option<&str> {
@@ -801,12 +1090,18 @@ impl Build {
     /// [`Request`] for the window.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, session: &Session, ctx: &Ctx) -> Vec<Request> {
         self.take_results();
+        if self.job.is_some() {
+            return self.job_page(ui, rect, session, ctx);
+        }
         if self.open_folder.is_some() {
             return self.folder(ui, rect, session);
         }
-        let Some(backbone) = ctx.backbone else {
+        // NOTHING OPEN IS NOTHING OPEN, and it says the two ways on from here. It no longer says
+        // "open a plasmid to build from", which was advice you could not take: the Build place's
+        // column lists builds, so there was no plasmid in it to open.
+        let Some(backbone) = ctx.backbone.filter(|_| self.console) else {
             ui.painter().rect_filled(rect, 0.0, theme::CELL);
-            let said = "Open a plasmid to build from: Build puts new DNA into the one in front.";
+            let said = "No build open. Pick one on the left, or press New build to start one.";
             ui.painter().text(rect.center(), Align2::CENTER_CENTER, said, theme::sans(13.0), theme::MUTED);
             return Vec::new();
         };
@@ -886,6 +1181,392 @@ impl Build {
             requests.extend(self.act(action, session, ctx));
         }
         requests
+    }
+
+    /// A job folder's page: the table as `read_job` reads it, and what pressing it does.
+    ///
+    /// The command is asked once, when the job is opened, and not again every frame: it reads
+    /// every parent the table names, which on a job of a thousand is a thousand files.
+    fn job_page(&mut self, ui: &mut Ui, rect: Rect, session: &Session, ctx: &Ctx) -> Vec<Request> {
+        let Some(job) = self.job.clone() else {
+            return Vec::new();
+        };
+        if self.job_page.is_none() {
+            match session.execute("read_job", &json!({ "job": job })) {
+                Ok(page) => self.job_page = Some(page),
+                Err(e) => {
+                    self.job = None;
+                    return vec![Request::Say(e.to_string())];
+                }
+            }
+        }
+        let Some(page) = self.job_page.clone() else {
+            return Vec::new();
+        };
+
+        let makes = page["makes"].as_array().cloned().unwrap_or_default();
+        let parents = named(&makes, ctx, |m| m["parent"].as_str().map(str::to_string), true);
+        let inserts =
+            named(&makes, ctx, |m| m["inserts"].as_array().and_then(|i| i.first()).and_then(|i| i["name"].as_str()).map(str::to_string), false);
+        let openings = counted(&makes, |m| m["where"].as_str().map(str::to_string));
+        let unread: Vec<job_panel::Unread> = page["skipped"]
+            .as_array()
+            .map(|rows| {
+                rows.iter()
+                    .map(|s| job_panel::Unread {
+                        line: s["line"].as_u64().unwrap_or_default() as usize,
+                        name: s["name"].as_str().unwrap_or_default().to_string(),
+                        why: s["why"].as_str().unwrap_or_default().to_string(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let method = page["method"].as_str().unwrap_or_default().to_string();
+        let (title, about) = self.method_words(session, &method);
+
+        self.take_plan();
+        let mut out = self.take_frozen();
+        out.extend(self.take_verified());
+        let orders = orders_of(&page);
+        let bench = self.bench_for(session, &job);
+        let signature = job_signature(&page);
+        let plan = self.plan.clone();
+        let tally = plan.as_ref().map(tally_of);
+        let trouble = plan.as_ref().map(trouble_in).unwrap_or_default();
+        // Whether a child has been written down is asked once per name against the project's own
+        // listing, not guessed from the job's state: an order frozen a fortnight ago is on disk
+        // whatever this window has done since.
+        let is_made = |name: &str| self.made(ctx, name).is_some();
+        let chosen = self.chosen.as_deref().and_then(|name| {
+            plan.as_ref().and_then(|p| chosen_child(p, name)).map(|mut c| {
+                c.made = is_made(&c.name);
+                c
+            })
+        });
+        let current = self.planned_for.as_deref() == Some(signature.as_str());
+        let state = match (&self.planning, &self.freezing, &tally, current, &self.frozen) {
+            (Some(_), ..) => job_panel::State::Running,
+            (_, Some(_), ..) => job_panel::State::Freezing,
+            (None, None, None, ..) => job_panel::State::Proposed,
+            // Worked out, and then the table or a parent moved under it.
+            (None, None, Some(_), false, _) => job_panel::State::Stale,
+            (None, None, Some(_), true, Some(_)) => job_panel::State::Built,
+            (None, None, Some(_), true, None) => job_panel::State::Computed,
+        };
+        let order = plan.as_ref().map(order_of).unwrap_or_default();
+
+        // THE CARET ONLY OFFERS AN OPENING IN THIS BUILD'S OWN PARENT. A place read off some
+        // other plasmid that happens to be open beside the page is a number from the wrong ring,
+        // and the whole point of taking the place from the caret is that nothing is guessed.
+        let caret_at = match (page["parent"].as_str(), ctx.plasmid.as_deref(), ctx.at.as_deref()) {
+            (Some(parent), Some(front), Some(at)) if parent == front => Some(at),
+            _ => None,
+        };
+
+        let model = job_panel::Model {
+            job: &job,
+            title: &title,
+            about: &about,
+            method_from: page["method_from"].as_str().unwrap_or_default(),
+            parents: &parents,
+            inserts: &inserts,
+            openings: &openings,
+            opens: page["parent"].as_str(),
+            opens_at: page["where"].as_str(),
+            caret_at,
+            lines: page["lines"].as_u64().unwrap_or_default() as usize,
+            makes: makes.len(),
+            unread: &unread,
+            state,
+            tally,
+            trouble: &trouble,
+            chosen: chosen.as_ref(),
+            order: &order,
+            frozen: self.frozen.as_deref(),
+            orders: &orders,
+            bench: bench.as_ref(),
+        };
+        out.extend(match job_panel::show(ui, rect, &model) {
+            // A parent is opened with what this build does to it drawn on it; an insert is just
+            // itself, and nothing is done to it.
+            Some(job_panel::Action::OpenParent(name)) => self.open_parent(session, ctx, &name),
+            Some(job_panel::Action::Open(path)) => {
+                self.opening_on = None;
+                self.band_on = None;
+                self.joins_on = None;
+                vec![Request::Open(path)]
+            }
+            Some(job_panel::Action::Run) => {
+                self.run_job(ctx, &job, &signature);
+                Vec::new()
+            }
+            // Pressing the one already open closes it: the list is what you step along.
+            //
+            // Once the job has been written down a child is a plasmid like any other, so pressing
+            // it opens the one it made and you are looking at the thing itself rather than at an
+            // account of it. Before that there is nothing to open: it is still arithmetic.
+            // The plasmid it was written down as, which is a plasmid like any other: no wash and
+            // no band, because on the thing itself nothing is going in and nothing is leaving.
+            Some(job_panel::Action::OpenMade(name)) => match self.made(ctx, &name) {
+                Some(path) => {
+                    self.opening_on = None;
+                    self.band_on = None;
+                    self.joins_on = None;
+                    vec![Request::Open(path)]
+                }
+                None => Vec::new(),
+            },
+            Some(job_panel::Action::Freeze) => {
+                self.freeze_job(ctx, &job);
+                Vec::new()
+            }
+            Some(job_panel::Action::Verify(order)) => {
+                self.start_verify(ctx, &order);
+                Vec::new()
+            }
+            // Pressing the order again puts it away, as pressing a child does.
+            Some(job_panel::Action::Bench(order)) => {
+                self.bench_on = (self.bench_on.as_deref() != Some(order.as_str())).then_some(order);
+                Vec::new()
+            }
+            Some(job_panel::Action::PutIn) => vec![Request::AskWhatGoesIn],
+            // MOVING THE OPENING MOVES NOTHING ALREADY IN THE TABLE: every line carries the place
+            // it was written with, so what this build already makes keeps on making it.
+            Some(job_panel::Action::OpenAt(place)) => match session.execute("change_build", &json!({ "job": job, "where": place })) {
+                Ok(_) => {
+                    self.job_page = None;
+                    vec![Request::Refresh]
+                }
+                Err(why) => vec![Request::Say(why.0)],
+            },
+            // A name and its bases to a line, which is what a supplier's bulk entry takes.
+            Some(job_panel::Action::CopyKind(kind)) => {
+                let lines: Vec<String> = order.iter().filter(|row| row.kind == kind).map(|row| format!("{}\t{}", row.name, row.sequence)).collect();
+                vec![Request::Copy(lines.join("\n"))]
+            }
+            None => Vec::new(),
+        });
+        out
+    }
+
+    /// Works out every child of the job, on a thread of its own.
+    ///
+    /// `plan_job` reads every parent and runs the method once per child, which on a job of ten
+    /// thousand is seconds: done between frames that is the window gone for the duration. It
+    /// writes nothing, so a window closed while it runs leaves nothing half-done.
+    fn run_job(&mut self, ctx: &Ctx, job: &str, signature: &str) {
+        if self.planning.is_some() {
+            return;
+        }
+        let (send, result) = channel();
+        let (root, job) = (ctx.root.to_path_buf(), job.to_string());
+        self.planning = Some(result);
+        self.planned_for = Some(signature.to_string());
+        std::thread::spawn(move || {
+            let Ok(project) = Project::open(&root) else {
+                let _ = send.send(Err("the project could not be opened".to_string()));
+                return;
+            };
+            let session = Session::new(project, Who { actor: Actor::Human, source: "window".into(), session: None });
+            let _ = send.send(session.execute("plan_job", &json!({ "job": job })).map_err(|e| e.0));
+        });
+    }
+
+    /// Writes the job down: every child as a plasmid of its own, with what it was built from, and
+    /// the order to place beside them.
+    ///
+    /// THE ONE STEP HERE THAT IS NOT ARITHMETIC, and the slow one: a child is a file, a journal
+    /// entry and a kept version, which is about thirty milliseconds each however fast the
+    /// planning was. A thousand children is half a minute, so it goes to a thread like Run and
+    /// the page says it is writing.
+    fn freeze_job(&mut self, ctx: &Ctx, job: &str) {
+        if self.freezing.is_some() || self.planning.is_some() {
+            return;
+        }
+        let (send, result) = channel();
+        let (root, job) = (ctx.root.to_path_buf(), job.to_string());
+        self.freezing = Some(result);
+        std::thread::spawn(move || {
+            let Ok(project) = Project::open(&root) else {
+                let _ = send.send(Err("the project could not be opened".to_string()));
+                return;
+            };
+            let session = Session::new(project, Who { actor: Actor::Human, source: "window".into(), session: None });
+            let _ = send.send(session.execute("freeze_job", &json!({ "job": job })).map_err(|e| e.0));
+        });
+    }
+
+    /// What to do at the bench with the order that is open, if one is.
+    ///
+    /// `read_order` reads two sheets off the disk and does arithmetic over them, which is cheap
+    /// and happens once per order opened rather than once a frame. A job frozen with ten
+    /// thousand children would be ten thousand tubes, so only the first of them are drawn and
+    /// the page says how many it left; the sheets in the folder always hold every one.
+    fn bench_for(&mut self, session: &Session, job: &str) -> Option<job_panel::Bench> {
+        let order = self.bench_on.clone()?;
+        if self.bench.as_ref().is_none_or(|(which, _)| which != &order) {
+            match session.execute("read_order", &json!({ "job": job, "order": order })) {
+                Ok(out) => self.bench = Some((order.clone(), out)),
+                Err(e) => {
+                    // A frozen order from before the sheets existed has nothing to read: say so
+                    // on the page rather than leaving the press looking broken.
+                    self.bench = Some((order.clone(), json!({ "reactions": [], "note": e.to_string() })));
+                }
+            }
+        }
+        let (_, out) = self.bench.as_ref()?;
+        let all = out["reactions"].as_array().cloned().unwrap_or_default();
+        let tubes: Vec<job_panel::Tube> = all
+            .iter()
+            .take(BENCH_TUBES)
+            .map(|r| job_panel::Tube {
+                name: r["reaction"].as_str().unwrap_or_default().to_string(),
+                makes: r["makes"].as_str().unwrap_or_default().to_string(),
+                step: r["step"].as_str().unwrap_or_default().to_string(),
+                temperature: r["temperature"].as_str().unwrap_or_default().to_string(),
+                add: r["add"]
+                    .as_array()
+                    .map(|adds| {
+                        adds.iter()
+                            .map(|a| job_panel::Add {
+                                piece: a["piece"].as_str().unwrap_or_default().to_string(),
+                                bp: a["length"].as_u64().unwrap_or_default() as usize,
+                                ng: a["ng"].as_f64().unwrap_or_default(),
+                                ul: a["ul"].as_f64(),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+            .collect();
+        Some(job_panel::Bench {
+            order,
+            more: all.len().saturating_sub(tubes.len()),
+            tubes,
+            waiting: out["pieces_not_measured"].as_u64().unwrap_or_default() as usize,
+        })
+    }
+
+    /// Makes a verification whose maps are the plasmids an order wrote, on a thread of its own.
+    ///
+    /// A map is a copy kept in the verification's folder — a file, a journal entry and a kept
+    /// version each, the same thirty milliseconds a child cost to freeze. Nine is nothing; the
+    /// job that made ten thousand would be minutes, so it goes off the frame like the other two.
+    fn start_verify(&mut self, ctx: &Ctx, order: &str) {
+        if self.verifying.is_some() {
+            return;
+        }
+        let (send, result) = channel();
+        let (root, order) = (ctx.root.to_path_buf(), order.to_string());
+        self.verifying = Some(result);
+        std::thread::spawn(move || {
+            let Ok(project) = Project::open(&root) else {
+                let _ = send.send(Err("the project could not be opened".to_string()));
+                return;
+            };
+            let session = Session::new(project, Who { actor: Actor::Human, source: "window".into(), session: None });
+            let _ = send.send(session.execute("verify_order", &json!({ "order": order })).map_err(|e| e.0));
+        });
+    }
+
+    /// Takes the verification when the thread has made it, and goes there.
+    fn take_verified(&mut self) -> Vec<Request> {
+        let Some(result) = &self.verifying else {
+            return Vec::new();
+        };
+        match result.try_recv() {
+            Ok(Ok(out)) => {
+                self.verifying = None;
+                let Some(folder) = out["created"].as_str() else {
+                    return vec![Request::Say("the verification was made but did not say where".into())];
+                };
+                // The maps it copied are plasmids in the project now, so the listing is stale.
+                vec![Request::Refresh, Request::GoVerify(folder.to_string())]
+            }
+            Ok(Err(why)) => {
+                self.note = Some(why.clone());
+                self.verifying = None;
+                vec![Request::Say(why)]
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => Vec::new(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.verifying = None;
+                vec![Request::Say("the verification stopped without saying why".into())]
+            }
+        }
+    }
+
+    /// Takes the frozen order when the thread has written it.
+    fn take_frozen(&mut self) -> Vec<Request> {
+        let Some(result) = &self.freezing else {
+            return Vec::new();
+        };
+        match result.try_recv() {
+            Ok(Ok(out)) => {
+                self.frozen = out["order"].as_str().map(str::to_string);
+                self.freezing = None;
+                // The plasmids it wrote are in the project now.
+                vec![Request::Refresh]
+            }
+            Ok(Err(why)) => {
+                self.note = Some(why.clone());
+                self.freezing = None;
+                vec![Request::Say(why)]
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => Vec::new(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.freezing = None;
+                Vec::new()
+            }
+        }
+    }
+
+    /// Takes the plan when the thread has one.
+    fn take_plan(&mut self) {
+        let Some(result) = &self.planning else {
+            return;
+        };
+        match result.try_recv() {
+            Ok(Ok(plan)) => {
+                self.plan = Some(plan);
+                self.planning = None;
+            }
+            Ok(Err(why)) => {
+                self.note = Some(why);
+                self.planning = None;
+                self.planned_for = None;
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.planning = None;
+                self.planned_for = None;
+            }
+        }
+    }
+
+    /// The plasmid a child became, once the job has been written down: the one of that name
+    /// inside the order that was frozen, and not another of the same name elsewhere.
+    fn made(&self, ctx: &Ctx, child: &str) -> Option<String> {
+        // EVERY ORDER THIS JOB HAS, and not only one frozen in this window. The DNA takes a
+        // fortnight to arrive and the window will have been shut a dozen times by then; asking
+        // only what this session did would say a plasmid on disk had never been made.
+        let mut orders: Vec<String> = self.job_page.as_ref().map(|page| orders_of(page).into_iter().map(|o| o.folder).collect()).unwrap_or_default();
+        orders.extend(self.frozen.clone());
+        orders.iter().find_map(|order| {
+            let within = format!("{order}/plasmids/");
+            ctx.listing.iter().map(|l| crate::label(&l.path)).find(|path| path.starts_with(&within) && path.rsplit('/').next() == Some(child))
+        })
+    }
+
+    /// A method's own title and sentence, from its `about()`. Asked once and kept: it compiles the
+    /// method to ask it.
+    fn method_words(&mut self, session: &Session, method: &str) -> (String, String) {
+        let Ok(said) = session.execute("list_methods", &json!({ "method": method })) else {
+            return (method.to_string(), String::new());
+        };
+        let title = said["reads_as"]["title"].as_str().unwrap_or(method).to_string();
+        let about = said["reads_as"]["about"].as_str().unwrap_or_default().to_string();
+        (title, about)
     }
 
     /// The folder's page: what is on disk about this build, and the verbs on it.
@@ -978,9 +1659,8 @@ impl Build {
                 // BUILD MORE GOES INTO THE SAME BACKBONE, opened the same way: the folder's copy
                 // is opened and the cut it uses comes back with it.
                 let backbone = page["backbone"].as_str().unwrap_or_default().to_string();
-                self.open_folder = None;
-                self.page = None;
-                self.page_products.clear();
+                self.backbone_changed();
+                self.console = true;
                 vec![Request::Open(backbone)]
             }
             Some(folder_page::Action::OpenDesign(name)) => {
@@ -1028,6 +1708,383 @@ impl Build {
 }
 
 /// What `design_builds` said about one insert, as a row.
+/// What leaves the parent, from what the child keeps of it: the map washes the stretch that is
+/// removed, and the plan says the stretch that stays.
+///
+/// `keeps` is 1-based inclusive and may run through the origin; the wash is half-open `[up, down)`
+/// 0-based, which is what the one base of difference at each end is. A child that keeps nothing of
+/// its parent by cutting — a backbone amplified outward from a point — removes nothing.
+fn leaves(child: &Value, length: i64) -> Option<(i64, i64)> {
+    let kept = child["keeps"].as_array()?.first()?;
+    let (from, to) = (kept["from"].as_i64()?, kept["to"].as_i64()?);
+    let up = to % length;
+    let down = (from - 1).rem_euclid(length);
+    (up != down).then_some((up, down))
+}
+
+/// THE INSERT STANDING OVER THE OPENING IT GOES INTO, drawn on the parent (Max, 2026-11-28: "the
+/// parent backbone and the inserts painted as bands above … you can see them, zoom in, see
+/// temperature or the overlap sequence highlighted").
+///
+/// Two facts from the plan meet here. The ring says where each piece lands ON THE CHILD, and
+/// `from_parent` says where the parent's own piece sat ON THE PARENT — which is the opening, read
+/// from the other side. Between them the band's own coordinates follow: 0 is the first base after
+/// the parent's piece ends, and a piece reaching back over backbone that STAYS has a negative
+/// start. That is the homology arm, it is drawn lying over DNA that is not going anywhere, and it
+/// is the whole of what makes the method make sense at a glance.
+///
+/// The ring begins at the parent's own piece, so the rest of it is what goes in. One band per
+/// child, never per job: each child is its own plasmid, and summing them would scale the band to
+/// the total of every row while its segments spanned one.
+fn band_of(child: &Value, parent_len: i64) -> Option<OuterBand> {
+    if parent_len <= 0 {
+        return None;
+    }
+    let sat = &child["from_parent"];
+    let (sat_from, sat_to) = (sat["from"].as_i64()?, sat["to"].as_i64()?);
+    let ring = child["assembly"].as_array()?;
+    let (kept, going_in) = ring.split_first()?;
+    if going_in.is_empty() {
+        return None;
+    }
+    let child_len = child["length"].as_i64().filter(|l| *l > 0)?;
+    let insert_bp = child_len - kept["lands"].as_i64()?;
+    let kept_end = kept["to"].as_i64()?;
+    // Child coordinates to band coordinates. Past the insert's far end means it has wrapped back
+    // onto backbone that stays, which the band reads as a negative offset.
+    let along = |x: i64| {
+        let d = (x - kept_end - 1).rem_euclid(child_len);
+        if d > insert_bp { d - child_len } else { d }
+    };
+    let segments: Vec<BandSegment> = going_in
+        .iter()
+        .enumerate()
+        .map(|(i, piece)| {
+            let from_bp = along(piece["from"].as_i64().unwrap_or(1));
+            BandSegment {
+                name: format!("{} {}", piece["piece"].as_str().unwrap_or_default(), piece["name"].as_str().unwrap_or_default()),
+                from_bp,
+                to_bp: from_bp + piece["lands"].as_i64().unwrap_or_default(),
+                // ONE COLOUR PER PIECE ACROSS BOTH PICTURES: the ring under the child list and the
+                // band on the parent's map are the same pieces, and the eye should not have to be
+                // told so. The parent's own piece holds the first hue, as it does in the legend.
+                color: hex_of(console::frag_color(i + 1)),
+                tier: Some(i % 2),
+            }
+        })
+        .collect();
+    let seams = child["seams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .enumerate()
+        .filter_map(|(i, seam)| Some(BandSeam { at_bp: along(seam["from"].as_i64()?), tm: seam["tm"].as_f64()?, label: format!("{}", i + 1) }))
+        .collect();
+    Some(OuterBand {
+        // The opening is what the parent's own piece is NOT: it starts where that piece ends and
+        // runs to where it begins again. Equal when nothing is removed, which is a point.
+        up: sat_to.rem_euclid(parent_len),
+        down: (sat_from - 1).rem_euclid(parent_len),
+        left_arm_bp: segments.first().map_or(0, |s| (-s.from_bp).max(0)),
+        right_arm_bp: segments.last().map_or(0, |s| (s.to_bp - insert_bp).max(0)),
+        insert_bp,
+        color: hex_of(theme::INSERT),
+        arm_color: Some(hex_of(theme::ARM)),
+        label: None,
+        segments,
+        seams,
+    })
+}
+
+/// WHERE THE JUNCTIONS LAND ON THE PARENT, for the letters rather than the ring.
+///
+/// Only the two outer ones touch the parent at all: a junction between two inserted pieces is in
+/// DNA this construct has never had, and drawing it here would put it on bases it has nothing to
+/// do with. The two that do are the homology arms, lying over backbone that STAYS — which is why
+/// the band draws them outside its own body, and why they can be shown on the sequence.
+///
+/// Nothing at all for a method that joins without sharing bases: a blunt ligation has a junction
+/// and no overlap, and an empty ribbon would be a claim about bases that are not shared.
+fn joins_of(band: &OuterBand, parent_len: i64) -> Vec<bios_ui::rows::Join> {
+    if parent_len <= 0 {
+        return Vec::new();
+    }
+    let at = |from: i64, to: i64, tm: Option<f64>| bios_ui::rows::Join {
+        start: from.rem_euclid(parent_len) as usize,
+        end: to.rem_euclid(parent_len) as usize,
+        tm,
+    };
+    let mut out = Vec::new();
+    // The ring starts at the parent's own piece, so the first seam is the one at the upstream cut
+    // and the last is the one that closes back onto it.
+    if band.left_arm_bp > 0 {
+        out.push(at(band.up - band.left_arm_bp, band.up - 1, band.seams.first().map(|s| s.tm)));
+    }
+    if band.right_arm_bp > 0 {
+        out.push(at(band.down, band.down + band.right_arm_bp - 1, band.seams.last().map(|s| s.tm)));
+    }
+    out
+}
+
+/// The orders this job has already been frozen into, as `read_job` reports them.
+///
+/// These come off the folders on disk and not out of this window's memory, which is the whole
+/// point of them: the DNA takes two weeks to arrive and the window will have been shut a dozen
+/// times by then.
+fn orders_of(page: &Value) -> Vec<job_panel::Ordered> {
+    page["frozen"]
+        .as_array()
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| {
+                    let folder = row["order"].as_str()?.to_string();
+                    Some(job_panel::Ordered {
+                        label: folder.rsplit('/').next().unwrap_or(&folder).to_string(),
+                        children: row["children"].as_u64().unwrap_or_default() as usize,
+                        stale: row["stale"].as_bool().unwrap_or_default(),
+                        // One edited parent is one line to read, however many of the order's
+                        // children were built on it: the answer names the parent once per child,
+                        // and "rolling circle, rolling circle, rolling circle" says nothing more
+                        // than "rolling circle".
+                        changed: row["changed"]
+                            .as_array()
+                            .map(|c| {
+                                let mut seen = std::collections::HashSet::new();
+                                c.iter()
+                                    .filter_map(|w| w["parent"].as_str().or_else(|| w.as_str()))
+                                    .filter(|name| seen.insert(*name))
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                        folder,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What a plan was worked out from: the lines that make something, and what each one makes from.
+/// Anything else having changed, a plan is a list that no longer matches its inputs.
+fn job_signature(page: &Value) -> String {
+    format!("{}|{}", page["lines"], page["makes"])
+}
+
+/// What the whole job came to: the numbers that collapse, which is what Run is for.
+fn tally_of(plan: &Value) -> job_panel::Tally {
+    let children = plan["children"].as_array().cloned().unwrap_or_default();
+    let planned = children.iter().filter(|c| c["planned"] == json!(true)).count();
+    let checked = children.iter().filter(|c| c["checked"] == json!(true)).count();
+    let refused = children.iter().filter(|c| c["planned"] != json!(true)).count();
+    job_panel::Tally {
+        children: children.len(),
+        checked,
+        // Planned, but something about it wants a person: a warning, or a check that did not pass.
+        need_you: planned - checked,
+        refused,
+        to_buy: plan["to_order"].as_array().map_or(0, Vec::len),
+    }
+}
+
+/// The oligos one child is made with, by name and bases: what to hold against its parent so the
+/// primers that open it can be seen sitting on it.
+fn oligos_of(plan: &Value, child: &str) -> Vec<(String, String)> {
+    let numbers: Vec<u64> = plan["recipes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["child"].as_str() == Some(child))
+        .and_then(|r| r["pieces"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(Value::as_u64)
+        .collect();
+    plan["to_order"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|p| p["kind"].as_str() == Some("oligo"))
+        .filter(|p| p["n"].as_u64().is_some_and(|n| numbers.contains(&n)))
+        .filter_map(|p| Some((p["name"].as_str()?.to_string(), p["sequence"].as_str()?.to_string())))
+        .collect()
+}
+
+/// What to buy, each distinct thing once, in the order's own numbering — grouped by kind, so the
+/// oligos stand together and the pieces a supplier makes stand together.
+fn order_of(plan: &Value) -> Vec<job_panel::OrderRow> {
+    let mut rows: Vec<job_panel::OrderRow> = plan["to_order"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| job_panel::OrderRow {
+            n: p["n"].as_u64().unwrap_or_default() as usize,
+            kind: p["kind"].as_str().unwrap_or("piece").to_string(),
+            name: p["name"].as_str().unwrap_or_default().to_string(),
+            bp: p["length"].as_u64().unwrap_or_default() as usize,
+            note: p["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" · "),
+            sequence: p["sequence"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect();
+    // By kind, and by the order's own number within a kind: the number on the sheet is the number
+    // on the tube, so it must never be sorted away.
+    rows.sort_by(|a, b| a.kind.cmp(&b.kind).then(a.n.cmp(&b.n)));
+    rows
+}
+
+/// Every child the job would make, in the table's own order. `made` says which of them have been
+/// written down already, so that those can offer the plasmid itself as well as the plan for it.
+fn children_of(plan: &Value, made: &dyn Fn(&str) -> bool) -> Vec<Planned> {
+    plan["children"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|c| {
+            let name = c["name"].as_str().unwrap_or_default().to_string();
+            // A child the method refused has no length: it was never planned, so `0 bp` beside
+            // its name would be a measurement of something that does not exist.
+            Planned {
+                bp: c["length"].as_u64().map(|bp| bp as usize),
+                ok: c["checked"] == json!(true),
+                refused: !c["refused"].as_array().is_none_or(Vec::is_empty),
+                made: made(&name),
+                name,
+            }
+        })
+        .collect()
+}
+
+/// One child as Run worked it out, for Build's own column.
+struct Planned {
+    name: String,
+    /// How long it comes out; `None` where the method refused to plan it.
+    bp: Option<usize>,
+    /// Everything that could be checked about it passed.
+    ok: bool,
+    /// The method would not plan it at all, which is neither sound nor merely unchecked.
+    refused: bool,
+    /// It has been written down and is a plasmid of its own now.
+    made: bool,
+}
+
+/// One child in full: its junctions, and what the order numbers it is made of.
+fn chosen_child(plan: &Value, name: &str) -> Option<job_panel::Chosen> {
+    let child = plan["children"].as_array()?.iter().find(|c| c["name"].as_str() == Some(name))?;
+    let seams = child["seams"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|s| job_panel::Seam {
+            bp: s["bp"].as_u64().unwrap_or_default() as usize,
+            tm: s["tm"].as_f64(),
+            unambiguous: s["unambiguous"].as_bool(),
+            reads: s["reads"].as_str().unwrap_or_default().to_string(),
+            from: s["from"].as_i64().unwrap_or_default(),
+            to: s["to"].as_i64().unwrap_or_default(),
+        })
+        .collect();
+    // THE RING, as the plan reports it. The picture works nothing out: the places, the lengths and
+    // the names are the command's own answer, so what is drawn is what an agent reading the same
+    // job is told.
+    let parts = child["assembly"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|p| job_panel::Part {
+            piece: p["piece"].as_str().unwrap_or_default().to_string(),
+            name: p["name"].as_str().unwrap_or_default().to_string(),
+            lands: p["lands"].as_u64().unwrap_or_default() as usize,
+            from: p["from"].as_i64().unwrap_or_default(),
+            to: p["to"].as_i64().unwrap_or_default(),
+            bought: p["bought"] == json!(true),
+            what: p["what"].as_str().unwrap_or_default().to_string(),
+        })
+        .collect();
+    // The recipe is the order's own numbers, so what is read here is what is on the sheet.
+    let pieces = plan["recipes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|r| r["child"].as_str() == Some(name))
+        .and_then(|r| r["pieces"].as_array().cloned())
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|n| {
+            let n = n.as_u64()?;
+            let row = plan["to_order"].as_array()?.iter().find(|p| p["n"].as_u64() == Some(n))?;
+            Some(format!("{n} {}", row["name"].as_str().unwrap_or_default()))
+        })
+        .collect();
+    Some(job_panel::Chosen {
+        name: name.to_string(),
+        made: false,
+        bp: child["length"].as_u64().map(|bp| bp as usize),
+        checked: child["checked"] == json!(true),
+        refused: child["refused"].as_array().into_iter().flatten().filter_map(|r| r.as_str()).map(str::to_string).collect(),
+        seams,
+        pieces,
+        parts,
+    })
+}
+
+/// The children that need a person, worst first: refused before merely warned. These are what Run
+/// lands you on, because the rest is a count.
+fn trouble_in(plan: &Value) -> Vec<job_panel::Trouble> {
+    let mut out = Vec::new();
+    for child in plan["children"].as_array().into_iter().flatten() {
+        let name = child["name"].as_str().unwrap_or_default().to_string();
+        let refused: Vec<&str> = child["refused"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let warnings: Vec<&str> = child["warnings"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        let stopped = child["planned"] != json!(true);
+        let says = if !refused.is_empty() {
+            refused.join(" · ")
+        } else if !warnings.is_empty() {
+            warnings.join(" · ")
+        } else if child["checked"] != json!(true) {
+            child["rebuild_note"].as_str().unwrap_or("something about it could not be checked").to_string()
+        } else {
+            continue;
+        };
+        out.push(job_panel::Trouble { name, says, stopped });
+    }
+    out.sort_by_key(|t| !t.stopped);
+    out
+}
+
+/// The distinct things `pick` finds across the rows, each with how many rows named it, in the
+/// order they first appear — which is the table's own order, so the page reads as the file does.
+fn counted(rows: &[Value], pick: impl Fn(&Value) -> Option<String>) -> Vec<(String, usize)> {
+    let mut out: Vec<(String, usize)> = Vec::new();
+    for found in rows.iter().filter_map(pick) {
+        match out.iter_mut().find(|(name, _)| *name == found) {
+            Some((_, n)) => *n += 1,
+            None => out.push((found, 1)),
+        }
+    }
+    out
+}
+
+/// The distinct parents or inserts across the rows, as rows to press. `by_lines` says what the
+/// note on the right is: how many lines name this parent, or how long this insert is.
+///
+/// A name is matched back to a plasmid in the project so that pressing it opens that plasmid.
+/// Bases written into the table itself match nothing, and are a row that does not open.
+fn named(rows: &[Value], ctx: &Ctx, pick: impl Fn(&Value) -> Option<String>, by_lines: bool) -> Vec<job_panel::Named> {
+    counted(rows, pick)
+        .into_iter()
+        .map(|(name, lines)| {
+            let found = ctx.listing.iter().find(|l| l.name == name);
+            let note = if by_lines {
+                if lines == 1 { "1 line".to_string() } else { format!("{lines} lines") }
+            } else {
+                found.map_or_else(|| format!("{} bp", name.len()), |l| format!("{} bp", l.length))
+            };
+            let path = found.map(|l| crate::label(&l.path)).unwrap_or_default();
+            job_panel::Named { name, path, note }
+        })
+        .collect()
+}
+
 fn read_design(value: &Value) -> Designed {
     if let Some(why) = value["could_not_design"].as_str() {
         return Designed { chip: why.to_string(), warn: true, ..Designed::default() };

@@ -99,7 +99,87 @@ pub const COMMANDS: &[CommandSpec] = &[
         effect: Effect::Read,
         run: Run::Call(protein_stats),
     },
+    CommandSpec {
+        name: "reaction_mix",
+        description: "How much of each piece to put in one assembly, equimolar: the same number of molecules of every piece, so the mass of a piece follows its length and a long one weighs more than a short one in the same tube. Give the pieces as [{\"name\": \"backbone\", \"length_bp\": 4200, \"ng_per_ul\": 68}] - or \"sequence\" instead of a length, which weighs it from its own bases rather than the 650 g/mol average - and how many picomoles of each the reaction wants. Each piece comes back with the nanograms it must contribute and, where you have said what it arrived at, the microlitres to pipette. A piece you have not measured yet still says its nanograms, so the sheet can be read before the tubes are opened. With total_ul, what is left for the master mix is said too.",
+        params: &[
+            Param {
+                name: "pieces",
+                kind: Kind::Objects,
+                required: true,
+                description: "The pieces going in, as [{\"name\": ..., \"length_bp\": ... or \"sequence\": ..., \"ng_per_ul\": ...}]. ng_per_ul may be left out for a piece that has not arrived or been measured.",
+            },
+            Param {
+                name: "pmol_each",
+                kind: Kind::Number,
+                required: false,
+                description: "Picomoles of every piece (default 0.05, which is the usual order of magnitude for a Gibson or a ligation; a supplier's protocol may say otherwise).",
+            },
+            Param {
+                name: "total_ul",
+                kind: Kind::Number,
+                required: false,
+                description: "The whole reaction's volume, to say what is left for the master mix after the pieces.",
+            },
+        ],
+        effect: Effect::Read,
+        run: Run::Call(reaction_mix),
+    },
 ];
+
+/// The picomoles of each piece a reaction wants when nobody has said: the order of magnitude a
+/// Gibson or a ligation is set up at. Named here rather than buried in the reader, because it is
+/// a convention and not a law.
+const PMOL_EACH: f64 = 0.05;
+
+fn reaction_mix(_: &Session, args: &Args) -> Result<Value, Failure> {
+    let rows = args.objects("pieces");
+    if rows.is_empty() {
+        return Err(Failure("reaction_mix needs at least one piece".into()));
+    }
+    let pmol_each = args.opt_num("pmol_each")?.unwrap_or(PMOL_EACH);
+    if !(pmol_each > 0.0 && pmol_each.is_finite()) {
+        return Err(Failure("pmol_each is how much of every piece goes in, so it must be more than nothing".into()));
+    }
+
+    let mut pieces: Vec<(String, u64, Option<&str>, Option<f64>)> = Vec::new();
+    for (i, row) in rows.iter().enumerate() {
+        let name = row.get("name").and_then(Value::as_str).map_or_else(|| format!("piece {}", i + 1), str::to_string);
+        let bases = row.get("sequence").and_then(Value::as_str);
+        let length = match (bases, row.get("length_bp").and_then(Value::as_u64)) {
+            (Some(bases), _) => seq::clean_seq(bases).len() as u64,
+            (None, Some(bp)) => bp,
+            (None, None) => {
+                return Err(Failure(format!("{name:?} says neither its length_bp nor its sequence, so there is no telling what it weighs")));
+            }
+        };
+        if length == 0 {
+            return Err(Failure(format!("{name:?} is nothing long")));
+        }
+        pieces.push((name, length, bases, row.get("ng_per_ul").and_then(Value::as_f64)));
+    }
+
+    let portions = q::equimolar(&pieces, pmol_each);
+    let used: f64 = portions.iter().filter_map(|p| p.ul).sum();
+    let total = args.opt_num("total_ul")?;
+    Ok(json!({
+        "pmol_each": pmol_each,
+        "pieces": portions.iter().map(|p| json!({
+            "name": p.name,
+            "length": p.length,
+            "molecular_weight_g_per_mol": signif(p.weight, 6),
+            "molecular_weight_from": p.basis.words(),
+            "add": { "pmol": pmol_each, "ng": signif(p.ng, 3), "ul": p.ul.map(|v| signif(v, 3)) },
+        })).collect::<Vec<_>>(),
+        "pieces_ul": signif(used, 3),
+        "master_mix_ul": total.map(|t| signif(t - used, 3)),
+        "formulas": [
+            "ng = pmol x g/mol / 1000",
+            "ul = ng / (ng/ul)",
+            "equimolar: every piece the same pmol, so its mass follows its length",
+        ],
+    }))
+}
 
 /// Rounded to `digits` significant figures, so an answer reads as a number someone would write
 /// down rather than as the last bit of a float.

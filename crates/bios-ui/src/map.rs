@@ -363,8 +363,9 @@ pub fn show_moving(
     motion: &mut Motion,
     cuts: &[CutSite],
     layers: Layers,
+    overlay: Overlay<'_>,
 ) -> Option<MapGesture> {
-    show_inner(ui, rect, c, cursor, view, motion, cuts, layers, Overlay::default())
+    show_inner(ui, rect, c, cursor, view, motion, cuts, layers, overlay)
 }
 
 #[allow(clippy::too_many_arguments)]

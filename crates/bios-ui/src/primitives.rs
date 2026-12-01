@@ -124,11 +124,20 @@ impl<'a> Button<'a> {
         let mut ink = if self.enabled { theme::MUTED } else { theme::alpha(theme::MUTED, 0.4) };
         match (self.tone, self.material) {
             (Tone::Solid, material) => {
-                if material == Material::Glass {
-                    shadow(painter, rect, radius, theme::SHADOW_1);
+                // A SOLID BUTTON THAT CANNOT BE PRESSED HAS TO LOOK IT. It took its full accent
+                // whether or not it was enabled, so Run while a run is in flight, and "Make
+                // plasmids & order list" on a job whose every child was refused, both read as
+                // the one thing on the page to press — and pressing did nothing.
+                if !self.enabled {
+                    painter.rect_filled(rect, corner(radius, rect), theme::alpha(theme::ACCENT, 0.35));
+                    ink = theme::alpha(theme::ON_ACCENT, 0.75);
+                } else {
+                    if material == Material::Glass {
+                        shadow(painter, rect, radius, theme::SHADOW_1);
+                    }
+                    painter.rect_filled(rect, corner(radius, rect), theme::mix(theme::ACCENT_HOVER, theme::ACCENT, lit));
+                    ink = theme::ON_ACCENT;
                 }
-                painter.rect_filled(rect, corner(radius, rect), theme::mix(theme::ACCENT_HOVER, theme::ACCENT, lit));
-                ink = theme::ON_ACCENT;
             }
             (Tone::Ghost, Material::Ghost) => {
                 if lit > 0.0 {
@@ -290,6 +299,18 @@ pub fn group(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material, sq
 /// An `.oge-btn-group-sm` (with `size="sm"` buttons) with its top-left at `at`.
 pub fn group_small(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material) -> Option<usize> {
     group_sized(ui, at, segments, material, false, SMALL, None)
+}
+
+/// The width a small group of square segments takes: an icon group reads as one control when its
+/// segments are square, however wide the glyphs are.
+pub fn group_small_square_width(ui: &Ui, segments: &[Segment]) -> f32 {
+    width_of(ui, segments, true, SMALL)
+}
+
+/// A small group of square 24×24 segments with its top-left at `at`: icons alone, each saying what
+/// it is on hover.
+pub fn group_small_square(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material) -> Option<usize> {
+    group_sized(ui, at, segments, material, true, SMALL, None)
 }
 
 /// A small group `width` wide whose segments share it evenly, in 11px type, so it reads as one

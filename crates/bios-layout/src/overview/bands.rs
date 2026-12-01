@@ -138,15 +138,20 @@ pub fn layout_band(band: &OuterBand, l: i64, min_body_frac: Option<f64>) -> Band
     let left_bp = 0.max((band.left_arm_bp as f64 * scale).floor() as i64);
     let right_bp = 0.max((band.right_arm_bp as f64 * scale).floor() as i64);
 
-    let arm_left = if left_bp > 0 { split_span(modulo(up - left_bp, l), modulo(up - 1, l), l) } else { Vec::new() };
-    let arm_right = if right_bp > 0 { split_span(modulo(down, l), modulo(down + right_bp - 1, l), l) } else { Vec::new() };
-
     // The body's extent in bases, whether it comes from the opening or (for a pure insertion) from
     // the minimum wedge that keeps it visible.
     let half = 1.max(js_round((min_body_frac * l as f64) / 2.0) as i64);
     let body_start = if removed > 0 { up } else { modulo(up - half, l) };
     let body_len = if removed > 0 { removed } else { half * 2 };
     let body = split_span(modulo(body_start, l), modulo(body_start + body_len - 1, l), l);
+
+    // THE ARMS LIE EITHER SIDE OF THE BODY, not either side of the cut. They are the same thing
+    // wherever something is removed, since the body then starts at the cut and ends at `down`;
+    // at a point opening the body is a wedge centred on the cut, and an arm measured from the
+    // cut would lie over half of it.
+    let arm_left = if left_bp > 0 { split_span(modulo(body_start - left_bp, l), modulo(body_start - 1, l), l) } else { Vec::new() };
+    let arm_right =
+        if right_bp > 0 { split_span(modulo(body_start + body_len, l), modulo(body_start + body_len + right_bp - 1, l), l) } else { Vec::new() };
 
     // ONE MAPPING, from "bp along the insert" to "where round the molecule", and everything drawn on
     // this band goes through it, so a seam can never land off the boundary it names.
@@ -159,10 +164,10 @@ pub fn layout_band(band: &OuterBand, l: i64, min_body_frac: Option<f64>) -> Band
     let total_bp = if band.insert_bp != 0 { band.insert_bp } else { 1 };
     let at_base = |bp: i64| -> f64 {
         if bp <= 0 {
-            return (up + bp) as f64;
+            return (body_start + bp) as f64;
         }
         if bp >= total_bp {
-            return (down + (bp - total_bp)) as f64;
+            return (body_start + body_len + (bp - total_bp)) as f64;
         }
         body_start as f64 + (body_len * bp) as f64 / total_bp as f64
     };

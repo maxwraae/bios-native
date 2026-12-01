@@ -527,6 +527,21 @@ const FALLBACK_OVERLAP: i64 = 30;
 /// Overlap length bounds. The same 18–60 the arms have always used.
 const OL_MIN: i64 = 18;
 const OL_MAX: i64 = 60;
+
+/// How long an overlap may be. A CONSTRAINT, not a length: the solver's whole job is to choose
+/// within it so that every junction in one tube melts at the same temperature.
+///
+/// It is a parameter rather than a constant because a method file states its own range, and
+/// "50–80 bp, no sliding" is a different method from "18–60 bp, matched" without being different
+/// code. Every caller inside this module passes [`DEFAULT_BOUNDS`], so the recorded answers in
+/// `tests/fixtures/gibson.goldens.json` are unaffected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct OverlapBounds {
+    pub min: i64,
+    pub max: i64,
+}
+
+pub(crate) const DEFAULT_BOUNDS: OverlapBounds = OverlapBounds { min: OL_MIN, max: OL_MAX };
 /// How far a boundary we own may slide, in bp, looking for a stretch that melts at the target.
 const JUNCTION_WIGGLE: i64 = 220;
 
@@ -551,13 +566,13 @@ pub(crate) fn gc_of(s: &str) -> f64 {
 
 /// Every (position, length) overlap in a window, with its Tm. `from == to` is the fixed case: one
 /// position, and only the length to choose.
-fn overlap_options(full: &str, from: i64, to: i64) -> Vec<OverlapChoice> {
+fn overlap_options(full: &str, from: i64, to: i64, bounds: OverlapBounds) -> Vec<OverlapChoice> {
     let n = len64(full);
     let mut out = Vec::new();
     let mut pos = from.max(0);
-    let last = to.min(n - OL_MIN);
+    let last = to.min(n - bounds.min);
     while pos <= last {
-        for len in OL_MIN..=OL_MAX {
+        for len in bounds.min..=bounds.max {
             if pos + len > n {
                 break;
             }
@@ -703,7 +718,7 @@ fn matched_windows(full: &str, max_len: i64, k: usize) -> Option<Vec<Vec<Overlap
         if hi < lo {
             return None;
         }
-        let opts = overlap_options(full, lo, hi);
+        let opts = overlap_options(full, lo, hi, DEFAULT_BOUNDS);
         if opts.is_empty() {
             return None;
         }
@@ -1880,7 +1895,7 @@ struct OuterArms {
 /// cuts, and every boundary between fragments the user actually typed. Each may still choose its own
 /// LENGTH. Once they agree on a temperature, the boundaries we own — the ones inside a single
 /// ordered fragment — slide until they match it.
-fn match_outer_junctions(arms: &mut OuterArms, v: &VectorContext, frags: &[GibsonFragment], target_tm: f64) {
+fn match_outer_junctions(arms: &mut OuterArms, v: &VectorContext, frags: &[GibsonFragment], target_tm: f64, bounds: OverlapBounds) {
     let insert_only: String = frags.iter().map(|f| f.seq.as_str()).collect();
     // A fragment-boundary overlap grows RIGHTWARD from the boundary, so its bases come from the
     // insert (and, at the last boundary, the right arm) and never from the left arm. Measuring it on
@@ -1891,21 +1906,21 @@ fn match_outer_junctions(arms: &mut OuterArms, v: &VectorContext, frags: &[Gibso
     let tail = format!("{insert_only}{}", arms.right);
     // The left arm grows BACKWARD from the cut, so its options are the suffixes of `vector` ending
     // at left_end; the right arm's are the prefixes starting at right_start.
-    let left_opts: Vec<OverlapChoice> = (OL_MIN..=OL_MAX)
+    let left_opts: Vec<OverlapChoice> = (bounds.min..=bounds.max)
         .filter(|len| v.anneal_end - len >= 0)
         .filter_map(|len| {
             let from = v.anneal_end - len;
             gibson_tm(js_slice(&v.vector, from, v.anneal_end)).map(|tm| OverlapChoice { pos: from, len, tm })
         })
         .collect();
-    let right_opts = overlap_options(&v.vector, v.anneal_start, v.anneal_start);
+    let right_opts = overlap_options(&v.vector, v.anneal_start, v.anneal_start, bounds);
     // Fragment boundaries, walked plainly. Searching for the fragment would misplace a junction the
     // moment two fragments share a name, which is exactly the kind of thing nobody notices.
     let mut fixed_frag_opts: Vec<Vec<OverlapChoice>> = Vec::new();
     let mut cursor = 0i64;
     for f in frags.iter().take(frags.len().saturating_sub(1)) {
         cursor += len64(&f.seq);
-        fixed_frag_opts.push(overlap_options(&tail, cursor, cursor));
+        fixed_frag_opts.push(overlap_options(&tail, cursor, cursor, bounds));
     }
 
     let mut reach: Vec<Option<(f64, f64)>> = vec![reachable(&left_opts), reachable(&right_opts)];
@@ -1999,7 +2014,7 @@ pub fn design_gibson_multi(input: &DesignGibsonMultiInput) -> Result<DesignGibso
         shared_target: input.target_tm,
     };
     if input.match_overlaps {
-        match_outer_junctions(&mut arms, &v, &frags, input.target_tm);
+        match_outer_junctions(&mut arms, &v, &frags, input.target_tm, DEFAULT_BOUNDS);
     }
 
     // AN ARM THAT ISN'T THERE IS NOT A 0 °C JUNCTION. Opening a LINEAR backbone at one of its ends
@@ -2028,7 +2043,11 @@ pub fn design_gibson_multi(input: &DesignGibsonMultiInput) -> Result<DesignGibso
         .iter()
         .map(|&b| {
             let walked = || tm_range(&full, b, input.target_tm, 20, 60).pos - b;
-            if input.match_overlaps { pick_at(&overlap_options(&full, b, b), arms.shared_target).map_or_else(walked, |c| c.len) } else { walked() }
+            if input.match_overlaps {
+                pick_at(&overlap_options(&full, b, b, DEFAULT_BOUNDS), arms.shared_target).map_or_else(walked, |c| c.len)
+            } else {
+                walked()
+            }
         })
         .collect();
     let layout = MultiLayout { full, frags: &frags, boundaries, overlap_len };

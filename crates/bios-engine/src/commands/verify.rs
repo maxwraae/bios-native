@@ -77,6 +77,16 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: Run::Call(create_verification),
     },
     CommandSpec {
+        name: "verify_order",
+        description: "Start a verification for the plasmids a frozen order made: one map per child, ready for reads. This is how a build closes — the candidate maps are what the build says it built, so \"which construct is in this well\" is answered against the right few rather than against the whole project.",
+        params: &[
+            Param { name: "order", kind: Kind::String, required: true, description: "The frozen order's folder, as read_job names it." },
+            Param { name: "name", kind: Kind::String, required: false, description: "What to call the run. Default: the order's own name." },
+        ],
+        effect: Effect::Write,
+        run: Run::Call(verify_order),
+    },
+    CommandSpec {
         name: "list_verifications",
         description: "List the verifications in this project: each folder with its maps and how many samples are waiting, aligned and called.",
         params: &[],
@@ -363,8 +373,10 @@ fn summary_json(meta: &FolderMeta, maps: &[(String, String, Construct)], r: &Run
 
 // ── the folder ───────────────────────────────────────────────────────────────────────────────
 
-fn create_verification(session: &Session, args: &Args) -> Result<Value, Failure> {
-    let wanted = args.opt_str("name")?.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(bios_project::folder_stamp);
+/// A new, empty verification folder, named `wanted` or today's date, never over one already
+/// there. Both the front door and the hand-off from a frozen order make one this way.
+fn new_verification(session: &Session, wanted: Option<String>) -> Result<String, Failure> {
+    let wanted = wanted.map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).unwrap_or_else(bios_project::folder_stamp);
     let base = folder_name_for(&wanted, "verification");
     let taken: HashSet<String> = session.project().folders()?.iter().map(|p| refs::label(p)).collect();
     let name = std::iter::once(base.clone())
@@ -373,7 +385,55 @@ fn create_verification(session: &Session, args: &Args) -> Result<Value, Failure>
         .unwrap_or_else(|| format!("{base} {}", chrono::Utc::now().timestamp_millis()));
     session.project().create_folder(&name)?;
     save(session, &name, &FolderMeta::new(&now()))?;
-    Ok(json!({ "created": name }))
+    Ok(name)
+}
+
+fn create_verification(session: &Session, args: &Args) -> Result<Value, Failure> {
+    Ok(json!({ "created": new_verification(session, args.opt_str("name")?)? }))
+}
+
+/// The hand-off that closes the loop: the plasmids a frozen order made become the maps of a
+/// verification, so a read coming back off the sequencer is measured against what the build says
+/// it built rather than against whatever happened to be in the project.
+fn verify_order(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let order = args.str("order")?.trim_matches('/').to_string();
+    // A frozen order and nothing else: the maps have to be what was ordered, and an ordinary
+    // folder of plasmids would quietly stand in for one.
+    match session.project().folder_meta(&order) {
+        Ok(Some(meta)) if meta.kind == "order" => {}
+        _ => return fail(format!("{order} is not a frozen order in this project")),
+    }
+    let made = format!("{order}/plasmids");
+    let listed = session.project().list()?;
+    let children: Vec<_> = listed.iter().filter(|l| l.path.parent().is_some_and(|p| p.to_string_lossy() == made)).cloned().collect();
+    if children.is_empty() {
+        return fail(format!("{order} has no plasmids to verify"));
+    }
+
+    // Named after the order itself ("27 Nov order 1"), not its path: a verification is a folder
+    // at the project's root, and the whole path spelt out there reads as three folders run
+    // together.
+    let called = Path::new(&order).file_name().map(|n| n.to_string_lossy().to_string());
+    let folder = new_verification(session, args.opt_str("name")?.or(called))?;
+    let mut added = Vec::new();
+    let mut meta = meta_of(session, &folder)?;
+    for child in &children {
+        let construct = session.project().read(&child.id)?.construct;
+        let (id, name) = adopt_map(session, &folder, construct, Some(&child.id))?;
+        meta.maps.push(VerificationMap { construct_id: id.as_str().to_string(), added_at: now() });
+        added.push(name);
+    }
+    // Reads dropped in before the maps were there are matched to them now, as adding one by hand
+    // would have done.
+    let maps = maps_of(session, &meta)?;
+    meta.place_loose(&id_names(&maps));
+    save(session, &folder, &meta)?;
+    Ok(json!({
+        "created": folder,
+        "from": order,
+        "maps": added,
+        "says": format!("{} maps from {order}. Add the reads, then run it.", children.len()),
+    }))
 }
 
 fn list_verifications(session: &Session, _: &Args) -> Result<Value, Failure> {

@@ -1,0 +1,59 @@
+// Gateway cloning. The method whose junctions are NAMED CONSTANTS.
+//
+// Two plasmids are mixed with a clonase and exchange DNA between fixed recombination sites.
+// Nothing is cut, nothing is homology, nothing anneals, and no end is designed: each end IS a
+// named site whose sequence is a constant, and the junction afterwards reads a THIRD site that
+// neither parent spelled. attL1 reacts with attR1 and gives attB1.
+//
+// This is what no schema of constraints could hold: there was no field anywhere that could carry
+// bases. As code the sites are just strings, and the recombination table is just a lookup.
+
+// The core 25 bp of each site. Real att sites carry longer arms; these are the bases that end up
+// at the junction, which is what a plan has to get right.
+const ATTB1 = "ACAAGTTTGTACAAAAAAGCAGGCT";
+const ATTB2 = "ACCCAGCTTTCTTGTACAAAGTGGT";
+
+pub fn about() {
+    #{
+        name: "gateway",
+        title: "Gateway cloning (LR recombination)",
+        about: "An entry clone's attL sites recombine with a destination vector's attR sites under LR clonase. The junction afterwards reads attB, which is neither parent's sequence. Nothing is cut and nothing is synthesised.",
+        also_known_as: ["Gateway", "LR recombination", "att-site recombinational cloning"],
+    }
+}
+
+pub fn plan(job) {
+    let parent = job.parent();
+    let at = job.at();
+    let inserts = job.inserts();
+
+    if inserts.len() != 1 {
+        return #{ refused: "one pair of att sites takes one insert into one vector; more than one pair is MultiSite Gateway, which is a different method" };
+    }
+    if !parent.circular {
+        return #{ refused: `${parent.name} is linear, and a destination vector is a circle` };
+    }
+    // The cassette between the vector's two sites leaves. A span is how the job says which.
+    if at.kind != "span" {
+        return #{ refused: `this method replaces the cassette between the destination vector's two att sites, so it needs the stretch that leaves; it was given ${at.kind}` };
+    }
+
+    let n = parent.length;
+    let backbone = bios::arc(parent.bases, at.to % n, at.from - 2);
+
+    // Nothing is bought and nothing is amplified: you HAVE both plasmids, and the clonase does
+    // the work. The only oligos in the whole method are the ones that put attB on the insert
+    // before it was ever an entry clone, and that happened upstream of this job.
+    #{
+        pieces: [
+            #{ name: parent.name, source: "have", template: parent.name, middle: backbone,
+               left: #{ carry: "native", bases: "" }, right: #{ carry: "native", bases: "" } },
+            // The junction's bases are a constant this method knows and no file could write down.
+            #{ name: inserts[0].name, source: "have", template: inserts[0].name, middle: inserts[0].bases,
+               left: #{ carry: "seam", bases: ATTB1 }, right: #{ carry: "seam", bases: ATTB2 } },
+        ],
+        oligos: [],
+        warnings: ["Unreacted destination vector is the background here, and ccdB counter-selection is what removes it."],
+        steps: [#{ name: "LR clonase", all_pieces: true }],
+    }
+}

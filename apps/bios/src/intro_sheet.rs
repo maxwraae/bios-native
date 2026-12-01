@@ -149,8 +149,10 @@ impl App {
             Some(chord) => format!("How {} works ({})", sheet.title, chord.display(platform)),
             None => format!("How {} works", sheet.title),
         };
-        // Build keeps Compute and Build at its foot, so its ? stands in the top corner.
-        if intro::button(ui, work, self.place == Place::Build, self.intro.is_some(), &tip) {
+        // Build keeps Compute and Build at its foot, so its ? stands in the top corner — of its
+        // own panel, when it has one, and not out over the plasmid beside it.
+        let corner = self.build_panel_rect(work).unwrap_or(work);
+        if intro::button(ui, corner, self.place == Place::Build, self.intro.is_some(), &tip) {
             self.intro_toggle();
         }
         if self.intro.is_some() {

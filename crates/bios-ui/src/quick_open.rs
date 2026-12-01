@@ -56,14 +56,48 @@ fn compare(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
 }
 
+/// What the palette is being asked for. The list is the same either way — a project's plasmids,
+/// ranked by what you type — and what differs is the sentence in the field and what the window
+/// does with the one you pick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Purpose {
+    /// ⌘P: go to a plasmid, in Edit.
+    #[default]
+    Open,
+    /// Build's New build: the plasmid the build opens.
+    BuildFrom,
+    /// A build's page: another thing to put into the opening it already has.
+    PutIn,
+}
+
+impl Purpose {
+    /// What the field says before anything is typed. A palette that asks for something other
+    /// than "where do I want to be" has to say so, or it is the same palette doing the wrong job.
+    pub fn hint(self) -> &'static str {
+        match self {
+            Purpose::Open => "Go to plasmid\u{2026}",
+            Purpose::BuildFrom => "Build into which plasmid\u{2026}",
+            Purpose::PutIn => "Put which plasmid in\u{2026}",
+        }
+    }
+}
+
 /// The palette while it is open.
 #[derive(Default)]
 pub struct QuickOpen {
     pub query: String,
+    pub purpose: Purpose,
     active: usize,
     focused: bool,
     /// The query `active` belongs to; a new one starts again at the top.
     ranked_for: Option<String>,
+}
+
+impl QuickOpen {
+    /// A palette asking for something other than somewhere to go.
+    pub fn asking(purpose: Purpose) -> QuickOpen {
+        QuickOpen { purpose, ..QuickOpen::default() }
+    }
 }
 
 /// What happened in the palette.
@@ -106,7 +140,7 @@ impl QuickOpen {
                 .margin(egui::Margin::ZERO)
                 .font(theme::sans(15.0))
                 .text_color(theme::INK)
-                .hint_text(egui::RichText::new("Go to plasmid\u{2026}").color(theme::MUTED))
+                .hint_text(egui::RichText::new(self.purpose.hint()).color(theme::MUTED))
                 .desired_width(field.width());
             let response = ui.put(field, edit);
             if !self.focused {

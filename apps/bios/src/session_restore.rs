@@ -28,10 +28,17 @@ impl App {
         let Some(root) = self.session.as_ref().map(|s| s.project().root().to_path_buf()) else {
             return;
         };
-        let now = OpenTabs {
-            tabs: self.ed.tabs.iter().map(|t| t.as_str().to_string()).collect(),
-            front: self.opened.as_ref().map(|o| o.id.as_str().to_string()),
+        // EDIT'S OWN TABS ARE THE ONES THAT COME BACK, wherever the window happens to be when
+        // they are written down: every place has its own editors now (editor.rs), the window
+        // starts in Edit, and what a build opened to check it is the build's business.
+        let (tabs, front) = match self.place {
+            Place::Edit => (self.ed.tabs.clone(), self.opened.as_ref().map(|o| o.id.clone())),
+            _ => match self.shelves.iter().find(|(place, _)| *place == Place::Edit) {
+                Some((_, shelf)) => (shelf.ed.tabs.clone(), shelf.ed.front.clone()),
+                None => return,
+            },
         };
+        let now = OpenTabs { tabs: tabs.iter().map(|t| t.as_str().to_string()).collect(), front: front.map(|id| id.as_str().to_string()) };
         // Asked every frame: the key costs a look at the disk, so only a change goes on.
         let seen = Some((root, now.clone()));
         if self.tabs_seen == seen {

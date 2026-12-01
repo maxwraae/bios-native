@@ -311,6 +311,85 @@ fn cap(name: &str) -> String {
     name.chars().take(NAME_MAX).collect::<String>().trim().to_string()
 }
 
+// ── INPUT FILES ──────────────────────────────────────────────────────────────────────────────
+//
+// A third kind of file a folder can hold, beside the sequence files and the drawer under
+// `.bios/`: one a PERSON wrote and expects to see. A job folder's method and its table of
+// combinations are inputs — they are edited by hand, read by Bios, and belong in plain sight
+// rather than in a dot-directory.
+//
+// The list of extensions is closed on purpose. `Project::list` only ever sees sequence files, so
+// without a named set of readable inputs any file at all would become reachable through the
+// project API, which is a wider door than this needs.
+
+/// The extensions a folder's input files may have.
+/// The visible, hand-editable files Bios reads inside a folder.
+///
+/// `.rn` is a cloning method, which is CODE: a script Bios runs to work out what to make. It is
+/// listed here with the tables because it is the same kind of thing to a person — a file in their
+/// folder that they wrote and can change — and because a method is run with no way to reach a
+/// file, a network or a clock, so a folder holding one is no more dangerous than a folder holding
+/// a spreadsheet.
+pub const INPUT_EXTENSIONS: [&str; 4] = [".toml", ".csv", ".tsv", ".rn"];
+
+fn check_input_name(name: &str) -> Result<(), Error> {
+    let bad = |why: &str| Err(Error::Unwritable(format!("{name:?} is not a name an input file can have: {why}")));
+    if name.contains('/') || name.contains('\\') || name.starts_with('.') {
+        return bad("it must be one plain file name in the folder itself");
+    }
+    let lower = name.to_ascii_lowercase();
+    if !INPUT_EXTENSIONS.iter().any(|ext| lower.ends_with(ext)) {
+        return bad(&format!("Bios reads {} there, and nothing else", INPUT_EXTENSIONS.join(", ")));
+    }
+    if name.len() > 128 || !name.chars().all(|c| c.is_ascii_alphanumeric() || " ._-".contains(c)) {
+        return bad("it is too long, or holds a character a file there may not");
+    }
+    Ok(())
+}
+
+impl Project {
+    fn input_path(&self, folder: &str, name: &str) -> Result<PathBuf, Error> {
+        check_input_name(name)?;
+        let rel = clean_folder(folder)?;
+        Ok(self.root().join(rel).join(name))
+    }
+
+    /// One input file a folder holds, as text.
+    ///
+    /// A file that is not there is `None`. A file that is there and cannot be read is an ERROR,
+    /// unlike a drawer file: a drawer that will not open is a folder with nothing remembered, but
+    /// an input that will not open is a question nobody can answer, and a plan built as though it
+    /// were absent would be a different plan.
+    pub fn input_file(&self, folder: &str, name: &str) -> Result<Option<String>, Error> {
+        let path = self.input_path(folder, name)?;
+        match fs::read_to_string(&path) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(Error::Unwritable(format!("{}: {e}", path.display()))),
+        }
+    }
+
+    pub fn write_input_file(&self, folder: &str, name: &str, text: &str) -> Result<(), Error> {
+        let path = self.input_path(folder, name)?;
+        let _lock = self.lock()?;
+        write_in(&path, text.as_bytes())
+    }
+
+    /// Every input file in one folder, sorted. Not recursive: a folder's inputs are its own.
+    pub fn input_files(&self, folder: &str) -> Result<Vec<String>, Error> {
+        let rel = clean_folder(folder)?;
+        let mut out: Vec<String> = fs::read_dir(self.root().join(rel))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| check_input_name(name).is_ok())
+            .collect();
+        out.sort();
+        Ok(out)
+    }
+}
+
 fn read_opt(path: &Path) -> Result<Option<String>, Error> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),

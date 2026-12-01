@@ -147,6 +147,7 @@ fn nav_frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Ve
             focus_search: false,
             deleted: &app.deleted,
             folder_kinds: &app.folder_kinds,
+            build_into: None,
             building: app.place == bios_ui::sidebar::Place::Build,
         };
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 900.0));

@@ -78,8 +78,33 @@ pub struct Model<'a> {
     /// matters: a project opened in an older Bios must show a folder it does not understand as a
     /// folder holding real plasmids, rather than as a gap.
     pub folder_kinds: &'a [(String, String)],
-    /// The window is in the Build place, so the head offers a new build.
+    /// What "put this into the plasmid I am looking at" would do, spelled out: "Put into pUC19
+    /// at 396..447". `None` when nothing is open, or the row IS what is open. The window works
+    /// it out because it knows where the caret is; the column only has to offer it.
+    pub build_into: Option<&'a str>,
+    /// The window is in the Build place, which is what this column shows (Max, 2026-11-28:
+    /// "we start edit so i make stuff … then i click build then it transforms and on the left i
+    /// now see the thing i am building"). Edit lists the project and no build's folders; Build
+    /// lists the builds and nothing else, and what a build makes — its order's plasmids — stays
+    /// in Build, where it was made.
     pub building: bool,
+}
+
+impl Model<'_> {
+    /// A folder a build owns: a build or a job folder, or anything inside one — its parents, its
+    /// inserts, an order it was frozen into and the plasmids that order made.
+    fn of_a_build(&self, dir: &str) -> bool {
+        self.folder_kinds
+            .iter()
+            .filter(|(_, kind)| kind == "build" || kind == "job")
+            .any(|(folder, _)| dir == folder || dir.strip_prefix(folder.as_str()).is_some_and(|rest| rest.starts_with('/')))
+    }
+
+    /// Whether this folder belongs in the place being shown. The project's own top (`""`) is
+    /// Edit's, so a build's column holds builds alone.
+    fn shows(&self, dir: &str) -> bool {
+        self.of_a_build(dir) == self.building
+    }
 }
 
 /// What the person asked for in the panel. Each is one engine command, or a window action.
@@ -127,6 +152,9 @@ pub enum Chosen {
     /// Build: show this build folder's page. A typed folder is a thing with a page, not only a
     /// drawer, so pressing it opens the page as well as the rows under it.
     ShowFolder(String),
+    /// Start a build that puts this plasmid into the one in front, where the caret or the
+    /// selection says, and go and stand in front of it.
+    BuildInto(ConstructId),
 }
 
 /// What is being renamed in place.
@@ -236,30 +264,40 @@ fn natural(a: &str, b: &str) -> Ordering {
 
 /// The rows as a tree: folders first and by name, then the plasmids by name, numbers in order
 /// (`railTree`, then `explorerTree`). A folder only a plasmid's path names is drawn anyway.
-fn tree<'a>(listing: &'a [Listed], folders: &[PathBuf], by_name: &[usize]) -> Vec<Node<'a>> {
-    let mut dirs: BTreeSet<String> = folders.iter().map(|f| slash(f)).filter(|f| !f.is_empty()).collect();
+fn tree<'a>(model: &Model<'_>, listing: &'a [Listed], folders: &[PathBuf], by_name: &[usize]) -> Vec<Node<'a>> {
+    let mut dirs: BTreeSet<String> = folders.iter().map(|f| slash(f)).filter(|f| !f.is_empty() && model.shows(f)).collect();
     for listed in listing {
         let mut dir = folder_of(listed);
+        if !model.shows(&dir) {
+            continue;
+        }
         while !dir.is_empty() {
             let up = parent_of(&dir).to_string();
             dirs.insert(dir);
             dir = up;
         }
     }
-    fn build<'a>(dir: &str, dirs: &BTreeSet<String>, listing: &'a [Listed], by_name: &[usize], depth: usize) -> Vec<Node<'a>> {
+    fn build<'a>(
+        dir: &str,
+        dirs: &BTreeSet<String>,
+        listing: &'a [Listed],
+        by_name: &[usize],
+        depth: usize,
+        keep: &dyn Fn(&str) -> bool,
+    ) -> Vec<Node<'a>> {
         let mut sub: Vec<&String> = dirs.iter().filter(|d| parent_of(d) == dir).collect();
         sub.sort_by(|a, b| natural(base_of(a), base_of(b)));
         let mut out: Vec<Node<'a>> = Vec::new();
         for d in sub {
             // Folders inside folders are bounded by the project's own depth; this guards the walk.
-            let children = if depth < 64 { build(d, dirs, listing, by_name, depth + 1) } else { Vec::new() };
+            let children = if depth < 64 { build(d, dirs, listing, by_name, depth + 1, keep) } else { Vec::new() };
             out.push(Node::Folder { path: d.clone(), name: base_of(d).to_string(), children });
         }
         // Already in name order: `by_name` is the listing sorted once, not on every frame.
-        out.extend(by_name.iter().filter_map(|&i| listing.get(i)).filter(|l| folder_of(l) == dir).map(Node::Plasmid));
+        out.extend(by_name.iter().filter_map(|&i| listing.get(i)).filter(|l| folder_of(l) == dir && keep(dir)).map(Node::Plasmid));
         out
     }
-    build("", &dirs, listing, by_name, 0)
+    build("", &dirs, listing, by_name, 0, &|dir: &str| model.shows(dir))
 }
 
 /// The listing's places in name order, numbers in order: what each folder's plasmids are drawn
@@ -400,7 +438,7 @@ impl Nav {
         }
     }
 
-    fn plasmid_menu(listed: &Listed, folders: &[String]) -> Vec<Vec<Item>> {
+    fn plasmid_menu(listed: &Listed, folders: &[String], build_into: Option<&str>) -> Vec<Vec<Item>> {
         let here = folder_of(listed);
         let mut targets = Vec::new();
         if !here.is_empty() {
@@ -418,7 +456,13 @@ impl Nav {
             edits.push(Item::submenu("Move to", targets));
         }
         let delete = Item::new("Delete…", Does::ConfirmDelete(listed.id.clone())).danger();
-        vec![vec![Item::new("Open", Does::Choose(Chosen::Open { id: listed.id.clone(), span: None }))], edits, vec![delete]]
+        let mut open = vec![Item::new("Open", Does::Choose(Chosen::Open { id: listed.id.clone(), span: None }))];
+        // THE WAY FROM EDIT INTO BUILD. It names the parent and the place, because those are the
+        // two things a guess would cost money on.
+        if let Some(says) = build_into {
+            open.push(Item::new(says.to_string(), Does::Choose(Chosen::BuildInto(listed.id.clone()))));
+        }
+        vec![open, edits, vec![delete]]
     }
 
     fn folder_menu(path: &str) -> Vec<Vec<Item>> {
@@ -477,7 +521,7 @@ impl Nav {
         let painter = ui.painter().with_clip_rect(rect);
 
         let order = by_name(&mut self.by_name, model.listing);
-        let nodes = tree(model.listing, model.folders, &order);
+        let nodes = tree(model, model.listing, model.folders, &order);
         let mut folder_paths = Vec::new();
         folders_in(&nodes, &mut folder_paths);
         // The plasmid in front moved: the sections it sits in open.
@@ -535,7 +579,7 @@ impl Nav {
                 if searching {
                     self.hits(ui, model, query, ctx.out);
                 } else if nodes.is_empty() && self.naming.is_none() {
-                    hint(ui, "Nothing here yet.");
+                    hint(ui, if model.building { "No builds yet." } else { "Nothing here yet." });
                 } else {
                     self.sections(ui, &nodes, &mut ctx);
                 }
@@ -613,6 +657,8 @@ impl Nav {
             // Build borrows BUILD's own icon and colour, so the section and the place that filled
             // it read as one thing. Verification does the same with Verify's.
             Some("build") => Some((lucide::BLOCKS, theme::PLACE_BUILD)),
+            // A job is a table of combinations, and its mark says so: rows, in Build's colour.
+            Some("job") => Some((lucide::ROWS_2, theme::PLACE_BUILD)),
             Some("verification") => Some((lucide::CIRCLE_CHECK, theme::PLACE_VERIFY)),
             _ => None,
         };
@@ -640,7 +686,7 @@ impl Nav {
             if pressed.add {
                 ctx.out.push(Chosen::NewPlasmidIn(path.to_string()));
             } else if pressed.toggle {
-                if ctx.model.building && ctx.model.folder_kinds.iter().any(|(f, kind)| f == path && kind == "build") {
+                if ctx.model.building && ctx.model.folder_kinds.iter().any(|(f, kind)| f == path && (kind == "build" || kind == "job")) {
                     ctx.out.push(Chosen::ShowFolder(path.to_string()));
                 }
                 self.set_open(path, !open, ctx.out);
@@ -813,7 +859,7 @@ impl Nav {
             self.dragging = Some(listed.id.clone());
         }
         if response.secondary_clicked() {
-            *ctx.menu = Some(Nav::plasmid_menu(listed, ctx.folders));
+            *ctx.menu = Some(Nav::plasmid_menu(listed, ctx.folders, ctx.model.build_into.filter(|_| ctx.model.open != Some(&listed.id))));
         }
         if response.on_hover_text(&listed.name).clicked() {
             ctx.out.push(Chosen::Open { id: listed.id.clone(), span: None });
@@ -843,7 +889,8 @@ impl Nav {
     /// features and bases.
     fn hits(&mut self, ui: &mut Ui, model: &Model<'_>, query: &str, out: &mut Vec<Chosen>) {
         let wanted = query.trim().to_lowercase();
-        let mut named: Vec<&Listed> = model.listing.iter().filter(|l| l.name.to_lowercase().contains(&wanted)).collect();
+        let mut named: Vec<&Listed> =
+            model.listing.iter().filter(|l| l.name.to_lowercase().contains(&wanted) && model.shows(&folder_of(l))).collect();
         named.sort_by(|a, b| natural(&a.name, &b.name));
         let deeper: Vec<&Found> = model.found.into_iter().flatten().filter(|f| f.span.is_some()).collect();
         if named.is_empty() && deeper.is_empty() {
@@ -990,7 +1037,7 @@ mod tests {
 
     use bios_project::{ConstructId, Listed};
 
-    use super::{Node, by_name, natural, split_name, tree};
+    use super::{Model, Node, by_name, natural, split_name, tree};
 
     fn listed(name: &str, path: &str) -> Listed {
         Listed {
@@ -1021,19 +1068,55 @@ mod tests {
         assert_eq!(names, ["Alpha", "beta", "pDemo_8", "pDemo_9", "pDemo_10"]);
     }
 
-    #[test]
-    fn folders_come_first_and_a_folder_only_a_path_names_is_drawn() {
-        let listing = vec![listed("zeta", "zeta.gb"), listed("alpha", "deep/inner/alpha.gb"), listed("beta", "beta.gb")];
-        let nodes = tree(&listing, &[PathBuf::from("empty")], &by_name(&mut Default::default(), &listing));
-        let names: Vec<String> = nodes
+    /// A model showing `listing` and `folders`, in Build when `building`, with `kinds` the typed
+    /// folders by path.
+    fn model<'a>(listing: &'a [Listed], folders: &'a [PathBuf], kinds: &'a [(String, String)], building: bool) -> Model<'a> {
+        Model { folders, listing, open: None, found: None, focus_search: false, deleted: &[], folder_kinds: kinds, build_into: None, building }
+    }
+
+    /// The names of the rows at the top of the tree, a folder's with a slash.
+    fn top(nodes: &[Node<'_>]) -> Vec<String> {
+        nodes
             .iter()
             .map(|n| match n {
                 Node::Folder { name, .. } => format!("{name}/"),
                 Node::Plasmid(l) => l.name.clone(),
             })
-            .collect();
-        assert_eq!(names, ["deep/", "empty/", "beta", "zeta"]);
+            .collect()
+    }
+
+    #[test]
+    fn folders_come_first_and_a_folder_only_a_path_names_is_drawn() {
+        let listing = vec![listed("zeta", "zeta.gb"), listed("alpha", "deep/inner/alpha.gb"), listed("beta", "beta.gb")];
+        let folders = [PathBuf::from("empty")];
+        let model = model(&listing, &folders, &[], false);
+        let nodes = tree(&model, &listing, &folders, &by_name(&mut Default::default(), &listing));
+        assert_eq!(top(&nodes), ["deep/", "empty/", "beta", "zeta"]);
         let Some(Node::Folder { children, .. }) = nodes.first() else { panic!("no folder") };
         assert!(matches!(children.first(), Some(Node::Folder { path, .. }) if path == "deep/inner"));
+    }
+
+    /// Edit lists the project and no build's folders; Build lists the builds and nothing else,
+    /// down to the plasmids an order wrote inside one (Max, 2026-11-28).
+    #[test]
+    fn each_place_lists_its_own_and_a_build_s_plasmids_stay_in_build() {
+        let listing = vec![
+            listed("pUC19", "pUC19.gb"),
+            listed("insert", "my work/insert.gb"),
+            listed("parent", "a job/parents/pUC19.gb"),
+            listed("child", "a job/orders/27 Nov order 1/child.gb"),
+        ];
+        let folders = [PathBuf::from("my work"), PathBuf::from("a job")];
+        let kinds = [("a job".to_string(), "job".to_string())];
+        let order = by_name(&mut Default::default(), &listing);
+
+        let editing = model(&listing, &folders, &kinds, false);
+        assert_eq!(top(&tree(&editing, &listing, &folders, &order)), ["my work/", "pUC19"]);
+
+        let building = model(&listing, &folders, &kinds, true);
+        let nodes = tree(&building, &listing, &folders, &order);
+        assert_eq!(top(&nodes), ["a job/"]);
+        let Some(Node::Folder { children, .. }) = nodes.first() else { panic!("no job") };
+        assert_eq!(top(children), ["orders/", "parents/"]);
     }
 }

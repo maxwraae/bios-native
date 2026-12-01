@@ -84,6 +84,25 @@ fn a_pure_insertion_still_draws_a_body_something_goes_in_at_a_point() {
     assert!(total(&l.body) > 0.0);
 }
 
+/// A PIECE THAT STARTS AT THE CUT OF A POINT OPENING RUNS FORWARDS (native: the job planner can
+/// put a blunt-ended piece flush against the opening, which the web's one-insert band never did).
+/// The body of a point opening is a wedge centred on the cut, so bp 0 is the wedge's left edge
+/// and not the cut itself; measuring it from the cut sent the first piece backwards, and a span
+/// that runs backwards round a circle is drawn as a band right round the plasmid.
+#[test]
+fn a_piece_flush_against_a_point_opening_runs_forwards_and_does_not_wrap_the_ring() {
+    let segments = vec![
+        BandSegment { name: "1".into(), from_bp: 0, to_bp: 180, color: "#000".into(), tier: Some(0) },
+        BandSegment { name: "2".into(), from_bp: 180, to_bp: 500, color: "#111".into(), tier: Some(1) },
+    ];
+    let l = layout_band(&OuterBand { up: 300, down: 300, insert_bp: 500, left_arm_bp: 0, right_arm_bp: 0, segments, ..band() }, L, None);
+    assert!(total(&l.body) > 0.0, "a point opening still has a wedge");
+    for (i, seg) in l.segments.iter().enumerate() {
+        assert!(total(&seg.pieces) < 0.5, "piece {i} takes a slice of the wedge, not half the plasmid: {}", total(&seg.pieces));
+    }
+    assert!(l.segments[0].pieces[0].start_frac < 300.0 / LF, "the first piece begins at the wedge's edge, left of the cut");
+}
+
 /// arms are clamped rather than wrapping the ring when the backbone barely survives
 #[test]
 fn arms_are_clamped_rather_than_wrapping_the_ring_when_the_backbone_barely_survives() {

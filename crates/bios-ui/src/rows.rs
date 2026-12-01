@@ -48,6 +48,23 @@ pub enum Oligo {
     Probe(usize),
     /// Which of [`Options::found`] this is.
     Found(usize),
+    /// Which of [`Options::joins`] this is.
+    Join(usize),
+}
+
+/// One junction a build will make on bases this construct KEEPS: the stretch the two pieces will
+/// share, and how hot it runs.
+///
+/// Max, 2026-11-28: "zoom in, see temperature or the overlap sequence highlighted". The band on
+/// the map says a junction is there; at four pixels of arc it cannot say which bases, and the
+/// bases are the thing a person checks. Here they are the bases themselves, under the stretch
+/// they will be copied onto.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Join {
+    /// 0-based inclusive; an end before the start runs through the origin.
+    pub start: usize,
+    pub end: usize,
+    pub tm: Option<f64>,
 }
 
 /// One place an Exact Find landed: its first and last base, 0-based (an end before the start
@@ -397,6 +414,29 @@ fn shown_found(index: usize, m: &Found, c: &Construct) -> Shown {
     }
 }
 
+/// One junction a build will make here, as the primer lane draws it: the bases that will be
+/// shared, over the stretch of this construct they sit on, named by the temperature it runs at.
+///
+/// Not directional. A primer has a strand and an arrow because it is one strand of DNA; an
+/// overlap is double-stranded and belongs to both pieces, and drawing an arrow on it would be
+/// saying something untrue about it.
+fn shown_join(index: usize, j: &Join, c: &Construct) -> Shown {
+    Shown {
+        index: usize::MAX,
+        oligo: Some(Oligo::Join(index)),
+        name: j.tm.map_or_else(|| "overlap".to_string(), |tm| format!("overlap · {tm:.1} °C")),
+        color: theme::JOIN_RIBBON.edge,
+        start: j.start as i64,
+        end: j.end as i64,
+        forward: true,
+        directional: false,
+        locations: None,
+        bases: Some(crate::selection_readout::selected_bases(c, j.start, j.end)),
+        runs: None,
+        ribbon: theme::JOIN_RIBBON,
+    }
+}
+
 /// A cut site as the row geometry takes it.
 pub fn cut_of(site: &CutSite) -> Cut {
     let length = site.overhang.length as i64;
@@ -559,6 +599,7 @@ impl Plan {
             primers.extend(options.binders.iter().enumerate().map(|(i, s)| shown_binder(i, s)));
             primers.extend(options.hits.iter().take(DRAWN_LIMIT).enumerate().map(|(i, h)| shown_probe(i, h, c)));
             primers.extend(options.found.iter().take(DRAWN_LIMIT).enumerate().map(|(i, m)| shown_found(i, m, c)));
+            primers.extend(options.joins.iter().enumerate().map(|(i, j)| shown_join(i, j, c)));
         }
         // Parts straight off the record, in a lane of their own (`SequenceRows.tsx` 498-517).
         let show_parts = layers.parts;
@@ -883,6 +924,12 @@ pub struct Options<'a> {
     pub hits: &'a [AlignHit],
     /// Where an Exact Find landed, drawn as ribbons in the found colours while the bar is open.
     pub found: &'a [Found],
+    /// The junctions a build will make on bases this construct keeps, when it is being looked at
+    /// as a build's parent. Empty everywhere else.
+    pub joins: &'a [Join],
+    /// The stretch a build takes OUT of this construct, 0-based inclusive, an end before the
+    /// start running through the origin. Washed on the letters as the map washes it on the ring.
+    pub leaving: Option<(usize, usize)>,
     /// Changes whenever `binders`, `hits` or `found` do, so the rows know to lay out again.
     pub oligo_key: u64,
     /// The translations asked for from the selection's menu, floating over the bases.
@@ -976,6 +1023,7 @@ pub fn draw_rows(painter: &Painter, rect: Rect, c: &Construct, from: i64, to: i6
             hover: None,
             wash: None,
             hot_cut: None,
+            leaving: options.leaving,
             seen: &seen,
         };
         sheet.draw();
@@ -1187,6 +1235,7 @@ pub fn show_with(ui: &mut egui::Ui, c: &Construct, revision: u64, cache: &mut Op
                 hover,
                 wash,
                 hot_cut,
+                leaving: options.leaving,
                 seen: &seen,
             };
             sheet.draw();
@@ -1367,6 +1416,7 @@ pub fn show_strip(
         hover,
         wash,
         hot_cut,
+        leaving: options.leaving,
         seen: &seen,
     }
     .draw();
@@ -1440,6 +1490,8 @@ struct Sheet<'a> {
     wash: Option<(&'a Shown, bool)>,
     /// The cut the pointer is on: the bases it reads and the pairing it destroys (`cutHover.ts`).
     hot_cut: Option<HotCut>,
+    /// The stretch a build takes out of this construct, 0-based inclusive.
+    leaving: Option<(usize, usize)>,
     seen: &'a std::cell::RefCell<Seen>,
 }
 
@@ -1504,6 +1556,7 @@ impl Sheet<'_> {
 
         self.band(row);
         self.wash(row, off, &bands);
+        self.leaving(row, off, &bands);
         self.cut_site(row, off, &bands);
         // The selection's fill goes down first, under the scale and the letters it is showing.
         let pieces = self.selected(row);
@@ -1612,6 +1665,25 @@ impl Sheet<'_> {
             if let Some(span) = layout::span_in_row(from, to, row, self.plan.metrics.char_width) {
                 let rect = Rect::from_min_max(self.at(span.x_start, top), self.at(span.x_start + span.width, top + height));
                 self.painter.rect_filled(rect, 0.0, color);
+            }
+        }
+    }
+
+    /// THE STRETCH A BUILD TAKES OUT, washed on the letters as the map washes it on the ring.
+    ///
+    /// Max, 2026-11-28: "zoom in, see specifics". The overlaps either side say where the pieces
+    /// will join; without this, nothing says that everything between them is going. The map has
+    /// shown it from the start — straightening the view down to the bases must not take the
+    /// picture away.
+    fn leaving(&self, row: Row, off: f64, bands: &layout::Bands) {
+        let Some((from, to)) = self.leaving else {
+            return;
+        };
+        let (top, bottom) = (off + track::SPACER, off + bands.after_strands);
+        for (from, to) in layout::unwrap(from as i64, to as i64, self.c.len() as i64) {
+            if let Some(span) = layout::span_in_row(from, to, row, self.plan.metrics.char_width) {
+                let rect = Rect::from_min_max(self.at(span.x_start, top), self.at(span.x_start + span.width, bottom));
+                self.painter.rect_filled(rect, 0.0, theme::LEAVING);
             }
         }
     }
@@ -2042,7 +2114,7 @@ fn over_rows(ui: &egui::Ui, at: Pos2) -> bool {
 mod tests {
     use bios_core::genbank;
 
-    use super::{Found, Oligo, anchor_id, humanize_name, is_directional, is_hidden, is_primer, primer_bases, shown_found, zoom_id};
+    use super::{Found, Join, Oligo, anchor_id, humanize_name, is_directional, is_hidden, is_primer, primer_bases, shown_found, shown_join, zoom_id};
 
     #[test]
     fn what_exact_found_rides_the_primer_lane_in_its_own_colours_and_reads_5_to_3() {
@@ -2055,6 +2127,27 @@ mod tests {
         let minus = shown_found(1, &Found { start: 1500, end: 1524, forward: false }, &c);
         assert_eq!(minus.bases, Some(bios_core::seq::revcomp(&top)), "a minus-strand hit carries its own bases, 5' to 3'");
         assert!(!minus.forward && minus.directional);
+    }
+
+    /// STATION 6 down on the letters (Max, 2026-11-28): "zoom in, see temperature or the overlap
+    /// sequence highlighted". The band on the map can only say a junction is somewhere near here;
+    /// four pixels of arc cannot say which bases, and the bases are what a person checks.
+    #[test]
+    fn an_overlap_carries_the_bases_it_will_be_copied_onto_and_names_its_temperature() {
+        let c = genbank::read(include_str!("../../bios-core/tests/fixtures/pUC19.gb")).unwrap();
+        let join = shown_join(0, &Join { start: 372, end: 401, tm: Some(65.17) }, &c);
+        assert_eq!(join.bases.as_deref(), c.sequence.get(372..402), "the parent's own bases, where the arm will land");
+        assert_eq!(join.name, "overlap · 65.2 °C", "the number a person checks before believing it");
+        assert_eq!(join.oligo, Some(Oligo::Join(0)));
+        assert_eq!(join.ribbon, crate::theme::JOIN_RIBBON);
+        // An overlap is double-stranded and belongs to BOTH pieces. A primer has an arrow because
+        // it is one strand of DNA; drawing one here would say something untrue about it.
+        assert!(!join.directional, "an overlap has no strand to point along");
+
+        // A method that joins without sharing bases has a junction and no overlap, and says so
+        // rather than drawing an empty ribbon with a temperature on it.
+        let blunt = shown_join(1, &Join { start: 10, end: 39, tm: None }, &c);
+        assert_eq!(blunt.name, "overlap");
     }
 
     #[test]

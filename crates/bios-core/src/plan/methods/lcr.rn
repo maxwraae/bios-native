@@ -1,0 +1,91 @@
+// Ligase cycling reaction. The method whose signature purchase is not in the product.
+//
+// Blunt, 5'-phosphorylated pieces are held abutted by a SINGLE-STRANDED BRIDGING OLIGO spanning
+// the junction, and a thermostable ligase seals the nick over many cycles. The bridge is a
+// molecule you order and pay for, and it is not part of the finished plasmid: it is a scaffold
+// that falls away.
+//
+// That shape was said to need a new kind of object. It does not: an oligo is already something
+// that is ordered and is never part of the product, so a bridge is simply an oligo that is not a
+// primer. The junction reads nothing at all — the two pieces are abutted — which is exactly what
+// empty carries mean.
+
+const ARM = 22;        // what a PCR primer anneals over
+const HALF = 22;       // half a bridge: what it anneals over on each side of the junction
+
+pub fn about() {
+    #{
+        name: "lcr",
+        title: "Ligase cycling reaction (bridging oligos)",
+        about: "Blunt phosphorylated pieces held abutted by a single-stranded bridging oligo and sealed by a thermostable ligase. The bridges are ordered and are not part of the product.",
+        also_known_as: ["LCR", "bridging-oligo assembly", "Ampligase bridge assembly"],
+    }
+}
+
+pub fn plan(job) {
+    let parent = job.parent();
+    let at = job.at();
+    let inserts = job.inserts();
+
+    if inserts.is_empty() {
+        return #{ refused: "this method joins pieces, and nothing was given to put in" };
+    }
+    if !parent.circular {
+        return #{ refused: `${parent.name} is linear, and this method closes a ring` };
+    }
+
+    let n = parent.length;
+    let last_before = 0;
+    let first_after = 0;
+    if at.kind == "point" {
+        last_before = at.after - 1;
+        first_after = at.after % n;
+    } else if at.kind == "span" {
+        last_before = at.from - 2;
+        first_after = at.to % n;
+    } else {
+        return #{ refused: `this method cannot open a parent by ${at.kind}` };
+    }
+
+    let backbone = bios::arc(parent.bases, first_after, last_before);
+
+    // Every piece is blunt and carries nothing: the junction reads neither end, because what
+    // holds it together is a third molecule that is not in the product.
+    let pieces = [];
+    let oligos = [];
+    let blunt = #{ carry: "native", bases: "", phosphate: "kinased" };
+
+    oligos.push(#{ name: `${parent.name}-F`, sequence: bios::arc(parent.bases, first_after, first_after + ARM - 1), forward: true, anneal_from: first_after, anneal_to: first_after + ARM - 1, what: "primer" });
+    oligos.push(#{ name: `${parent.name}-R`, sequence: bios::revcomp(bios::arc(parent.bases, last_before - ARM + 1, last_before)), forward: false, anneal_from: last_before - ARM + 1, anneal_to: last_before, what: "primer" });
+    pieces.push(#{ name: parent.name, source: "amplify", template: parent.name, forward: 0, reverse: 1, middle: backbone, left: blunt, right: blunt });
+
+    for i in 0..inserts.len() {
+        pieces.push(#{ name: inserts[i].name, source: "order", what: "PCR product", middle: inserts[i].bases, left: blunt, right: blunt });
+    }
+
+    // ── THE BRIDGES ──────────────────────────────────────────────────────────────────────────
+    // One per junction, each half complementary to the end of one piece and half to the start of
+    // the next. They are ordered; they are not in the plasmid.
+    let contents = [backbone];
+    for insert in inserts { contents.push(insert.bases); }
+
+    for i in 0..contents.len() {
+        let upstream = contents[i];
+        let downstream = contents[(i + 1) % contents.len()];
+        if upstream.len() < HALF || downstream.len() < HALF {
+            return #{ refused: `a piece in this assembly is shorter than the ${HALF} bases a bridge has to anneal over` };
+        }
+        let left = upstream[(upstream.len() - HALF)..upstream.len()];
+        let right = downstream[0..HALF];
+        // The bridge anneals ACROSS the nick, so it reads the complement of both halves together.
+        let bridge = bios::revcomp(`${left}${right}`);
+        oligos.push(#{ name: `bridge ${i + 1}`, sequence: bridge, forward: false, what: "bridging oligo (not in the product)" });
+    }
+
+    #{
+        pieces: pieces,
+        oligos: oligos,
+        warnings: [],
+        steps: [#{ name: "bridge and ligate", all_pieces: true, kinase: true }],
+    }
+}

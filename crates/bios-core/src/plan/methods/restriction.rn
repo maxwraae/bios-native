@@ -1,0 +1,104 @@
+// Classic restriction-ligation. The oldest method there is, and the one the schema failed first.
+//
+// Cut the vector with two enzymes, amplify the insert with primers whose tails carry the same two
+// sites, cut it, and let T4 ligase seal the overhangs. NO END IS DESIGNED: every end is whatever
+// the enzyme left, and its geometry comes from Bios's own enzyme table rather than from a number
+// anybody typed.
+//
+// What could not be said as data, and is said here as code:
+//   - "ask the enzyme table" for an end's geometry, instead of a bp range that is a guess
+//   - that an internal site in the insert gets cut too, which is this method's commonest failure
+//   - that two compatible ends mean the insert can go in either way round
+//   - that a vector whose two ends pair with each other closes with no insert at all
+
+const ARM = 22;
+
+pub fn about() {
+    #{
+        name: "restriction",
+        title: "Restriction-ligation (cut and paste)",
+        about: "Cut the vector with two enzymes and the insert with the same two, then let T4 ligase seal the overhangs. Every end's geometry is a property of the enzyme that made it.",
+        also_known_as: ["cut and paste", "sticky-end cloning", "subcloning", "T4 ligation", "double digest"],
+    }
+}
+
+pub fn plan(job) {
+    let parent = job.parent();
+    let at = job.at();
+    let inserts = job.inserts();
+
+    if inserts.len() != 1 {
+        return #{ refused: "this method ligates one fragment into one opened vector; a three-way ligation works badly enough not to be worth planning" };
+    }
+    if at.kind != "enzymes" {
+        return #{ refused: `this method opens its vector with two enzymes, and it was given ${at.kind}. There is no PCR in it: if the two enzymes do not cut where you want, this method cannot do the job.` };
+    }
+    let names = at.enzymes();
+    if names.len() != 2 {
+        return #{ refused: "give two enzymes to open the vector between" };
+    }
+    if names[0] == names[1] {
+        return #{ refused: `${names[0]} is named twice, and an opening needs two different cuts` };
+    }
+
+    // Where they cut, from the enzyme table. Nothing about this geometry is typed into a method.
+    let found = bios::find_sites(parent.bases, parent.circular, at.enzymes());
+    for i in 0..names.len() {
+        let name = names[i];
+        let hits = 0;
+        for j in 0..found.len() {
+            if found[j].enzyme == name { hits += 1; }
+        }
+        if hits == 0 {
+            return #{ refused: `${name} does not cut ${parent.name}, so there is nothing to open at` };
+        }
+        if hits > 1 {
+            return #{ refused: `${name} cuts ${parent.name} ${hits} times, so which cut to open at is not decided` };
+        }
+    }
+    // The insert must not carry either site, or the digest chops it up. THE commonest failure of
+    // this method, and a thing no min/max on a length could ever have expressed.
+    let within = bios::find_sites(inserts[0].bases, false, at.enzymes());
+    if within.len() > 0 {
+        return #{ refused: `"${inserts[0].name}" carries an internal ${within[0].enzyme} site, so the digest would cut the insert itself. Choose another pair, or domesticate the site out.` };
+    }
+
+    let first = found[0];
+    let second = found[1];
+    if first.overhang_kind == "blunt" || second.overhang_kind == "blunt" {
+        return #{ refused: "a blunt ligation cannot choose an orientation and self-closes readily; this method plans sticky ends" };
+    }
+    // Two ends that pair with each other let the vector close with no insert in it.
+    if first.overhang == second.overhang {
+        return #{ refused: `${first.enzyme} and ${second.enzyme} leave the same ${first.overhang} overhang, so the opened vector closes on itself with no insert and the reaction cannot choose an orientation` };
+    }
+
+    // The arc between the two cuts leaves; what stays runs from the second cut round to the first.
+    let n = parent.length;
+    let lo = if first.top_cut < second.top_cut { first } else { second };
+    let hi = if first.top_cut < second.top_cut { second } else { first };
+    // The overhang each end carries is single-stranded and belongs to exactly one copy in the
+    // product, so it is the carry and is not in the middle as well.
+    let vector_mid = bios::arc(parent.bases, hi.top_cut + hi.overhang.len(), lo.top_cut - 1);
+    let insert_mid = inserts[0].bases;
+
+    #{
+        pieces: [
+            #{ name: parent.name, source: "cut", template: parent.name,
+               kept_from: hi.top_cut, kept_to: lo.top_cut - 1, middle: vector_mid,
+               left: #{ carry: "as_cut", bases: hi.overhang, phosphate: "from_cut" },
+               right: #{ carry: "as_cut", bases: lo.overhang, phosphate: "from_cut" } },
+            #{ name: inserts[0].name, source: "amplify", template: inserts[0].name, forward: 0, reverse: 1,
+               middle: insert_mid,
+               left: #{ carry: "as_cut", bases: lo.overhang, phosphate: "from_cut" },
+               right: #{ carry: "as_cut", bases: hi.overhang, phosphate: "from_cut" } },
+        ],
+        oligos: [
+            // The tail is a couple of spare bases and the site itself, read off the enzyme table.
+            #{ name: `${inserts[0].name}-F`, sequence: `TT${lo.site}${insert_mid[0..ARM]}`, tail: `TT${lo.site}`, forward: true, what: "primer" },
+            #{ name: `${inserts[0].name}-R`, sequence: `TT${hi.site}${bios::revcomp(insert_mid[(insert_mid.len() - ARM)..insert_mid.len()])}`, tail: `TT${hi.site}`, forward: false, what: "primer" },
+        ],
+        warnings: ["Dephosphorylate the cut vector: an opened vector that keeps its phosphates closes on itself, and that empty vector is the background this cloning has to beat."],
+        steps: [#{ name: "digest", all_pieces: false, enzymes: at.enzymes() }, #{ name: "ligate", all_pieces: true }],
+    }
+}

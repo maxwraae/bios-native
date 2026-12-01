@@ -95,6 +95,29 @@ impl Editor {
     }
 }
 
+/// What a place keeps while you are in another one: its own editors.
+///
+/// EDIT AND BUILD ARE DIFFERENT VIEWS, NOT ONE VIEW WITH ANOTHER PANEL BESIDE IT (Max,
+/// 2026-11-28: "I don't want in EDIT now we see the things to build as well, that is confusing …
+/// we keep it separate like we do in Claude"). A build opens parents, inserts and children to
+/// check them, and those are the build's business: coming back to Edit must find the plasmid you
+/// were editing, alone, and not a strip of tabs a job filled while you were looking at it.
+///
+/// Kept the way another window's state is (windows.rs), and swapped the same way: the working
+/// copy of the plasmid in front goes to `App::copies` while the place waits, so what was typed
+/// into it is still there, still unsaved, when you come back.
+pub(crate) struct Shelf {
+    pub(crate) ed: Editor,
+    pub(crate) split: Option<Split>,
+}
+
+impl Shelf {
+    /// Both of a shelf's editors, which are parked while the place waits.
+    fn editors(&mut self) -> impl Iterator<Item = &mut Editor> {
+        std::iter::once(&mut self.ed).chain(self.split.as_mut().map(|s| &mut s.other))
+    }
+}
+
 /// A window's second editor, beside the one being worked on.
 pub(crate) struct Split {
     /// The editor that is not being worked on, parked.
@@ -113,10 +136,43 @@ impl App {
         Editor::new(uid)
     }
 
-    /// Every editor that is parked, in this window and any other.
+    /// Every editor that is parked: beside this one, in a place this window is not in, and in
+    /// every other window.
     pub(crate) fn parked_editors(&mut self) -> impl Iterator<Item = &mut Editor> {
-        let others = self.windows.iter_mut().flat_map(|w| std::iter::once(&mut w.shell.ed).chain(w.shell.split.as_mut().map(|s| &mut s.other)));
-        self.split.as_mut().map(|s| &mut s.other).into_iter().chain(others)
+        let shelved = self.shelves.iter_mut().flat_map(|(_, shelf)| shelf.editors());
+        let others = self.windows.iter_mut().flat_map(|w| {
+            std::iter::once(&mut w.shell.ed)
+                .chain(w.shell.split.as_mut().map(|s| &mut s.other))
+                .chain(w.shell.shelves.iter_mut().flat_map(|(_, shelf)| shelf.editors()))
+        });
+        self.split.as_mut().map(|s| &mut s.other).into_iter().chain(shelved).chain(others)
+    }
+
+    /// Puts the place being left away with its editors, and takes up the ones the place being
+    /// gone to left behind. The first time a place is gone to it takes up the plasmid in front,
+    /// so Build starts on what you were looking at; after that it keeps its own.
+    pub(crate) fn shelve_editors(&mut self, to: Place) {
+        if to == self.place {
+            return;
+        }
+        self.park();
+        let mut shelf = match self.shelves.iter().position(|(place, _)| *place == to) {
+            Some(at) => self.shelves.remove(at).1,
+            None => {
+                let mut ed = self.new_editor();
+                if let Some(id) = self.ed.front.clone() {
+                    ed.tabs.push(id.clone());
+                    ed.front = Some(id);
+                    ed.spot = self.ed.spot;
+                }
+                Shelf { ed, split: None }
+            }
+        };
+        std::mem::swap(&mut self.ed, &mut shelf.ed);
+        std::mem::swap(&mut self.split, &mut shelf.split);
+        self.shelves.push((self.place, shelf));
+        self.unpark();
+        self.revision += 1;
     }
 
     /// A parked editor has this plasmid in front.

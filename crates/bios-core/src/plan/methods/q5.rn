@@ -1,0 +1,86 @@
+// Q5 / KLD whole-plasmid mutagenesis. A RING OF ONE.
+//
+// One piece, two ends, and the two ends are each other's partner. A divergent primer pair
+// amplifies the whole parent; whatever the two 5' tails carry becomes the change. The kinase puts
+// the phosphate on the PCR ends, the ligase closes the circle, DpnI destroys the methylated
+// parent. Nothing is ordered but the two primers.
+//
+// Self-closure needs no special case anywhere: the seams of a ring are each piece's right end
+// joined to the next one's left, and at one piece that is its own right joined to its own left.
+
+const ARM = 22;        // what each primer anneals over
+const TAIL_CAP = 40;   // two primer tails can carry about this much new DNA
+
+pub fn about() {
+    #{
+        name: "q5",
+        title: "Q5 site-directed mutagenesis",
+        about: "A divergent primer pair amplifies the whole parent and the two 5' tails carry the change. One piece whose two ends join each other, so nothing is ordered but the two primers.",
+        also_known_as: ["KLD", "round-the-horn", "whole-plasmid mutagenesis", "divergent-primer PCR"],
+    }
+}
+
+pub fn plan(job) {
+    let parent = job.parent();
+    let at = job.at();
+    let inserts = job.inserts();
+
+    if !parent.circular {
+        return #{ refused: `${parent.name} is linear, and this method closes a ring` };
+    }
+    if inserts.len() > 1 {
+        return #{ refused: `this method carries its change on the primers' tails, so it makes one change in one place; ${inserts.len()} inserts were given. Give them as one insert if they are one stretch.` };
+    }
+    let change = if inserts.is_empty() { "" } else { inserts[0].bases };
+    if change.len() > TAIL_CAP {
+        return #{ refused: `the change adds ${change.len()} bp, and two primer tails can carry about ${TAIL_CAP}. Use gibson, which synthesises the piece instead of carrying it on an oligo.` };
+    }
+
+    let n = parent.length;
+    let last_before = 0;
+    let first_after = 0;
+    if at.kind == "point" {
+        last_before = at.after - 1;
+        first_after = at.after % n;
+    } else if at.kind == "span" {
+        last_before = at.from - 2;
+        first_after = at.to % n;
+    } else if at.kind == "whole" {
+        last_before = n - 1;
+        first_after = 0;
+    } else {
+        return #{ refused: `this method cannot open a parent by ${at.kind}` };
+    }
+
+    let amplified = bios::arc(parent.bases, first_after, last_before);
+
+    // The circle may be cut anywhere inside the change, so the two halves ride on the two tails:
+    // the forward primer carries what follows the join, the reverse what precedes it. Getting this
+    // order backwards gives a plasmid of exactly the right length and the wrong sequence, which is
+    // the easiest mistake in whole-plasmid mutagenesis and the hardest to see.
+    let half = change.len() / 2;
+    let head = if change == "" { "" } else { change[0..half] };
+    let tail = if change == "" { "" } else { change[half..change.len()] };
+
+    let f_anneal = bios::arc(parent.bases, first_after, first_after + ARM - 1);
+    let r_anneal = bios::revcomp(bios::arc(parent.bases, last_before - ARM + 1, last_before));
+
+    #{
+        pieces: [#{
+            name: `${parent.name} (whole-plasmid product)`,
+            source: "amplify",
+            template: parent.name,
+            forward: 0,
+            reverse: 1,
+            middle: amplified,
+            left: #{ carry: "seam", bases: tail, phosphate: "kinased" },
+            right: #{ carry: "seam", bases: head, phosphate: "kinased" },
+        }],
+        oligos: [
+            #{ name: `${parent.name}-F`, sequence: `${tail}${f_anneal}`, tail: tail, forward: true, anneal_from: first_after, anneal_to: first_after + ARM - 1, what: "primer" },
+            #{ name: `${parent.name}-R`, sequence: `${bios::revcomp(head)}${r_anneal}`, tail: bios::revcomp(head), forward: false, anneal_from: last_before - ARM + 1, anneal_to: last_before, what: "primer" },
+        ],
+        warnings: [],
+        steps: [#{ name: "kinase, ligate, DpnI", all_pieces: true, kinase: true }],
+    }
+}

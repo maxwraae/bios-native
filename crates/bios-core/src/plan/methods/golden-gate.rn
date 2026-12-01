@@ -1,0 +1,145 @@
+// Golden Gate assembly (Type IIS). The method the schema could not hold at all.
+//
+// A Type IIS enzyme recognises a site but cuts OUTSIDE it, so the four bases of the overhang are
+// whatever you put between the site and the cut: the overhang's SEQUENCE is a design choice, and
+// choosing the set is the whole of the design. The sites point AWAY from the piece you keep, so
+// both sites leave with the trimmings, the product carries no site, and the enzyme cannot cut it
+// again — which is why the digest and the ligation share ONE cycled tube and run to completion.
+//
+// Three things here were unsayable as data, and are three lines of code:
+//   - the overhang's own bases (no field in the schema could hold DNA at all)
+//   - that 7 of each end's 11 carried bases are CUT OFF in the tube (`keep: 4`)
+//   - that no two overhangs in one tube may be each other's reverse complement
+
+const SITE = "GGTCTC";      // BsaI. For BsmBI this is the one line you change.
+const SPACER = "A";
+const ARM = 25;             // what the primer anneals over, before the tail
+
+// A standard fusion-site set. None is a palindrome and no two are complements, which is the
+// property that matters and which the method checks below rather than trusting.
+const PALETTE = ["GGAG", "TACT", "AATG", "AGGT", "GCTT", "CGCT", "TGCC", "ACTA", "TTAC", "CAGA"];
+
+pub fn about() {
+    #{
+        name: "golden-gate",
+        title: "Golden Gate assembly (Type IIS)",
+        about: "One Type IIS enzyme and a ligase in one cycled tube. Each end carries a recognition site, a one-base spacer and a chosen four-base overhang, arranged so the enzyme cuts the site off and leaves the overhang. Two ends fit when their overhangs match, so the order and the orientation of the assembly are fixed by the overhang sequences alone.",
+        also_known_as: ["MoClo", "Golden Braid", "Type IIS assembly", "BsaI assembly", "Loop assembly"],
+    }
+}
+
+// The tail that puts a chosen overhang on an end. A left end reads site-spacer-overhang; a right
+// end is the same thing backwards, so the enzyme cuts inward from both.
+fn left_tail(overhang) { `${SITE}${SPACER}${overhang}` }
+fn right_tail(overhang) { `${overhang}${bios::revcomp(SPACER)}${bios::revcomp(SITE)}` }
+
+pub fn plan(job) {
+    let parent = job.parent();
+    let at = job.at();
+    let inserts = job.inserts();
+
+    if inserts.is_empty() {
+        return #{ refused: "this method joins pieces, and nothing was given to put in" };
+    }
+    if !parent.circular {
+        return #{ refused: `${parent.name} is linear, and this method closes a ring` };
+    }
+
+    // An internal site anywhere is cut too, and that is this method's commonest real failure.
+    // Domestication is step zero of every Golden Gate workflow, and a [[limit]] of min/max on a
+    // length could not express it.
+    let internal = bios::occurrences(parent.bases, SITE);
+    if internal.forward + internal.reverse > 0 {
+        return #{ refused: `${parent.name} carries ${internal.forward + internal.reverse} internal ${SITE} site(s), which the enzyme would cut as well. Domesticate them out before assembling.` };
+    }
+    for insert in inserts {
+        let hits = bios::occurrences(insert.bases, SITE);
+        if hits.forward + hits.reverse > 0 {
+            return #{ refused: `"${insert.name}" carries an internal ${SITE} site, which the enzyme would cut as well. Domesticate it out before assembling.` };
+        }
+    }
+
+    let n = parent.length;
+    let last_before = 0;
+    let first_after = 0;
+    if at.kind == "point" {
+        last_before = at.after - 1;
+        first_after = at.after % n;
+    } else if at.kind == "span" {
+        last_before = at.from - 2;
+        first_after = at.to % n;
+    } else {
+        return #{ refused: `this method cannot open a parent by ${at.kind}; it opens at a point or across a stretch that leaves` };
+    }
+
+    // ── CHOOSING THE OVERHANG SET ────────────────────────────────────────────────────────────
+    // The design decision of the whole method, and a choice no file could ever state: a file can
+    // only bound a choice, and this one is a sequence.
+    let junctions = inserts.len() + 1;
+    let chosen = [];
+    for i in 0..junctions {
+        let pick = "";
+        for candidate in PALETTE {
+            let taken = false;
+            for already in chosen {
+                // A piece that turns round presents the complement, so a complement collides
+                // exactly as badly as a repeat. This is the rule POT_KINDS had no member for.
+                if already == candidate || already == bios::revcomp(candidate) { taken = true; }
+            }
+            // Its own reverse complement anneals to itself as readily as to its partner.
+            if candidate == bios::revcomp(candidate) { taken = true; }
+            if !taken && pick == "" { pick = candidate; }
+        }
+        if pick == "" {
+            return #{ refused: `this assembly needs ${junctions} fusion sites and the palette has no more that cannot cross-talk with the ${chosen.len()} already chosen. Assemble it in two rounds with a second enzyme.` };
+        }
+        chosen.push(pick);
+    }
+
+    // ── THE PIECES ───────────────────────────────────────────────────────────────────────────
+    let pieces = [];
+    let oligos = [];
+
+    // The backbone is linearised by a divergent pair whose tails carry outward-facing sites, so
+    // the enzyme trims them off and leaves the first and last overhangs of the ring.
+    let f_anneal = bios::arc(parent.bases, first_after, first_after + ARM - 1);
+    let r_anneal = bios::revcomp(bios::arc(parent.bases, last_before - ARM + 1, last_before));
+    let back_left = chosen[junctions - 1];
+    let back_right = chosen[0];
+    oligos.push(#{ name: `${parent.name}-F`, sequence: `${left_tail(back_left)}${f_anneal}`, tail: left_tail(back_left), forward: true, anneal_from: first_after, anneal_to: first_after + ARM - 1, what: "primer" });
+    oligos.push(#{ name: `${parent.name}-R`, sequence: `${bios::revcomp(right_tail(back_right))}${r_anneal}`, tail: bios::revcomp(right_tail(back_right)), forward: false, anneal_from: last_before - ARM + 1, anneal_to: last_before, what: "primer" });
+
+    pieces.push(#{
+        name: parent.name,
+        source: "amplify",
+        template: parent.name,
+        forward: 0,
+        reverse: 1,
+        middle: bios::arc(parent.bases, first_after, last_before),
+        // `keep: 4` is the whole point: eleven bases are ordered and four reach the product.
+        left: #{ carry: "tail", bases: left_tail(back_left), keep: back_left.len(), enzyme: "BsaI", phosphate: "from_cut" },
+        right: #{ carry: "tail", bases: right_tail(back_right), keep: back_right.len(), enzyme: "BsaI", phosphate: "from_cut" },
+    });
+
+    for i in 0..inserts.len() {
+        let insert = inserts[i];
+        let left = chosen[i];
+        let right = chosen[i + 1];
+        pieces.push(#{
+            name: insert.name,
+            source: "order",
+            what: "part with Type IIS tails",
+            middle: insert.bases,
+            left: #{ carry: "tail", bases: left_tail(left), keep: left.len(), enzyme: "BsaI", phosphate: "from_cut" },
+            right: #{ carry: "tail", bases: right_tail(right), keep: right.len(), enzyme: "BsaI", phosphate: "from_cut" },
+        });
+    }
+
+    #{
+        pieces: pieces,
+        oligos: oligos,
+        warnings: [],
+        overhangs: chosen,
+        steps: [#{ name: "digest and ligate", all_pieces: true, enzymes: ["BsaI"], kinase: false }],
+    }
+}

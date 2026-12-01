@@ -1,7 +1,7 @@
 //! ⌘P's palette in the window: the project's plasmids to choose from, and opening the one chosen
 //! in Edit (FilePalette.tsx, `pick`).
 
-use bios_ui::quick_open::{Entry, Outcome};
+use bios_ui::quick_open::{Entry, Outcome, Purpose};
 use bios_ui::sidebar::Place;
 use egui::Rect;
 
@@ -23,21 +23,29 @@ impl App {
         let Some(palette) = self.quick_open.as_mut() else {
             return;
         };
+        let purpose = palette.purpose;
         match palette.show(ui, area, &entries, project_open) {
             Some(Outcome::Pick(i)) => {
                 self.quick_open = None;
-                self.palette_pick(i);
+                self.palette_pick(purpose, i);
             }
             Some(Outcome::Close) => self.quick_open = None,
             None => {}
         }
     }
 
-    /// Opens the `i`th plasmid of the listing in Edit.
-    pub(crate) fn palette_pick(&mut self, i: usize) {
-        if let Some(id) = self.listing.get(i).map(|l| l.id.clone()) {
-            self.go_to_place(Place::Edit);
-            self.open_construct(&id);
+    /// Does with the `i`th plasmid of the listing whatever the palette was opened to ask for.
+    pub(crate) fn palette_pick(&mut self, purpose: Purpose, i: usize) {
+        let Some(id) = self.listing.get(i).map(|l| l.id.clone()) else {
+            return;
+        };
+        match purpose {
+            Purpose::Open => {
+                self.go_to_place(Place::Edit);
+                self.open_construct(&id);
+            }
+            Purpose::BuildFrom => self.start_build_on(&id),
+            Purpose::PutIn => self.put_in_open_build(&id),
         }
     }
 }

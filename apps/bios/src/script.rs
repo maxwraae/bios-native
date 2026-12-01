@@ -9,7 +9,7 @@
 //! A script is steps separated by `;`, each `<seconds> <what>`:
 //! - `move x,y`: the pointer jumps there (window points)
 //! - `glide x,y <seconds>`: the pointer moves there in a straight line over that long
-//! - `down` / `up`: the primary button
+//! - `down` / `up`: the primary button; `rdown` / `rup` the secondary, for a row's own menu
 //! - `wheel dx,dy`: a scroll of that many points; `cmdwheel dy` with ⌘ held
 //! - `zoom f`: a pinch by that factor (above 1 zooms in)
 //! - `key <chord>`: a key press and release, e.g. `key cmd+f`, `key shift+right`, `key escape`
@@ -27,7 +27,8 @@ use egui::{Event, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Po
 #[derive(Clone, Debug, PartialEq)]
 enum Step {
     Move(Pos2),
-    Button(bool),
+    /// The primary button, or - for the menus a row only opens on a right-click - the secondary.
+    Button(bool, PointerButton),
     Wheel(egui::Vec2, Modifiers),
     Zoom(f32),
     Key(egui::Key, Modifiers),
@@ -94,8 +95,10 @@ fn parse(script: &str) -> Result<Vec<(f64, Step)>, String> {
                 }
                 at = to;
             }
-            "down" => steps.push((t, Step::Button(true))),
-            "up" => steps.push((t, Step::Button(false))),
+            "down" => steps.push((t, Step::Button(true, PointerButton::Primary))),
+            "up" => steps.push((t, Step::Button(false, PointerButton::Primary))),
+            "rdown" => steps.push((t, Step::Button(true, PointerButton::Secondary))),
+            "rup" => steps.push((t, Step::Button(false, PointerButton::Secondary))),
             "wheel" => {
                 let d = arg.and_then(xy).ok_or_else(bad)?;
                 steps.push((t, Step::Wheel(vec2(d.x, d.y), Modifiers::NONE)));
@@ -168,9 +171,7 @@ impl Script {
                     self.pos = p;
                     raw.events.push(Event::PointerMoved(p));
                 }
-                Step::Button(pressed) => {
-                    raw.events.push(Event::PointerButton { pos: self.pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE })
-                }
+                Step::Button(pressed, button) => raw.events.push(Event::PointerButton { pos: self.pos, button, pressed, modifiers: Modifiers::NONE }),
                 Step::Wheel(delta, modifiers) => {
                     raw.events.push(Event::MouseWheel {
                         unit: MouseWheelUnit::Point,
@@ -199,13 +200,15 @@ impl Script {
         self.window
     }
 
-    /// Takes the pictures that are due, and closes the window once the script has run.
-    pub fn record(&mut self, ctx: &egui::Context) {
+    /// Takes the pictures that are due, and closes the window once the script has run. `hold` is
+    /// something else still wanting the window — a `--shot` whose wait runs past the last step —
+    /// and keeps it open; the pictures due meanwhile are still taken.
+    pub fn record(&mut self, ctx: &egui::Context, hold: bool) {
         let now = self.started.elapsed().as_secs_f64();
         if self.closing {
             return;
         }
-        if now > self.end() + 0.3 {
+        if !hold && now > self.end() + 0.3 {
             self.closing = true;
             // The last picture's callback may still be on its way; a later frame closes.
             let closer = ctx.clone();
@@ -236,7 +239,7 @@ mod tests {
     #[test]
     fn a_script_reads_in_time_order_with_glides_spelt_out() {
         let steps = parse("1 move 10,10; 0.5 down; 1 glide 20,10 0.1; 2 wheel 0,-40; 2.5 zoom 1.5; 3 end").unwrap_or_default();
-        assert_eq!(steps.first(), Some(&(0.5, Step::Button(true))));
+        assert_eq!(steps.first(), Some(&(0.5, Step::Button(true, PointerButton::Primary))));
         assert!(steps.iter().any(|(_, s)| *s == Step::Move(pos2(20.0, 10.0))));
         assert_eq!(steps.last(), Some(&(3.0, Step::End)));
         assert!(steps.windows(2).all(|w| w[0].0 <= w[1].0));

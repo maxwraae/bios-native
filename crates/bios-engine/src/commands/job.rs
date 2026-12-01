@@ -1,0 +1,1388 @@
+//! A job folder: the inputs to a cloning job, and nothing else.
+//!
+//! ```text
+//! <job>/
+//!   method.rn          the method as code, or a `method` column naming a shipped one
+//!   combinations.csv   name, parent, where, insert
+//!   parents/  *.gb     ordinary constructs; they know nothing about the job
+//!   inserts/  *.gb     ordinary constructs; no arms, no sites, no position
+//! ```
+//!
+//! **The folder is the inputs. The children are computed.** Nothing is stored, so adding a
+//! variant is dropping a file in and changing a line, and a job of a thousand is a table rather
+//! than a thousand files. What a row could not be resolved against is reported as a column of
+//! reasons, never as a row that quietly vanished.
+
+use bios_core::build::{DesignPieces, order_across, order_tsv};
+use bios_core::model::Construct;
+use bios_core::plan::kernel::Source;
+use bios_core::plan::rows::{Place, Row, Table, read_place, read_table};
+use bios_core::plan::{Insert, Method, Plan, Where, builtin_method, compile, plan};
+use bios_project::{FolderMeta, Listed};
+use serde_json::{Map, Value, json};
+
+use crate::{Args, CommandSpec, Effect, Failure, Kind, Param, Run, Session, fail, refs};
+
+const COMBINATIONS: &str = "combinations.csv";
+const METHOD_FILE: &str = "method.rn";
+
+const JOB: Param = Param { name: "job", kind: Kind::String, required: true, description: "The job folder, as list_jobs names it." };
+const ONLY: Param = Param {
+    name: "only",
+    kind: Kind::Strings,
+    required: false,
+    description: "Plan only these rows, by the name in their `name` column. All of them by default.",
+};
+
+pub const COMMANDS: &[CommandSpec] = &[
+    CommandSpec {
+        name: "list_jobs",
+        description: "Every job folder in the project. A job folder holds only inputs - a method, a table of combinations, and the parent and insert files it names - and the plasmids it describes are worked out when asked rather than stored. Returns each one's method, how many lines its table has, and whether they all read.",
+        params: &[],
+        effect: Effect::Read,
+        run: Run::Call(list_jobs),
+    },
+    CommandSpec {
+        name: "read_job",
+        description: "One job folder in full: its method, the parent and place it was started with if it was given any, every line of its table as written, what each line resolved to, and - as its own list, with a reason each - every line that could not be resolved, because a parent is missing, or a named feature is absent from it, or is in it twice. Also every order already frozen from this job, and whether a parent has been edited since, which would mean the plasmid an order makes is no longer the one it describes.",
+        params: &[JOB],
+        effect: Effect::Read,
+        run: Run::Call(read_job),
+    },
+    CommandSpec {
+        name: "freeze_job",
+        description: "Plan a job and write it down: a dated folder holding the order to place, the pieces to make yourself, what to combine with what, and every plasmid it will make as a real construct recorded as built from its parent. This is the moment a child stops being arithmetic and becomes a thing, and it is the only thing a job folder ever stores - because it is the moment money is about to be spent. The parents' fingerprints are kept with it, so that editing one afterwards shows up as a difference rather than quietly changing what was ordered.",
+        params: &[
+            JOB,
+            ONLY,
+            Param {
+                name: "label",
+                kind: Kind::String,
+                required: false,
+                description: "What to call this order. Defaults to today's date and the next number.",
+            },
+        ],
+        effect: Effect::Write,
+        run: Run::Call(freeze_job),
+    },
+    CommandSpec {
+        name: "read_order",
+        description: "What a frozen order says, and the amounts to work with at the bench: every reaction, the numbered pieces the child was ordered as, at what temperature, and - once arrived.csv in that folder says what each piece came back at in ng/ul - how many microlitres of each to pipette. The pieces are the contents of that one tube, which is not the same as the child's order: a vector you cut is in the tube though nobody bought it, and the primers that made a PCR product are not, though you did buy them. The amounts are equimolar, the same number of molecules of every piece, so a piece's mass follows its length; a piece nobody has measured yet still says what it must weigh. Fill arrived.csv in a spreadsheet or any editor: the numbering is the order's own, so the number on the sheet is the number on the tube.",
+        params: &[
+            JOB,
+            Param { name: "order", kind: Kind::String, required: true, description: "The order folder, as read_job names it." },
+            Param { name: "pmol_each", kind: Kind::Number, required: false, description: "Picomoles of every piece in a reaction (default 0.05)." },
+        ],
+        effect: Effect::Read,
+        run: Run::Call(read_order),
+    },
+    CommandSpec {
+        name: "create_build",
+        description: "Start a build: a folder with an empty table of combinations in it. Nothing else is written, because a job folder holds only inputs - the table, and whatever method and files its lines name. What the build is started with - its method, and the plasmid it opens and where - is kept on the folder itself and used by every line that does not say otherwise, so adding what goes in is afterwards one name at a time. Add lines with add_build_line. A folder that already holds a table is left alone and said so.",
+        params: &[
+            Param {
+                name: "folder",
+                kind: Kind::String,
+                required: true,
+                description: "What to call it. A folder of this name is made in the project if there is none.",
+            },
+            Param {
+                name: "method",
+                kind: Kind::String,
+                required: false,
+                description: "The cloning method every line of this build uses unless its own line says otherwise (list_methods names them). Defaults to gibson.",
+            },
+            Param {
+                name: "parent",
+                kind: Kind::String,
+                required: false,
+                description: "The plasmid this build opens, for every line that does not name one of its own: its path, its name, or a pattern naming several (`backbones/*`). Checked now, so a parent that is not there is refused before the build exists.",
+            },
+            Param {
+                name: "where",
+                kind: Kind::String,
+                required: false,
+                description: "Where it opens, for every line that does not say: `EcoRI..HindIII` between two enzymes, `feature:MCS` at a feature, `1200|1201` at a point, `400..450` across a stretch that leaves. Needs parent, and is read in it now, so a place that does not read is refused before the build exists.",
+            },
+        ],
+        effect: Effect::Write,
+        run: Run::Call(create_build),
+    },
+    CommandSpec {
+        name: "add_build_line",
+        description: "Add one line to a build's table: a parent, where it opens, and what goes in. A build started with a parent and a place already has those, so a line into the same opening is only what goes in. The line is resolved against the project before anything is written, so a parent that is not there, a feature no parent carries, or a place that cannot be read is refused by name rather than written down to fail later. The plasmids are named where they live - nothing is copied into the build - and the child is named after what goes into what unless you say otherwise.",
+        params: &[
+            JOB,
+            Param {
+                name: "parent",
+                kind: Kind::String,
+                required: false,
+                description: "The plasmid to open: its path, its name, or a pattern naming several (`backbones/*`). Defaults to the one the build was started with.",
+            },
+            Param {
+                name: "where",
+                kind: Kind::String,
+                required: false,
+                description: "Where it opens, as a person writes it: `EcoRI..HindIII` between two enzymes, `feature:MCS` at a feature, `1200|1201` at a point, `400..450` across a stretch that leaves. Defaults to where the build was started to open.",
+            },
+            Param {
+                name: "insert",
+                kind: Kind::String,
+                required: true,
+                description: "What goes in: a plasmid or sequence file, or several joined by `+` in the order they go round the ring.",
+            },
+            Param { name: "name", kind: Kind::String, required: false, description: "What to call the child. Defaults to `<insert>-into-<parent>`." },
+            Param {
+                name: "method",
+                kind: Kind::String,
+                required: false,
+                description: "This line's method, where it differs from the rest of the build's.",
+            },
+        ],
+        effect: Effect::Write,
+        run: Run::Call(add_build_line),
+    },
+    CommandSpec {
+        name: "remove_build_line",
+        description: "Take one line out of a build's table, by the name of the child it makes. What a frozen order already wrote down is untouched: an order records what it was built from and stays true whatever the table does afterwards.",
+        params: &[JOB, Param { name: "name", kind: Kind::String, required: true, description: "The child's name, as read_job lists it." }],
+        effect: Effect::Write,
+        run: Run::Call(remove_build_line),
+    },
+    CommandSpec {
+        name: "change_build",
+        description: "Change what a build opens, where it opens it, or the method it uses: the three things every line of it falls back on. The lines already in the table are left exactly as they are - each one says its own parent, place and method, so nothing already written moves under anybody - and what changes is what the lines added after this will use. A new parent or place is read against the project before it is kept, in the same words a line is refused in.",
+        params: &[
+            JOB,
+            Param {
+                name: "parent",
+                kind: Kind::String,
+                required: false,
+                description: "The plasmid this build opens from now on: its path, its name, or a pattern naming several.",
+            },
+            Param { name: "where", kind: Kind::String, required: false, description: "Where it opens from now on, as a person writes it." },
+            Param { name: "method", kind: Kind::String, required: false, description: "The method its later lines use (list_methods names them)." },
+        ],
+        effect: Effect::Write,
+        run: Run::Call(change_build),
+    },
+    CommandSpec {
+        name: "plan_job",
+        description: "Plan every line of a job folder: each plasmid it would make, and one order across the whole job with each distinct oligo and piece listed once, numbered. Nothing is saved. A line that a method refuses keeps its place in the answer with the refusal against it, so a job of a hundred is not sunk by one. Each child also says what it is made of: its pieces in the order they go round it, each named as the order numbers it, with where it lands on the child and how much of it does — which is not always what you order, since some methods take the ends off in the tube. Its junctions say where they land too, so what two pieces share can be read off the plasmid they make.",
+        params: &[JOB, ONLY],
+        effect: Effect::Read,
+        run: Run::Call(plan_job),
+    },
+];
+
+// ── STARTING A BUILD ─────────────────────────────────────────────────────────────────────────
+
+/// The columns a build's table is written with. A table a person wrote may have others and they
+/// are kept; these are the ones Bios writes when it makes one.
+const COLUMNS: [&str; 5] = ["name", "parent", "where", "insert", "method"];
+
+fn create_build(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let folder = args.str("folder")?.trim().to_string();
+    if folder.is_empty() {
+        return fail("give the build a name".to_string());
+    }
+    let method = args.opt_str("method")?.unwrap_or_else(|| "gibson".to_string());
+    if builtin_method(&method).is_none() && session.project().input_file(&folder, METHOD_FILE)?.is_none() {
+        return fail(format!(
+            "there is no method called {method:?}, and {folder}/{METHOD_FILE} does not exist. list_methods names the ones there are."
+        ));
+    }
+    let parent = args.opt_str("parent")?.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let place = args.opt_str("where")?.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    match (&parent, &place) {
+        (None, Some(said)) => return fail(format!("{said:?} is where to open, but nothing says what to open. Give the build a parent too.")),
+        (Some(parent), place) => check_started(session, &folder, parent, place.as_deref())?,
+        (None, None) => {}
+    }
+    if session.project().input_file(&folder, COMBINATIONS)?.is_some() {
+        return fail(format!("{folder} already holds a {COMBINATIONS}, so it is already a build"));
+    }
+    let project = session.project();
+    project.create_folder(&folder)?;
+    project.write_input_file(&folder, COMBINATIONS, &format!("{}\n", COLUMNS.join(",")))?;
+    // What it was started with, for the lines it has not got yet. The table still wins.
+    let mut data = Map::new();
+    data.insert("method".to_string(), json!(method));
+    if let Some(parent) = &parent {
+        data.insert("parent".to_string(), json!(parent));
+    }
+    if let Some(place) = &place {
+        data.insert("where".to_string(), json!(place));
+    }
+    project.write_folder_meta(&folder, &FolderMeta::new("job", data))?;
+    Ok(json!({ "job": folder, "method": method, "parent": parent, "where": place, "lines": 0, "table": format!("{folder}/{COMBINATIONS}") }))
+}
+
+/// What a build is started with, read the way a line is read.
+///
+/// A parent that is not there, or a place that does not read in it, is the same mistake whether
+/// it is written on a line or on the folder, and it costs the same money either way. So it is
+/// refused here, in the words a line would be refused in, before the build exists at all — rather
+/// than sitting on the folder until the first line picks it up and fails carrying it.
+fn check_started(session: &Session, folder: &str, parent: &str, place: Option<&str>) -> Result<(), Failure> {
+    let listed = session.project().list()?;
+    let parents = within(folder, parent).iter().map(|c| match_parents(c, &listed)).find(|found| !found.is_empty()).unwrap_or_default();
+    if parents.is_empty() {
+        return fail(format!("no parent matches {parent:?}"));
+    }
+    let Some(said) = place else {
+        return Ok(());
+    };
+    let read = read_place(said, 1).map_err(|e| Failure(e.message))?;
+    // Base 1200 is a different place in every plasmid, so a build opening many may not use one.
+    if parents.len() > 1 && !read.travels() {
+        return fail(format!(
+            "{parent:?} matches {} parents, and {said:?} is a position, which means somewhere different in each. Name a feature or an enzyme pair instead",
+            parents.len()
+        ));
+    }
+    for found in &parents {
+        let construct = session.project().read(&found.id)?.construct;
+        if let Err(why) = place_in(&read, &construct) {
+            return fail(why);
+        }
+    }
+    Ok(())
+}
+
+fn add_build_line(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let given = args.str("job")?;
+    let insert = args.str("insert")?.trim().to_string();
+    let job = open_job(session, &given)?;
+    let folder = folder_arg(&given).to_string();
+    // A BUILD STARTED WITH A PARENT AND A PLACE ALREADY SAYS BOTH, so a second thing into the
+    // same opening is only what goes in — which is how a panel of variants is actually written.
+    // Neither is ever guessed: a build started with neither, on a line that gives neither, is
+    // refused rather than opened somewhere nobody chose.
+    let given_parent = args.opt_str("parent")?.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let given_place = args.opt_str("where")?.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    let Some(parent) = given_parent.or_else(|| folder_started(session, &folder, "parent")) else {
+        return fail("say which plasmid this opens: the build was not started with one".to_string());
+    };
+    let Some(place) = given_place.or_else(|| folder_started(session, &folder, "where")) else {
+        return fail(format!("say where {parent:?} opens: the build was not started with a place"));
+    };
+    // EVERY LINE BIOS WRITES NAMES ITS OWN METHOD, as the tables people write do: this line's
+    // own, else whatever the rest of the table uses, else what the build was started with.
+    let method = args
+        .opt_str("method")?
+        .or_else(|| job.table.rows.iter().find_map(|r| job.table.cell(r, "method").map(str::to_string)))
+        .or_else(|| folder_method(session, folder_arg(&given)))
+        .unwrap_or_else(|| job.method.name.clone());
+    // A child is named after what goes into what, which is how the tables people write name them.
+    let name = match args.opt_str("name")? {
+        Some(name) => name.trim().to_string(),
+        None => format!("{}-into-{}", leaf(&insert), leaf(&parent)),
+    };
+    if name.is_empty() {
+        return fail("a child needs a name".to_string());
+    }
+    if job.table.rows.iter().any(|r| job.table.cell(r, "name") == Some(name.as_str())) {
+        return fail(format!("this build already makes something called {name:?}. Give the line a name of its own, or remove that one first."));
+    }
+
+    // WRITTEN ONLY IF IT READS. The line is resolved against the project exactly as read_job
+    // resolves every other line, so a parent that is not there or a feature no parent carries is
+    // refused in the same words now rather than sitting in the table to fail later.
+    let mut table = job.table.clone();
+    let line = Row {
+        line: table.rows.last().map_or(2, |r| r.line + 1),
+        cells: COLUMNS
+            .iter()
+            .map(|column| match *column {
+                "name" => name.clone(),
+                "parent" => parent.clone(),
+                "where" => place.clone(),
+                "insert" => insert.clone(),
+                _ => method.clone(),
+            })
+            .collect(),
+    };
+    table.headers = COLUMNS.iter().map(|c| (*c).to_string()).collect();
+    table.rows = vec![line.clone()];
+    let listed = session.project().list()?;
+    let trial = Job { folder: job.folder.clone(), method: job.method.clone(), method_from: job.method_from.clone(), table };
+    let (made, skipped) = resolve_all(&trial, &listed, session);
+    if let Some(no) = skipped.first() {
+        return fail(format!("that line would not read: {}", no.why));
+    }
+
+    let text = session.project().input_file(&folder, COMBINATIONS)?.unwrap_or_default();
+    session.project().write_input_file(&folder, COMBINATIONS, &append_line(&text, &job.table, &line, &method))?;
+    Ok(json!({
+        "job": job.folder,
+        "name": name,
+        "makes": made.len(),
+        "parents": made.iter().map(|r| r.parent.name.clone()).collect::<Vec<_>>(),
+        "where": place,
+        "insert": insert,
+    }))
+}
+
+fn remove_build_line(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let given = args.str("job")?;
+    let name = args.str("name")?.trim().to_string();
+    let job = open_job(session, &given)?;
+    let folder = folder_arg(&given).to_string();
+    let Some(row) = job.table.rows.iter().find(|r| job.table.cell(r, "name") == Some(name.as_str())) else {
+        let names: Vec<&str> = job.table.rows.iter().filter_map(|r| job.table.cell(r, "name")).collect();
+        return fail(format!(
+            "{} makes nothing called {name:?}. It makes: {}",
+            job.folder,
+            if names.is_empty() { "nothing".into() } else { names.join(", ") }
+        ));
+    };
+    let gone = row.line;
+    let text = session.project().input_file(&folder, COMBINATIONS)?.unwrap_or_default();
+    let kept: Vec<&str> = text.split('\n').enumerate().filter(|(i, _)| i + 1 != gone).map(|(_, l)| l).collect();
+    session.project().write_input_file(&folder, COMBINATIONS, &kept.join("\n"))?;
+    Ok(json!({ "job": job.folder, "removed": name, "lines": job.table.rows.len() - 1 }))
+}
+
+/// What a build falls back on, changed after it was started.
+///
+/// AN OPENING IS NOT A DECISION MADE ONCE. You start a build from the plasmid in front, look at
+/// the map, and move the cut. What is already in the table does not move with it: every line
+/// carries its own parent, place and method, written out when it was added, so a change here
+/// cannot quietly rewrite something already run, frozen or ordered. It is what the next line uses.
+fn change_build(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let given = args.str("job")?;
+    let job = open_job(session, &given)?;
+    let folder = folder_arg(&given).to_string();
+    let said = |key: &str| -> Result<Option<String>, Failure> { Ok(args.opt_str(key)?.map(|v| v.trim().to_string()).filter(|v| !v.is_empty())) };
+    let (parent, place, method) = (said("parent")?, said("where")?, said("method")?);
+    if parent.is_none() && place.is_none() && method.is_none() {
+        return fail("say what to change: a parent, a where, or a method".to_string());
+    }
+    if let Some(method) = &method
+        && builtin_method(method).is_none()
+        && session.project().input_file(&folder, METHOD_FILE)?.is_none()
+    {
+        return fail(format!(
+            "there is no method called {method:?}, and {folder}/{METHOD_FILE} does not exist. list_methods names the ones there are."
+        ));
+    }
+    // The pair as it will stand afterwards, read together: moving the place alone still has to
+    // read in the parent the build already has.
+    let next_parent = parent.clone().or_else(|| folder_started(session, &folder, "parent"));
+    let next_place = place.clone().or_else(|| folder_started(session, &folder, "where"));
+    if parent.is_some() || place.is_some() {
+        match &next_parent {
+            Some(parent) => check_started(session, &folder, parent, next_place.as_deref())?,
+            None => return fail("say which plasmid this build opens: it has none for that place to be in".to_string()),
+        }
+    }
+    let mut meta = match session.project().folder_meta(&folder)? {
+        Some(meta) if meta.kind == "job" => meta,
+        Some(meta) => return fail(format!("{} is a {} folder, not a build", job.folder, meta.kind)),
+        // A table somebody wrote by hand has no record until something needs one.
+        None => FolderMeta::new("job", Map::new()),
+    };
+    for (key, value) in [("parent", &next_parent), ("where", &next_place), ("method", &method)] {
+        if let Some(value) = value {
+            meta.set(key, json!(value));
+        }
+    }
+    session.project().write_folder_meta(&folder, &meta)?;
+    Ok(json!({
+        "job": job.folder,
+        "parent": next_parent,
+        "where": next_place,
+        "method": meta.get("method").as_str(),
+        "lines": job.table.rows.len(),
+    }))
+}
+
+/// The table with one line added, written the way the file is already written: its own columns
+/// and its own delimiter, so a table somebody wrote by hand comes back as they left it.
+fn append_line(text: &str, table: &Table, line: &Row, method: &str) -> String {
+    let delimiter = if table.headers.len() > 1 && text.lines().next().is_some_and(|l| l.contains('\t') && !l.contains(',')) { '\t' } else { ',' };
+    let by_name = |column: &str| -> String {
+        let i = COLUMNS.iter().position(|c| c.eq_ignore_ascii_case(column));
+        match i.and_then(|i| line.cells.get(i)) {
+            Some(cell) => cell.clone(),
+            // A column this table has and Bios does not write - somebody's own note - is left
+            // empty rather than filled with a guess.
+            None => String::new(),
+        }
+    };
+    let mut out = text.to_string();
+    if out.is_empty() {
+        out = format!("{}\n", COLUMNS.join(&delimiter.to_string()));
+    }
+    if !out.ends_with('\n') {
+        out.push('\n');
+    }
+    let cells: Vec<String> = table.headers.iter().map(|h| quoted(&by_name(h), delimiter)).collect();
+    let cells = if cells.is_empty() {
+        COLUMNS.iter().map(|c| quoted(&if *c == "method" { method.to_string() } else { by_name(c) }, delimiter)).collect::<Vec<_>>()
+    } else {
+        cells
+    };
+    out.push_str(&cells.join(&delimiter.to_string()));
+    out.push('\n');
+    out
+}
+
+/// A cell as the table reader will read it back: quoted when it holds the delimiter or a quote.
+fn quoted(cell: &str, delimiter: char) -> String {
+    if cell.contains(delimiter) || cell.contains('"') || cell.contains('\n') {
+        return format!("\"{}\"", cell.replace('"', "\"\""));
+    }
+    cell.to_string()
+}
+
+/// The last part of a path, which is what a person calls a plasmid.
+fn leaf(cell: &str) -> &str {
+    // Several inserts joined by `+` are named after the first of them, and the name says how many.
+    let first = cell.split('+').next().unwrap_or(cell);
+    first.rsplit('/').next().unwrap_or(first)
+}
+
+// ── FINDING A JOB ────────────────────────────────────────────────────────────────────────────
+
+/// A folder is a job when it holds a table of combinations. Nothing else marks it, and nothing
+/// needs to: the table IS the job.
+fn job_folders(session: &Session) -> Result<Vec<String>, Failure> {
+    let project = session.project();
+    let mut out = Vec::new();
+    // The project's own root counts: the commonest job is a project that IS one job, with its
+    // parents and inserts in two folders beside the table.
+    if project.input_file("", COMBINATIONS)?.is_some() {
+        out.push(ROOT.to_string());
+    }
+    for folder in project.folders()? {
+        let name = folder.display().to_string();
+        if project.input_file(&name, COMBINATIONS)?.is_some() {
+            out.push(name);
+        }
+    }
+    Ok(out)
+}
+
+/// What a person writes for "the project itself".
+const ROOT: &str = ".";
+
+/// What a build folder's own record says it was started with, if anything.
+fn folder_method(session: &Session, folder: &str) -> Option<String> {
+    folder_started(session, folder, "method")
+}
+
+/// What the build was started with, off the folder's own record: its method, the plasmid it
+/// opens, or where it opens. These are the inputs an empty table has no line to carry, and a
+/// line that names its own always wins over them.
+fn folder_started(session: &Session, folder: &str, key: &str) -> Option<String> {
+    let meta = session.project().folder_meta(folder).ok().flatten()?;
+    (meta.kind == "job").then(|| meta.get(key).as_str().map(str::to_string)).flatten()
+}
+
+fn folder_arg(given: &str) -> &str {
+    if given.trim() == ROOT { "" } else { given.trim() }
+}
+
+struct Job {
+    folder: String,
+    method: Method,
+    method_from: String,
+    table: Table,
+}
+
+fn open_job(session: &Session, given: &str) -> Result<Job, Failure> {
+    let folder = folder_arg(given);
+    let project = session.project();
+    let Some(text) = project.input_file(folder, COMBINATIONS)? else {
+        let known = job_folders(session)?;
+        return fail(format!(
+            "\"{folder}\" holds no {COMBINATIONS}, so it is not a job folder. Job folders: {}",
+            if known.is_empty() { "none".into() } else { known.join(", ") }
+        ));
+    };
+    let table = read_table(&text).map_err(|e| Failure(format!("{folder}/{COMBINATIONS}: {e}")))?;
+    let (method, method_from) = job_method(session, folder, &table)?;
+    Ok(Job { folder: if folder.is_empty() { ROOT.to_string() } else { folder.to_string() }, method, method_from, table })
+}
+
+/// The method is the folder's own file if it has one, then whatever its table names, and
+/// failing both what the folder was made with.
+///
+/// THE LAST OF THOSE IS FOR A BUILD WITH NO LINES. A method is a column of the table, so an empty
+/// table names none, and a build you have just started would be unopenable until its first line
+/// existed. `create_build` writes the chosen method into the folder's own record, and a line that
+/// names one still wins.
+fn job_method(session: &Session, folder: &str, table: &Table) -> Result<(Method, String), Failure> {
+    if let Some(text) = session.project().input_file(folder, METHOD_FILE)? {
+        let method = compile(METHOD_FILE, &text).map_err(|e| Failure(format!("{folder}/{METHOD_FILE}: {e}")))?;
+        return Ok((method, METHOD_FILE.to_string()));
+    }
+    let named = table
+        .rows
+        .iter()
+        .find_map(|r| table.cell(r, "method").map(str::to_string))
+        .or_else(|| folder_method(session, folder).filter(|_| table.rows.is_empty()));
+    match named {
+        Some(name) => {
+            let text = builtin_method(&name)
+                .ok_or_else(|| Failure(format!("{folder}/{COMBINATIONS} names a method called \"{name}\", and there is no such method")))?;
+            let method = compile(&name, text).map_err(|e| Failure(e.to_string()))?;
+            let from = if table.rows.is_empty() {
+                format!("what this build was started with (\"{name}\"), until a line says otherwise")
+            } else {
+                format!("the table's method column (\"{name}\")")
+            };
+            Ok((method, from))
+        }
+        None => fail(format!("{folder} says nothing about a method: put a {METHOD_FILE} in it, or give its table a `method` column")),
+    }
+}
+
+// ── RESOLVING ONE LINE ───────────────────────────────────────────────────────────────────────
+
+/// One line of the table, worked out against the project — or the reason it could not be.
+struct Resolved {
+    line: usize,
+    name: String,
+    parent: Listed,
+    at: Where,
+    /// The `where` cell as the person wrote it (`EcoRI..HindIII`, `feature:MCS`, `1200|1201`).
+    /// What a reader is shown, because the resolved [`Where`] has no spelling of its own and the
+    /// cell is already the truth: it is what the table says and what they would edit.
+    said: String,
+    inserts: Vec<Insert>,
+}
+
+struct Skipped {
+    line: usize,
+    name: String,
+    why: String,
+}
+
+/// One line against the project. A line can fail as a whole, and — once it names more than one
+/// parent — each parent can fail on its own. A parent that has not got the feature the line names
+/// drops out WITH ITS REASON and leaves the rest of the line standing; losing the other nine
+/// hundred because of it would be the wrong answer at any scale.
+fn resolve(job: &Job, row: &Row, listed: &[Listed], session: &Session) -> (Vec<Resolved>, Vec<Skipped>) {
+    let name = job.table.cell(row, "name").unwrap_or("").to_string();
+    let fail_row = |why: String| (Vec::new(), vec![Skipped { line: row.line, name: name.clone(), why }]);
+
+    let (Some(parent_cell), Some(where_cell), Some(insert_cell)) =
+        (job.table.cell(row, "parent"), job.table.cell(row, "where"), job.table.cell(row, "insert"))
+    else {
+        return fail_row("a line needs a parent, a where and an insert".into());
+    };
+    let place = match read_place(where_cell, row.line) {
+        Ok(p) => p,
+        Err(e) => return fail_row(e.message),
+    };
+
+    let parents = within(&job.folder, parent_cell).iter().map(|c| match_parents(c, listed)).find(|found| !found.is_empty()).unwrap_or_default();
+    if parents.is_empty() {
+        return fail_row(format!("no parent matches {parent_cell:?}"));
+    }
+    // Base 1200 is a different place in every plasmid, so a line naming many may not use one.
+    if parents.len() > 1 && !place.travels() {
+        return fail_row(format!(
+            "{parent_cell:?} matches {} parents, and {where_cell:?} is a position, which means somewhere different in each. Name a feature or an enzyme pair instead",
+            parents.len()
+        ));
+    }
+    let inserts = match within(&job.folder, insert_cell)
+        .iter()
+        .map(|c| read_inserts(c, listed, session))
+        .find(|r| r.is_ok())
+        .unwrap_or_else(|| read_inserts(insert_cell, listed, session))
+    {
+        Ok(i) => i,
+        Err(why) => return fail_row(why),
+    };
+
+    let (mut made, mut skipped) = (Vec::new(), Vec::new());
+    for parent in parents {
+        let child = child_name(&name, &parent, insert_cell);
+        let construct = match session.project().read(&parent.id) {
+            Ok(loaded) => loaded.construct,
+            Err(e) => {
+                skipped.push(Skipped { line: row.line, name: child, why: e.to_string() });
+                continue;
+            }
+        };
+        match place_in(&place, &construct) {
+            Ok(at) => made.push(Resolved { line: row.line, name: child, parent, at, said: where_cell.to_string(), inserts: inserts.clone() }),
+            Err(why) => skipped.push(Skipped { line: row.line, name: child, why }),
+        }
+    }
+    (made, skipped)
+}
+
+fn child_name(given: &str, parent: &Listed, insert: &str) -> String {
+    match given {
+        "" | "*" => format!("{}_{}", parent.name, insert.replace(['/', ' '], "_")),
+        name => name.to_string(),
+    }
+}
+
+/// A reference in a table is written as the person sees it: relative to the job's own folder.
+///
+/// A job at the project root made this invisible — `parents/backbone` happens to be the full path
+/// there — so a job in a folder of its own could not find its own parents. The folder is tried
+/// first and the project root second, because a name that means something inside the job should
+/// never be captured by a like-named construct elsewhere in the project.
+fn within(folder: &str, cell: &str) -> Vec<String> {
+    if folder.is_empty() { vec![cell.to_string()] } else { vec![format!("{folder}/{cell}"), cell.to_string()] }
+}
+
+/// A plain name, or a folder and a star for every construct in it.
+fn match_parents(cell: &str, listed: &[Listed]) -> Vec<Listed> {
+    if let Some(prefix) = cell.strip_suffix('*') {
+        let prefix = prefix.trim_end_matches('/');
+        return listed
+            .iter()
+            .filter(|l| {
+                let path = l.path.display().to_string();
+                prefix.is_empty() || path.starts_with(&format!("{prefix}/"))
+            })
+            .cloned()
+            .collect();
+    }
+    refs::plasmid(listed, cell).ok().cloned().into_iter().collect()
+}
+
+/// An insert cell is a construct's name, or bases written out, or several of either joined by +.
+fn read_inserts(cell: &str, listed: &[Listed], session: &Session) -> Result<Vec<Insert>, String> {
+    let mut out = Vec::new();
+    for part in cell.split('+').map(str::trim).filter(|p| !p.is_empty()) {
+        if part.len() >= 4 && part.bytes().all(|b| b"ACGTUacgtu".contains(&b)) {
+            out.push(Insert { name: format!("{} bp", part.len()), bases: part.to_uppercase() });
+            continue;
+        }
+        let row = refs::plasmid(listed, part).map_err(|_| format!("no insert called {part:?}"))?;
+        let construct = session.project().read(&row.id).map_err(|e| e.to_string())?.construct;
+        out.push(Insert { name: row.name.clone(), bases: construct.sequence });
+    }
+    if out.is_empty() { Err("the insert cell is empty".to_string()) } else { Ok(out) }
+}
+
+/// A place, against one particular parent. This is where a feature becomes a span.
+fn place_in(place: &Place, parent: &Construct) -> Result<Where, String> {
+    if let Some(fixed) = place.fixed() {
+        return Ok(fixed);
+    }
+    let Place::Feature(wanted) = place else { return Err("that place cannot be resolved".into()) };
+    let hits: Vec<&bios_core::model::Feature> = parent.features.iter().filter(|f| f.name.eq_ignore_ascii_case(wanted)).collect();
+    match hits.as_slice() {
+        [one] => Ok(Where::Span { from: one.start as i64 + 1, to: one.end as i64 + 1 }),
+        [] => Err(format!("{} has no feature called {wanted:?}", parent.name)),
+        many => Err(format!("{} has {} features called {wanted:?}, so which one is not decided", parent.name, many.len())),
+    }
+}
+
+// ── THE COMMANDS ─────────────────────────────────────────────────────────────────────────────
+
+fn list_jobs(session: &Session, _: &Args) -> Result<Value, Failure> {
+    let mut out = Vec::new();
+    for folder in job_folders(session)? {
+        let row = match open_job(session, &folder) {
+            Ok(job) => json!({
+                "job": folder,
+                "method": job.method.name,
+                "method_from": job.method_from,
+                "parent": folder_started(session, folder_arg(&folder), "parent"),
+                "where": folder_started(session, folder_arg(&folder), "where"),
+                "lines": job.table.rows.len(),
+            }),
+            Err(e) => json!({ "job": folder, "problem": e.0 }),
+        };
+        out.push(row);
+    }
+    Ok(json!({ "jobs": out }))
+}
+
+fn read_job(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let given = args.str("job")?;
+    let job = open_job(session, &given)?;
+    let listed = session.project().list()?;
+    let (made, skipped) = resolve_all(&job, &listed, session);
+    let folder = folder_arg(&given);
+
+    Ok(json!({
+        "job": job.folder,
+        "method": job.method.name,
+        "method_from": job.method_from,
+        // What the build was started with, which is what a line that does not say uses, and the
+        // only thing a build with no lines yet can tell you about itself.
+        "parent": folder_started(session, folder, "parent"),
+        "where": folder_started(session, folder, "where"),
+        "columns": job.table.headers,
+        "lines": job.table.rows.len(),
+        "makes": made.iter().map(|r| json!({
+            "line": r.line,
+            "name": r.name,
+            "parent": r.parent.name,
+            "where": r.said,
+            "inserts": r.inserts.iter().map(|i| json!({ "name": i.name, "length": i.bases.len() })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+        "skipped": skipped.iter().map(|s| json!({ "line": s.line, "name": s.name, "why": s.why })).collect::<Vec<_>>(),
+        "frozen": frozen_orders(session, &job, &listed)?,
+    }))
+}
+
+/// Every frozen order under this job, and whether what it recorded still holds.
+///
+/// `freeze_job` writes each parent's fingerprint beside the child it made, and until now nothing
+/// ever read one back. This is what it was for: an order already placed has to keep reading the
+/// way it read when the money was spent, so a parent edited afterwards is a difference somebody
+/// can see rather than a quiet change to what was bought.
+/// The bench sheet: every reaction of a frozen order, and what to pipette into it.
+///
+/// Both halves are read back off the folder rather than worked out again — `assembly.csv` says
+/// which numbered pieces go in which reaction, `arrived.csv` says what each came back at, and
+/// `order.csv` says how long each one is. So what this answers is what somebody is holding, and
+/// a piece renumbered by a later freeze cannot be read into an older sheet.
+fn read_order(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let job = open_job(session, &args.str("job")?)?;
+    let order = args.str("order")?;
+    let pmol_each = args.opt_num("pmol_each")?.unwrap_or(0.05);
+    let project = session.project();
+    let sheet = |name: &str| -> Result<Table, Failure> {
+        let text = project.input_file(&order, name).map_err(|e| Failure(e.to_string()))?.ok_or_else(|| {
+            Failure(format!("{order:?} has no {name}: it is not an order of {:?}, or it was written before this version of Bios", job.folder))
+        })?;
+        read_table(&text).map_err(|e| Failure(format!("{name} line {}: {}", e.line, e.message)))
+    };
+
+    // What each piece is and what it came back at, by its label: the order number for a thing
+    // bought, an m-tag for a thing made.
+    let arrived = sheet("arrived.csv")?;
+    let mut pieces: Vec<(String, String, u64, Option<f64>)> = Vec::new();
+    for row in &arrived.rows {
+        let n = arrived.cell(row, "piece").unwrap_or_default().to_string();
+        let name = arrived.cell(row, "name").unwrap_or_default().to_string();
+        let length = arrived.cell(row, "length").and_then(|v| v.parse::<u64>().ok()).unwrap_or_default();
+        let at = arrived.cell(row, "ng_per_ul").and_then(|v| v.trim().parse::<f64>().ok());
+        pieces.push((n, name, length, at));
+    }
+
+    let assembly = sheet("assembly.csv")?;
+    let mut reactions = Vec::new();
+    for row in &assembly.rows {
+        let numbers: Vec<String> =
+            assembly.cell(row, "pieces").unwrap_or_default().split('+').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect();
+        let going: Vec<(String, u64, Option<f64>)> = numbers
+            .iter()
+            .filter_map(|n| pieces.iter().find(|(number, ..)| number == n))
+            .map(|(n, name, length, at)| (format!("{n} {name}"), *length, *at))
+            .collect();
+        let portions = bios_core::quantities::equimolar(
+            &going.iter().map(|(name, length, at)| (name.clone(), *length, None, *at)).collect::<Vec<_>>(),
+            pmol_each,
+        );
+        reactions.push(json!({
+            "reaction": assembly.cell(row, "reaction").unwrap_or_default(),
+            "makes": assembly.cell(row, "makes").unwrap_or_default(),
+            "step": assembly.cell(row, "step").unwrap_or_default(),
+            "temperature": assembly.cell(row, "temperature").unwrap_or_default(),
+            "add": portions.iter().map(|p| json!({
+                "piece": p.name,
+                "length": p.length,
+                "ng": (p.ng * 1000.0).round() / 1000.0,
+                "ul": p.ul.map(|v| (v * 1000.0).round() / 1000.0),
+            })).collect::<Vec<_>>(),
+        }));
+    }
+    let waiting = pieces.iter().filter(|(.., at)| at.is_none()).count();
+    Ok(json!({
+        "job": job.folder,
+        "order": order,
+        "pmol_each": pmol_each,
+        "reactions": reactions,
+        "pieces_not_measured": waiting,
+        "says": if waiting == 0 {
+            "every piece has a concentration, so every volume is worked out".to_string()
+        } else {
+            format!("{waiting} of {} pieces have no concentration yet: fill ng_per_ul in arrived.csv", pieces.len())
+        },
+    }))
+}
+
+fn frozen_orders(session: &Session, job: &Job, listed: &[Listed]) -> Result<Vec<Value>, Failure> {
+    let base = if job.folder == ROOT { ORDERS.to_string() } else { format!("{}/{ORDERS}", job.folder) };
+    let mut out = Vec::new();
+    for (path, meta) in session.project().folder_metas()? {
+        let name = path.display().to_string();
+        if meta.kind != "order" || !name.starts_with(&base) {
+            continue;
+        }
+        let children = meta.data.get("children").and_then(Value::as_array).cloned().unwrap_or_default();
+        let changed: Vec<Value> = children.iter().filter_map(|c| diverged(session, listed, c)).collect();
+        out.push(json!({
+            "order": name,
+            "children": children.len(),
+            "stale": !changed.is_empty(),
+            "changed": changed,
+        }));
+    }
+    Ok(out)
+}
+
+/// Has the parent this child was frozen against changed since?
+fn diverged(session: &Session, listed: &[Listed], child: &Value) -> Option<Value> {
+    let text = |key: &str| child.get(key).and_then(Value::as_str).map(str::to_string);
+    let (name, parent, was) = (text("name")?, text("parent")?, text("parent_fingerprint")?);
+    let say = |why: &str| Some(json!({ "child": name, "parent": parent, "why": why }));
+    let Some(found) = listed.iter().find(|l| l.name == parent) else {
+        return say("the parent is not in the project any more, so what this was built from cannot be checked");
+    };
+    match session.project().read(&found.id) {
+        Ok(loaded) if fingerprint(&loaded.construct.sequence) != was => {
+            say("the parent has been edited since this was frozen, so the plasmid this order makes is no longer the one it describes")
+        }
+        Err(_) => say("the parent could not be read, so what this was built from cannot be checked"),
+        Ok(_) => None,
+    }
+}
+
+fn resolve_all(job: &Job, listed: &[Listed], session: &Session) -> (Vec<Resolved>, Vec<Skipped>) {
+    let mut made = Vec::new();
+    let mut skipped = Vec::new();
+    for row in &job.table.rows {
+        let (rows, missed) = resolve(job, row, listed, session);
+        made.extend(rows);
+        skipped.extend(missed);
+    }
+    (made, skipped)
+}
+
+fn plan_job(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let job = open_job(session, &args.str("job")?)?;
+    let listed = session.project().list()?;
+    let (made, skipped) = resolve_all(&job, &listed, session);
+    let only = args.strings("only");
+
+    let mut planned: Vec<(&Resolved, Plan)> = Vec::new();
+    let mut pieces_per_child: Vec<(String, Vec<(String, String)>)> = Vec::new();
+    for row in &made {
+        if !only.is_empty() && !only.iter().any(|n| n == &row.name) {
+            continue;
+        }
+        let parent = session.project().read(&row.parent.id)?.construct;
+        let out = plan(&parent, &row.at, &row.inserts, &job.method);
+        pieces_per_child.push((row.name.clone(), buyable(&out)));
+        planned.push((row, out));
+    }
+
+    // One order across the whole job: a piece two children share is bought once, and the numbers
+    // never move under a sheet somebody is already holding.
+    let designs: Vec<DesignPieces> = pieces_per_child.iter().map(|(name, pieces)| DesignPieces { design: name, pieces }).collect();
+    let order = order_across(&designs);
+    let plans: Vec<&Plan> = planned.iter().map(|(_, out)| out).collect();
+    let things = things(&plans);
+    // The pieces are named here and not inside a child, because a piece two children share is one
+    // piece with one name: the children are reported after the order they will be bought under.
+    let labels = Labels::across(&order, plans.iter().copied());
+    let children: Vec<Value> = planned.iter().map(|(row, out)| child_row(row, out, &labels)).collect();
+
+    Ok(json!({
+        "job": job.folder,
+        "method": job.method.name,
+        "children": children,
+        "skipped": skipped.iter().map(|s| json!({ "line": s.line, "name": s.name, "why": s.why })).collect::<Vec<_>>(),
+        "to_order": order.pieces.iter().map(|p| {
+            let (kind, what, notes) = order_row(p, &things);
+            json!({ "n": p.n, "name": p.name, "kind": kind, "what": what, "length": p.length, "sequence": p.order, "notes": notes })
+        }).collect::<Vec<_>>(),
+        "recipes": order.recipes.iter().map(|(name, ns)| json!({ "child": name, "pieces": ns })).collect::<Vec<_>>(),
+        "tsv": order_tsv(&order.pieces),
+    }))
+}
+
+/// Everything in one plan that someone has to buy: the oligos, then the pieces.
+fn buyable(out: &Plan) -> Vec<(String, String)> {
+    let mut pieces: Vec<(String, String)> = out.oligos.iter().map(|o| (o.name.clone(), o.primer.sequence.clone())).collect();
+    pieces.extend(out.to_order().iter().map(|p| (p.name.clone(), p.strand())));
+    pieces
+}
+
+/// What one row of the order sheet actually is.
+struct Thing {
+    /// `oligo` or `fragment`: the two things a supplier charges for in different ways.
+    kind: &'static str,
+    /// The method's own word for it — "primer", "bridging oligo (not in the product)".
+    what: String,
+    /// What the method had to say about this row in particular.
+    notes: Vec<String>,
+}
+
+/// What each thing to buy is, by the bases on it.
+///
+/// `order_across` dedupes by sequence and keeps a name, which is all the old Build folder needed.
+/// An order sheet needs more than a name: an oligo and a synthetic fragment are bought from
+/// different places at different prices, and a sheet that has flattened both to "name, length,
+/// sequence" has destroyed the distinction before anybody reads it.
+fn things(plans: &[&Plan]) -> Vec<(String, Thing)> {
+    let mut out: Vec<(String, Thing)> = Vec::new();
+    for plan in plans {
+        for oligo in &plan.oligos {
+            add_thing(&mut out, &oligo.primer.sequence, Thing { kind: "oligo", what: oligo.what.clone(), notes: Vec::new() });
+        }
+        for piece in plan.to_order() {
+            let what = match &piece.source {
+                Source::Order { what, .. } => what.clone(),
+                _ => "piece".to_string(),
+            };
+            add_thing(&mut out, &piece.strand(), Thing { kind: "fragment", what, notes: piece.notes.clone() });
+        }
+    }
+    out
+}
+
+fn add_thing(out: &mut Vec<(String, Thing)>, sequence: &str, thing: Thing) {
+    let key = bases_key(sequence);
+    if !key.is_empty() && !out.iter().any(|(k, _)| *k == key) {
+        out.push((key, thing));
+    }
+}
+
+/// The same key `order_across` dedupes on, so a row can be looked up by its own bases.
+fn bases_key(sequence: &str) -> String {
+    sequence.chars().filter(|c| c.is_ascii_alphabetic()).collect::<String>().to_uppercase()
+}
+
+/// Where a piece sits on the parent it came off: cut out of it, or amplified along it.
+///
+/// A piece that was bought, or that you simply have, is not part of any parent and says nothing.
+fn from_parent(piece: &bios_core::plan::kernel::Piece, out: &Plan) -> Option<(String, i64, i64)> {
+    use bios_core::plan::kernel::Source;
+    match &piece.source {
+        Source::Cut { construct, kept } => Some((construct.clone(), kept.0, kept.1)),
+        // NOT `parent_anneal`, which is empty on both ends of an amplified backbone and rightly
+        // so: in a Gibson those ends carry a copy of the INSERT, which is on no parent at all.
+        // What sat on the parent is the pair of primers, and each knows its own footprint there.
+        Source::Amplify { template, oligos, .. } => {
+            let (a, b) = (out.oligos.get(oligos.0)?, out.oligos.get(oligos.1)?);
+            let (f, r) = if a.primer.forward { (a, b) } else { (b, a) };
+            Some((template.clone(), f.primer.start as i64, r.primer.end as i64))
+        }
+        Source::Have { .. } | Source::Order { .. } => None,
+    }
+}
+
+/// One row of the order sheet, as JSON and as CSV read it.
+fn order_row(p: &bios_core::build::OrderPiece, things: &[(String, Thing)]) -> (&'static str, String, String) {
+    match things.iter().find(|(k, _)| *k == p.order) {
+        Some((_, t)) => (t.kind, t.what.clone(), t.notes.join(" ")),
+        None => ("", String::new(), String::new()),
+    }
+}
+
+fn child_row(row: &Resolved, out: &Plan, labels: &Labels) -> Value {
+    // Everything a junction or a piece is placed against. A plan that was refused has no child,
+    // and nothing can be placed on a molecule that does not exist.
+    let len = out.child.as_ref().map_or(0, |c| c.sequence.len() as i64);
+    let place = |x: i64| if len > 0 { x.rem_euclid(len) + 1 } else { 0 };
+    json!({
+        "line": row.line,
+        "name": row.name,
+        "parent": row.parent.name,
+        "planned": out.planned(),
+        "length": out.child.as_ref().map(|c| c.sequence.len()),
+        "oligos": out.oligos.len(),
+        "pieces": out.to_order().len(),
+        // Everything that could be checked about this child passed. NOT `rebuilt_matches`:
+        // rejoining the ordered strings is unreachable by construction for a method whose tails an
+        // enzyme takes off in the tube, so reading that one field alone marked every correct
+        // Golden Gate and restriction child as unchecked.
+        "checked": out.check.sound(),
+        "every_piece_is_in_the_product": out.check.pieces_present,
+        "rebuilds_into_the_plasmid_it_claims": out.check.rebuilt_matches,
+        "rebuild_note": out.check.rebuild_note,
+        "second_engine": match &out.check.second_engine {
+            None => Value::Null,
+            Some(Ok(())) => json!("agreed"),
+            Some(Err(why)) => json!(why),
+        },
+        "refused": out.refusals.iter().map(|r| &r.says).collect::<Vec<_>>(),
+        "warnings": out.warnings,
+        // THE JUNCTIONS, which are what a reader believes a child by: how long each one is, the
+        // temperature it melts at, and whether those bases land anywhere else — an overlap that
+        // anneals twice assembles the pieces in the wrong order, and nothing on the order form
+        // would show it.
+        "seams": out.reactions.iter().flat_map(|r| &r.seams).map(|seam| json!({
+            "reads": seam.reads,
+            "bp": seam.reads.len(),
+            "tm": seam.tm,
+            "unambiguous": seam.unambiguous(),
+            // Where it lands on the child, so a junction can be looked at rather than only read:
+            // this is the one thing a person checks by eye before trusting an assembly.
+            "from": place(seam.child_start),
+            "to": place(seam.child_end),
+        })).collect::<Vec<_>>(),
+        // WHERE THIS CHILD TAKES ITS PARENT FROM. A piece cut out of the parent knows the stretch
+        // it keeps, and the planner has known it all along without saying so: everything else the
+        // plan reports is bases, because bases are what a supplier is sent, but a reader looking
+        // at the parent wants to see the cut on it. 1-based inclusive, as every position Bios
+        // reports is, and `from > to` runs through the origin.
+        // WHAT IT IS MADE OF, in the order the pieces go round it, each one named as the order
+        // form names it and placed where it lands. This is the picture of an assembly: a person who
+        // cannot see the pieces come together has no reason to believe the plasmid at the end of it.
+        //
+        // `length` is what you ORDER and `lands` is what arrives on the child. They differ wherever
+        // the method takes something off in the tube — a Golden Gate part is ordered with its sites
+        // on and lands without them — and a drawing that showed the ordered length would not close.
+        "assembly": out.pieces.iter().zip(&out.places).map(|(piece, (from, to))| json!({
+            "piece": labels.label_of(piece),
+            "name": piece.name,
+            "length": piece.length(),
+            "lands": if from <= to { to - from + 1 } else { len - from + to + 1 },
+            "what": source_says(piece, out),
+            "bought": piece.bought(),
+            "from": place(*from),
+            "to": place(*to),
+        })).collect::<Vec<_>>(),
+        // WHERE THE PARENT'S OWN PIECE SITS ON THE PARENT, which is what lets the insert be drawn
+        // standing over the opening it goes into. Distinct from `keeps`, which is only ever about
+        // cutting: a backbone amplified outward from a point cuts nothing and must wash nothing,
+        // but it still has a place on its parent, and its ends know it because they annealed
+        // there. The ring starts at the piece that keeps the parent's origin, so that is the one
+        // asked. 1-based inclusive, `from > to` running through the origin.
+        "from_parent": out.pieces.first().and_then(|piece| from_parent(piece, out)).map(|(of, from, to)| json!({
+            "of": of,
+            "from": from + 1,
+            "to": to + 1,
+        })),
+        "keeps": out.pieces.iter().filter_map(|piece| match &piece.source {
+            Source::Cut { construct, kept } => Some(json!({
+                "piece": piece.name,
+                "of": construct,
+                "from": kept.0 + 1,
+                "to": kept.1 + 1,
+            })),
+            _ => None,
+        }).collect::<Vec<_>>(),
+    })
+}
+
+// ── FREEZING ─────────────────────────────────────────────────────────────────────────────────
+//
+// Everything above is worked out again each time it is asked for. This is the one thing a job
+// folder keeps, and it keeps it because it is the moment the answer stops being a question: an
+// order is about to be placed, and what was ordered must still read the same next month whatever
+// anyone edits in the meantime.
+
+const ORDERS: &str = "orders";
+
+fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let job = open_job(session, &args.str("job")?)?;
+    let listed = session.project().list()?;
+    let (made, skipped) = resolve_all(&job, &listed, session);
+    let only = args.strings("only");
+
+    let mut planned: Vec<(&Resolved, Plan, Construct)> = Vec::new();
+    for row in &made {
+        if !only.is_empty() && !only.iter().any(|n| n == &row.name) {
+            continue;
+        }
+        let parent = session.project().read(&row.parent.id)?.construct;
+        let out = plan(&parent, &row.at, &row.inserts, &job.method);
+        if out.planned() {
+            planned.push((row, out, parent));
+        }
+    }
+    if planned.is_empty() {
+        return fail("nothing to freeze: no line planned");
+    }
+
+    let folder = order_folder(session, &job, args.opt_str("label")?)?;
+    let pieces: Vec<(String, Vec<(String, String)>)> = planned.iter().map(|(row, out, _)| (row.name.clone(), buyable(out))).collect();
+    let designs: Vec<DesignPieces> = pieces.iter().map(|(n, p)| DesignPieces { design: n, pieces: p }).collect();
+    let order = order_across(&designs);
+
+    let things = things(&planned.iter().map(|(_, out, _)| out).collect::<Vec<_>>());
+    let project = session.project();
+    project.write_input_file(&folder, "order.csv", &order_sheet(&order, &things))?;
+    project.write_input_file(&folder, "pcr.csv", &pcr_sheet(&planned))?;
+    project.write_input_file(&folder, "assembly.csv", &assembly_sheet(&planned, &order))?;
+    project.write_input_file(&folder, "arrived.csv", &arrived_sheet(&order, &planned))?;
+
+    let mut written = Vec::new();
+    for (row, out, parent) in &planned {
+        let Some(child) = &out.child else { continue };
+        // A child is a new molecule and gets its own header. `..parent.clone()` carried the
+        // parent's LOCUS line, DEFINITION, ACCESSION and comments onto every child, so a job of a
+        // thousand wrote a thousand files each claiming to be the plasmid it was built from — and
+        // an accession number is exactly the field another tool trusts.
+        let made = Construct {
+            name: row.name.clone(),
+            circular: child.circular,
+            sequence: child.sequence.clone(),
+            features: child.features.clone(),
+            locus: bios_core::model::Locus { molecule: "DNA".into(), division: "SYN".into(), date: String::new() },
+            ..Construct::default()
+        };
+        let change = bios_project::Change {
+            command: "freeze_job".into(),
+            params: json!({ "job": job.folder, "order": folder, "method": job.method.name }),
+            summary: format!("Frozen in {folder}, built from {} by {}", parent.name, job.method.name),
+        };
+        let kept = project.create_construct(made, &format!("{folder}/plasmids"), Some(&row.parent.id), session.who(), change)?;
+        written.push(json!({ "name": row.name, "plasmid": kept.path.display().to_string(), "length": child.sequence.len() }));
+    }
+
+    project.write_folder_meta(&folder, &record(&job, &planned))?;
+
+    Ok(json!({
+        "job": job.folder,
+        "order": folder,
+        "method": job.method.name,
+        "plasmids": written,
+        "to_order": order.pieces.len(),
+        "sheets": ["order.csv", "pcr.csv", "assembly.csv", "arrived.csv"],
+        "skipped": skipped.iter().map(|s| json!({ "line": s.line, "name": s.name, "why": s.why })).collect::<Vec<_>>(),
+    }))
+}
+
+/// A new folder under `orders/`, never one that is already there: a frozen order is never
+/// written over.
+fn order_folder(session: &Session, job: &Job, label: Option<String>) -> Result<String, Failure> {
+    let base = if job.folder == ROOT { ORDERS.to_string() } else { format!("{}/{ORDERS}", job.folder) };
+    if let Some(label) = label {
+        let folder = format!("{base}/{}", label.trim());
+        return match session.project().folder_meta(&folder) {
+            Ok(Some(_)) => fail(format!("{folder} is already there, and a frozen order is never written over")),
+            _ => Ok(folder),
+        };
+    }
+    let stamp = bios_project::folder_stamp();
+    for n in 1..=99 {
+        let folder = format!("{base}/{stamp} order {n}");
+        if matches!(session.project().folder_meta(&folder), Ok(None) | Err(_)) {
+            return Ok(folder);
+        }
+    }
+    fail("there are already 99 orders under today's date")
+}
+
+/// What the folder remembers: the method as it was, and each parent's fingerprint, so that
+/// editing a parent afterwards is a difference somebody can see rather than a quiet rewrite.
+fn record(job: &Job, planned: &[(&Resolved, Plan, Construct)]) -> bios_project::FolderMeta {
+    let mut data = serde_json::Map::new();
+    data.insert("job".into(), json!(job.folder));
+    data.insert("method".into(), json!(job.method.name));
+    data.insert(
+        "children".into(),
+        json!(
+            planned
+                .iter()
+                .map(|(row, out, parent)| json!({
+                    "name": row.name,
+                    "parent": parent.name,
+                    "parent_fingerprint": fingerprint(&parent.sequence),
+                    "length": out.child.as_ref().map(|c| c.sequence.len()),
+                }))
+                .collect::<Vec<_>>()
+        ),
+    );
+    bios_project::FolderMeta::new("order", data)
+}
+
+fn fingerprint(bases: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(bases.to_uppercase().as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
+// ── THE THREE SHEETS ─────────────────────────────────────────────────────────────────────────
+
+fn csv(rows: &[Vec<String>]) -> String {
+    let cell = |c: &String| if c.contains([',', '"', '\n']) { format!("\"{}\"", c.replace('"', "\"\"")) } else { c.clone() };
+    rows.iter().map(|r| r.iter().map(cell).collect::<Vec<_>>().join(",")).collect::<Vec<_>>().join("\n") + "\n"
+}
+
+fn row(cells: &[&str]) -> Vec<String> {
+    cells.iter().map(|c| (*c).to_string()).collect()
+}
+
+/// What arrives in the post. Each distinct thing once, numbered, and the numbers never move.
+fn order_sheet(order: &bios_core::build::FolderOrder, things: &[(String, Thing)]) -> String {
+    let mut rows = vec![row(&["#", "name", "kind", "what", "length", "sequence", "notes"])];
+    for p in &order.pieces {
+        let (kind, what, notes) = order_row(p, things);
+        rows.push(row(&[&p.n.to_string(), &p.name, kind, &what, &p.length.to_string(), &p.order, &notes]));
+    }
+    csv(&rows)
+}
+
+/// Pieces nobody sells you. A piece made by PCR has to be made before anything is assembled, and
+/// leaving this out is how a plan reads as finished when it is a step short.
+fn pcr_sheet(planned: &[(&Resolved, Plan, Construct)]) -> String {
+    let mut rows = vec![row(&["piece", "template", "forward", "reverse", "length"])];
+    let mut seen: Vec<String> = Vec::new();
+    for (_, out, _) in planned {
+        for piece in &out.pieces {
+            let Source::Amplify { template, oligos, product_bp } = &piece.source else { continue };
+            let (f, r) = (name_of(out, oligos.0), name_of(out, oligos.1));
+            let key = format!("{template}|{f}|{r}");
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            rows.push(row(&[&piece.name, template, &f, &r, &product_bp.to_string()]));
+        }
+    }
+    csv(&rows)
+}
+
+fn name_of(out: &Plan, i: usize) -> String {
+    out.oligos.get(i).map_or_else(String::new, |o| o.name.clone())
+}
+
+/// What to combine with what. One line per tube, with the pieces by the number they have on the
+/// order sheet, and whatever the method's own rules had to say against it.
+/// The sheet somebody fills in at the bench: one line per thing ordered, with the concentration
+/// it came back at left empty.
+///
+/// It is written WITH the order rather than when the DNA arrives, so the numbering is the order's
+/// own and the number on the sheet is the number on the tube. It is an ordinary csv beside the
+/// others, which means it opens in a spreadsheet and can be filled in by somebody who does not
+/// have Bios; `read_order` reads it back and says what to pipette.
+/// Its first column is `number` and not `#`, which the table reader takes for a comment: a sheet
+/// headed `#` loses its header line and reads its first piece as the column names.
+/// What a piece is called on the two bench sheets, and how they are joined.
+///
+/// A bought piece goes by ITS ORDER NUMBER, because that is the number printed on the tube that
+/// turns up — the continuity Max asked for and the reason the order's numbering may never shift.
+/// A piece you make yourself was never on an order form and so has no such number; it goes by a
+/// tag of its own. Both end up in `arrived.csv`, because both need weighing before they go in.
+fn piece_label(bought: Option<usize>, made: usize) -> String {
+    bought.map_or_else(|| format!("m{made}"), |n| n.to_string())
+}
+
+/// What every piece in a job is called: the number it is bought under, or an `m` tag counted
+/// across the whole job in the order the pieces are first met.
+///
+/// ONE WALK FOR EVERY SURFACE. The order form, the sheets in the folder, the tubes at the bench
+/// and the drawing of an assembly all ask this, so the number on the sheet is the number on the
+/// tube is the number on the drawing. Two pieces with the same bases are one piece with one name,
+/// which is the whole reason the order is taken across the job and not per child.
+struct Labels {
+    named: Vec<(String, String)>,
+}
+
+impl Labels {
+    fn across<'a>(order: &bios_core::build::FolderOrder, plans: impl Iterator<Item = &'a Plan>) -> Labels {
+        let mut named: Vec<(String, String)> = Vec::new();
+        let mut made = 0;
+        for plan in plans {
+            for piece in &plan.pieces {
+                let key = bases_key(&piece.strand());
+                if named.iter().any(|(k, _)| *k == key) {
+                    continue;
+                }
+                let bought = number_of(order, &piece.strand());
+                if bought.is_none() {
+                    made += 1;
+                }
+                named.push((key, piece_label(bought, made)));
+            }
+        }
+        Labels { named }
+    }
+
+    fn label_of(&self, piece: &bios_core::plan::kernel::Piece) -> String {
+        let key = bases_key(&piece.strand());
+        self.named.iter().find(|(k, _)| *k == key).map_or_else(String::new, |(_, label)| label.clone())
+    }
+}
+
+/// What `source` means in one phrase, for the bench sheet's `what` column.
+fn source_says(piece: &bios_core::plan::kernel::Piece, out: &Plan) -> String {
+    use bios_core::plan::kernel::Source;
+    match &piece.source {
+        Source::Order { what, .. } => what.clone(),
+        Source::Have { construct } => format!("have {construct}"),
+        Source::Cut { construct, .. } => format!("cut from {construct}"),
+        Source::Amplify { template, oligos, .. } => {
+            format!("amplified off {template} with {} and {}", name_of(out, oligos.0), name_of(out, oligos.1))
+        }
+    }
+}
+
+/// Every piece that goes in a tube, with the concentration it came back at left empty.
+///
+/// NOT the order: the order is what you BUY, and a tube also holds what you made — a vector you
+/// cut, a backbone you amplified. Both have to be weighed to pipette equimolar, so both are
+/// here. An earlier version of this sheet listed the order and nothing else, which left the cut
+/// vector off the bench sheet entirely and put the two primers of a PCR on it instead.
+fn arrived_sheet(order: &bios_core::build::FolderOrder, planned: &[(&Resolved, Plan, Construct)]) -> String {
+    let mut rows = vec![row(&["piece", "name", "length", "what", "ng_per_ul"])];
+    for (label, piece, out) in tube_pieces(order, planned) {
+        rows.push(row(&[&label, &piece.name, &piece.length().to_string(), &source_says(piece, out), ""]));
+    }
+    csv(&rows)
+}
+
+/// Every distinct thing that goes in any tube of this order, labelled once and for all.
+///
+/// Distinct BY ITS BASES, as the order itself is: the same cut vector in nine reactions is one
+/// thing to weigh, not nine. A bought piece keeps its order number; the rest are tagged m1, m2 …
+/// in the order they first come up, so a tag never moves once the sheet is written.
+fn tube_pieces<'a>(
+    order: &bios_core::build::FolderOrder,
+    planned: &'a [(&Resolved, Plan, Construct)],
+) -> Vec<(String, &'a bios_core::plan::kernel::Piece, &'a Plan)> {
+    let labels = Labels::across(order, planned.iter().map(|(_, plan, _)| plan));
+    let mut out = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for (_, plan, _) in planned {
+        for piece in &plan.pieces {
+            let key = bases_key(&piece.strand());
+            if seen.contains(&key) {
+                continue;
+            }
+            seen.push(key);
+            out.push((labels.label_of(piece), piece, plan));
+        }
+    }
+    out
+}
+
+/// The order number of the thing with these bases, if it was bought.
+fn number_of(order: &bios_core::build::FolderOrder, strand: &str) -> Option<usize> {
+    let key = bases_key(strand);
+    order.pieces.iter().find(|p| bases_key(&p.order) == key).map(|p| p.n)
+}
+
+fn assembly_sheet(planned: &[(&Resolved, Plan, Construct)], order: &bios_core::build::FolderOrder) -> String {
+    let mut rows = vec![row(&["reaction", "makes", "pieces", "step", "temperature", "notes"])];
+    let labels = tube_pieces(order, planned);
+    let mut n = 0;
+    for (child, out, _) in planned {
+        for reaction in &out.reactions {
+            // WHAT GOES IN THIS TUBE, which is `Reaction.pieces` and nothing else. This column
+            // used to carry the child's whole ORDER — every number bought for it — which is a
+            // different set: it left out the vector you cut (nobody bought it) and put in the
+            // two primers of a PCR (they made the piece; they do not go in the assembly).
+            let numbers = reaction
+                .pieces
+                .iter()
+                .filter_map(|i| out.pieces.get(*i))
+                .map(|p| {
+                    let key = bases_key(&p.strand());
+                    labels.iter().find(|(_, piece, _)| bases_key(&piece.strand()) == key).map_or_else(|| p.name.clone(), |(l, ..)| l.clone())
+                })
+                .collect::<Vec<_>>()
+                .join(" + ");
+            if reaction.seams.is_empty() {
+                continue;
+            }
+            n += 1;
+            let temperature = reaction.one_temperature.map_or_else(String::new, |t| format!("{} C", t.settled_at));
+            let mut notes: Vec<String> = Vec::new();
+            notes.extend(out.warnings.iter().cloned());
+            rows.push(row(&[&format!("A{n}"), &child.name, &numbers, &reaction.step, &temperature, &notes.join(" ")]));
+        }
+    }
+    csv(&rows)
+}

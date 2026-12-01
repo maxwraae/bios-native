@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.1.6"
+version = "0.1.7"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -40,6 +40,18 @@ sha2 = "0.10"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 tempfile = "3"
+# A CLONING METHOD IS CODE. A method is a script that calls Bios's own skills — melting
+# temperature, cut sites, primer design — and returns a ring of pieces, so a method nobody
+# anticipated costs a file and no change to Bios (MIT OR Apache-2.0, and every crate it brings
+# with it is on the allowlist; Rhai was the obvious choice and is out, because it links
+# smartstring, which is MPL-2.0).
+#
+# A method may be written by someone other than us, so it is run with no way to reach anything:
+# the only functions it has are the skills registered in `plan::skills`, which means no file, no
+# network and no clock, and it is run inside `budget::with` and `alloc::limit` so that a method
+# with a runaway loop cannot hang Bios or exhaust it. Being wrong is caught elsewhere — the
+# simulation rebuilds the plan from the ordered strings alone, and no script can reach it.
+rune = "0.14"
 # Moving a deleted project to the system Trash (MIT). Without its default `jiff` feature, whose
 # licence expression is not all on the allowlist.
 trash = { version = "5.4", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }

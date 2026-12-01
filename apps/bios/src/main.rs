@@ -150,6 +150,9 @@ struct App {
     ed: Editor,
     /// The editor beside `ed`, when the window is split.
     split: Option<editor::Split>,
+    /// The editors of the places this window is not in (editor.rs): Edit and Build are different
+    /// views of the project, each with its own tabs, and what one opens the other never shows.
+    shelves: Vec<(Place, editor::Shelf)>,
     /// Numbers the next editor.
     editors_made: u64,
     /// The window whose state is in these fields (windows.rs), and the one being worked on: the
@@ -231,6 +234,8 @@ struct App {
     front_seen: Option<bios_project::window::Front>,
     /// The Build place: what is being built, and the folder's page once something has been.
     build: build::Build,
+    /// Build's own column: the builds and what each makes (`build_nav`).
+    build_nav: bios_ui::build_nav::BuildNav,
     /// The Verify place: its panel, the front door, a board, an alignment.
     verify: verify::Verify,
     /// What kind each typed folder is (`build`, `verification`), for the panel's rows.
@@ -281,6 +286,7 @@ impl App {
             copies: std::collections::HashMap::new(),
             ed: Editor::new(0),
             split: None,
+            shelves: Vec::new(),
             editors_made: 1,
             here: egui::ViewportId::ROOT,
             active: egui::ViewportId::ROOT,
@@ -324,6 +330,7 @@ impl App {
             tabs_seen: None,
             front_seen: None,
             build: build::Build::default(),
+            build_nav: bios_ui::build_nav::BuildNav::default(),
             verify: verify::Verify::default(),
             folder_kinds: Vec::new(),
             updates: updates::Updates::default(),
@@ -417,6 +424,8 @@ impl App {
         if place == self.place {
             return;
         }
+        // Each place has its own editors, so what the build opened stays in the build.
+        self.shelve_editors(place);
         self.place = place;
         self.ed.ask = None;
         self.ed.card = None;
@@ -452,8 +461,10 @@ impl App {
         self.prompt = None;
         self.place = Place::Edit;
         self.ed.tabs.clear();
-        // Another project, or none: a split and the copies it shared are of this one.
+        // Another project, or none: a split, the places' own editors and the copies they shared
+        // are of this one.
         self.split = None;
+        self.shelves.clear();
         self.copies.clear();
         self.revision += 1;
         self.read_cards(true);
@@ -852,6 +863,24 @@ impl App {
                 self.folder_kinds =
                     project.folder_metas().unwrap_or_default().into_iter().map(|(path, meta)| (label(&path.with_extension("")), meta.kind)).collect();
                 self.shared_on = bios_sync::connection(project).ok().flatten().map(|c| c.server);
+                // A job's page is read from the files, so a change to any of them is a change to
+                // it: read it again, and a plan worked out from what it said before says so.
+                self.build.project_changed();
+                // WHAT MAKES A FOLDER A JOB IS THE TABLE IN IT, not a record, so the command is
+                // what knows. A build Bios started does also carry a record — the method it was
+                // started with, which an empty table cannot hold — and that record must not list
+                // the folder a second time.
+                if let Ok(jobs) = session.execute("list_jobs", &json!({})) {
+                    for job in jobs["jobs"].as_array().into_iter().flatten() {
+                        if let Some(folder) = job["job"].as_str().filter(|f| *f != ".") {
+                            if let Some(known) = self.folder_kinds.iter_mut().find(|(f, _)| f == folder) {
+                                known.1 = "job".to_string();
+                            } else {
+                                self.folder_kinds.push((folder.to_string(), "job".to_string()));
+                            }
+                        }
+                    }
+                }
             }
             (Err(e), _) | (_, Err(e)) => self.problem = Some(e.to_string()),
         }
@@ -999,6 +1028,109 @@ impl App {
     }
 
     /// Does what was asked for in the sidebar's list, through the commands.
+    /// What "put this into the plasmid in front" would do, said in full: the parent it would open
+    /// and the place it would open at. `None` when nothing is in front, or when there is nowhere
+    /// chosen in it — a build has to say where, and a guess here is a guess about money.
+    fn build_into_says(&self) -> Option<String> {
+        let opened = self.opened.as_ref()?;
+        let name = &opened.construct.name;
+        Some(format!("Put into {name} at {}", self.build_into_place()?))
+    }
+
+    /// Where the caret or the selection in the plasmid in front says to open it, written the way
+    /// a build's table writes it: a selection is the stretch that leaves, a caret is a point
+    /// between two bases. A caret before the first base is the point after the last, which is
+    /// the same place on a ring and the only way to write it.
+    fn build_into_place(&self) -> Option<String> {
+        let opened = self.opened.as_ref()?;
+        let len = opened.construct.sequence.len();
+        if let Some((from, to)) = self.ed.cursor.selection {
+            return Some(format!("{}..{}", from + 1, to + 1));
+        }
+        let caret = self.ed.cursor.caret?;
+        Some(if caret == 0 { format!("{len}|1") } else { format!("{caret}|{}", caret + 1) })
+    }
+
+    /// Puts `id` into the plasmid in front, where the caret or the selection says: a build named
+    /// after the parent, made if it is not there, with one line added to it. Then the window goes
+    /// and stands in front of that build, which is the half of the hop a person can see.
+    fn build_into(&mut self, id: &ConstructId) {
+        let (Some(parent), Some(place)) = (self.opened.as_ref().map(|o| o.id.clone()), self.build_into_place()) else {
+            self.problem = Some("Open the plasmid this goes into first, and put the caret where it belongs.".to_string());
+            return;
+        };
+        let Some(parent_path) = self.listing.iter().find(|l| l.id == parent).map(|l| label(&l.path)) else {
+            return;
+        };
+        let Some(insert_path) = self.listing.iter().find(|l| l.id == *id).map(|l| label(&l.path)) else {
+            return;
+        };
+        // One build per parent, so putting a second thing into the same plasmid joins the first
+        // rather than starting a folder of its own: that table IS the panel of variants.
+        // THE BUILD IS STARTED WITH WHAT THIS HOP ALREADY KNOWS: the plasmid in front and the
+        // place in it. So a second thing into the same opening is one name, here and for an agent.
+        let Some(folder) = self.build_for(&parent_path, Some(&place)) else {
+            return;
+        };
+        let Some(added) = self.run("add_build_line", json!({ "job": folder, "parent": parent_path, "where": place, "insert": insert_path })) else {
+            return;
+        };
+        self.go_to_place(Place::Build);
+        self.build.show_job(&folder);
+        // No notice: the page it lands on IS the answer - the build, its parent, its insert and
+        // where it opens - and the bar that would say so is drawn across the foot, over the Run
+        // button it would be telling them to press.
+        let _ = &added;
+    }
+
+    /// The build that opens this parent, made if there is none, and what it is called.
+    ///
+    /// ONE BUILD PER PARENT. Putting a second thing into the same plasmid joins the first rather
+    /// than starting a folder of its own, because that table IS the panel of variants — and a
+    /// person who has to remember which of four folders holds which variant has lost the plot.
+    fn build_for(&mut self, parent_path: &str, place: Option<&str>) -> Option<String> {
+        let name = parent_path.rsplit('/').next().unwrap_or(parent_path);
+        let folder = format!("{name} builds");
+        if self.folder_kinds.iter().any(|(f, kind)| *f == folder && kind == "job") {
+            return Some(folder);
+        }
+        let mut args = json!({ "folder": folder, "parent": parent_path });
+        if let (Some(place), Some(map)) = (place, args.as_object_mut()) {
+            map.insert("where".into(), json!(place));
+        }
+        self.run("create_build", args).map(|_| folder)
+    }
+
+    /// NEW BUILD ASKS WHAT IT OPENS. A build is one parent opened one way, so the first thing it
+    /// needs is the parent — and the Build place lists builds, not plasmids, so there is nothing
+    /// standing in front of you to assume. Where it opens comes afterwards, off the caret in the
+    /// parent itself, because a guess there is a guess about money.
+    fn start_build_on(&mut self, id: &ConstructId) {
+        let Some(parent_path) = self.listing.iter().find(|l| l.id == *id).map(|l| label(&l.path)) else {
+            return;
+        };
+        let Some(folder) = self.build_for(&parent_path, None) else {
+            return;
+        };
+        self.go_to_place(Place::Build);
+        self.build.show_job(&folder);
+        // The parent stands beside its own page, which is where the caret that says how it opens
+        // has to go, and what the page draws the build upon.
+        self.open_construct(id);
+    }
+
+    /// One more thing into the build whose page is open, at the opening the build already has.
+    fn put_in_open_build(&mut self, id: &ConstructId) {
+        let (Some(job), Some(insert_path)) =
+            (self.build.job_open().map(str::to_string), self.listing.iter().find(|l| l.id == *id).map(|l| label(&l.path)))
+        else {
+            return;
+        };
+        if self.run("add_build_line", json!({ "job": job, "insert": insert_path })).is_some() {
+            self.build.show_job(&job);
+        }
+    }
+
     fn nav_chose(&mut self, chosen: session_nav::Chosen) {
         use session_nav::Chosen;
         match chosen {
@@ -1009,11 +1141,21 @@ impl App {
             }
             Chosen::ShowFolder(folder) => {
                 self.go_to_place(Place::Build);
-                self.build.show_folder(&folder);
+                let job = self.folder_kinds.iter().any(|(f, kind)| *f == folder && kind == "job");
+                if job {
+                    self.build.show_job(&folder);
+                } else {
+                    self.build.show_folder(&folder);
+                }
             }
+            Chosen::BuildInto(id) => self.build_into(&id),
+            // A BUILD STARTS BY SAYING WHAT IT OPENS. This used to land on the console, which
+            // builds into "the plasmid in front" — and in a place whose column lists builds
+            // there is no plasmid in front and no way to open one, so it told you to do
+            // something you could not do from where you were standing.
             Chosen::NewBuild => {
                 self.go_to_place(Place::Build);
-                self.build.backbone_changed();
+                self.quick_open = Some(bios_ui::quick_open::QuickOpen::asking(bios_ui::quick_open::Purpose::BuildFrom));
             }
             Chosen::Restore(id) => self.bring_back(&id),
             Chosen::Import => self.command(menus::IMPORT),
@@ -1063,25 +1205,27 @@ impl App {
     fn sidebar(&mut self, ui: &mut egui::Ui, rect: Rect) {
         sidebar::ground(ui, rect);
         let project = self.session.as_ref().map(|s| s.project().name().to_string()).unwrap_or_default();
-        let mut acts: Vec<(&[bios_ui::icon::Node], &str)> = match self.place {
+        // Each place's own actions, for its own column: Edit makes plasmids and folders, Build
+        // makes builds, Verify makes runs. A new plasmid in the Build place would land in a list
+        // that holds no plasmids of its own.
+        let acts: Vec<(&[bios_ui::icon::Node], &str)> = match self.place {
             Place::Verify => vec![(bios_ui::lucide::PLUS, "Verify a new run")],
-            _ => vec![
+            Place::Build => vec![(bios_ui::lucide::BLOCKS, "New build")],
+            Place::Edit => vec![
                 (bios_ui::lucide::UPLOAD, "Import files…"),
                 (bios_ui::lucide::FILE_PLUS, "New plasmid"),
                 (bios_ui::lucide::FOLDER_PLUS, "New folder"),
             ],
         };
-        // In Build, the way back to the console from a folder's page: a new build into whatever
-        // plasmid is in front.
-        if self.place == Place::Build {
-            acts.push((bios_ui::lucide::BLOCKS, "New build"));
-        }
-        let (body_top, pressed) = sidebar::head(ui, rect, &sidebar::Head { project: &project, place: self.place, acts: &acts });
+        let (body_top, pressed) = sidebar::head(ui, rect, &sidebar::Head { project: &project, acts: &acts });
         let body = Rect::from_min_max(egui::pos2(rect.left(), body_top), rect.max);
         let mut chosen = Vec::new();
         if self.place == Place::Verify {
             self.verify_panel(ui, body);
+        } else if self.place == Place::Build {
+            self.build_nav_panel(ui, body);
         } else if self.session.is_some() {
+            let build_into = self.build_into_says();
             let model = session_nav::Model {
                 folders: &self.folders,
                 listing: &self.listing,
@@ -1090,6 +1234,7 @@ impl App {
                 focus_search: std::mem::take(&mut self.focus_search),
                 deleted: &self.deleted,
                 folder_kinds: &self.folder_kinds,
+                build_into: build_into.as_deref(),
                 building: self.place == Place::Build,
             };
             chosen = self.nav.show(ui, body, &model, &mut self.query);
@@ -1103,13 +1248,12 @@ impl App {
         match pressed {
             Some(sidebar::Pressed::TogglePanel) => self.command(menus::TOGGLE_PANEL),
             Some(sidebar::Pressed::AllProjects) => self.leave_project(),
-            Some(sidebar::Pressed::Go(place)) => self.go_to_place(place),
             Some(sidebar::Pressed::Act(i)) => match (self.place, i) {
                 (Place::Verify, _) => self.verify.screen = verify::Screen::Front,
+                (Place::Build, _) => self.nav_chose(session_nav::Chosen::NewBuild),
                 (_, 0) => self.nav_chose(session_nav::Chosen::Import),
                 (_, 1) => self.nav_chose(session_nav::Chosen::NewPlasmid),
-                (_, 2) => self.nav.start_new_folder(),
-                _ => self.nav_chose(session_nav::Chosen::NewBuild),
+                _ => self.nav.start_new_folder(),
             },
             None => {}
         }
@@ -1644,16 +1788,42 @@ impl App {
         let seamed = layout.seam.is_some();
         // The map's pane: the map, or past the letters in the split, the strip.
         let found = found_of(self.ed.find.as_ref());
+        // A BUILD'S OVERLAY BELONGS TO THE BUILD PLACE. The same plasmid opened in Edit is just
+        // itself: carrying the wash, the band and the junctions across would be telling someone
+        // editing a plasmid that a stretch of it is leaving, which is true of a job they are not
+        // looking at and may have opened a fortnight ago.
+        let built_on = self.opened.as_ref().map(|o| &o.id).filter(|_| self.place == Place::Build);
+        // The junctions a build will make on this plasmid, if it is a build's parent and open
+        // beside the panel. They ride the primer lane, so they reach the strip and the rows
+        // alike: the band on the map says a junction is there, and down on the letters these say
+        // which bases it is and how hot it runs.
+        let joins = self.build.joins_on(built_on);
+        // The same opening the map washes, as the letters count it: half-open round the ring,
+        // inclusive on the bases.
+        let leaving = self
+            .build
+            .opening_on(built_on)
+            .map(|(up, down)| (up.rem_euclid(c.len() as i64) as usize, (down - 1).rem_euclid(c.len() as i64) as usize));
         let mut strip = self.ed.pane.strip;
         let mut strip_out = rows::StripOut::default();
         let map_gesture = match (map_band, strip.as_mut()) {
             (Some(band), Some(strip)) => {
-                let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, seamed, revision, lit, None);
+                let options =
+                    row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, seamed, revision, lit, None);
                 strip_out = rows::show_strip(ui, band, c, revision, strip, &mut self.ed.strip_plan, &cursor, options);
                 None
             }
             (band, _) => {
-                band.and_then(|band| map::show_moving(ui, band, c, &on_map, &mut view.map, &mut self.ed.pane.motion, &sites, self.ed.pane.layers))
+                // In Build, the plasmid beside the panel is drawn with what this build does to
+                // it: the stretch the opening takes out, washed, the features leaving with it
+                // drawn dim, and WHAT GOES IN standing over the opening as a band, one run per
+                // piece, each junction carrying the temperature it was solved to. It is the same
+                // overlay the Build console puts on its own map, from the job's plan instead of
+                // the console's.
+                let overlay = map::Overlay { bands: self.build.bands_on(built_on), dim: self.build.opening_on(built_on) };
+                band.and_then(|band| {
+                    map::show_moving(ui, band, c, &on_map, &mut view.map, &mut self.ed.pane.motion, &sites, self.ed.pane.layers, overlay)
+                })
             }
         };
         if let Some(handle) = layout.handle.map(|b| pane::band_rect(rect, b))
@@ -1700,7 +1870,8 @@ impl App {
         plasmid_title::show(ui, map_rect, c);
 
         let plan = &mut self.ed.plan;
-        let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, seamed, revision, lit, center_on);
+        let options =
+            row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, seamed, revision, lit, center_on);
         let gesture = layout.rows.and_then(|_| {
             ui.scope_builder(UiBuilder::new().max_rect(rows_rect), |ui| {
                 ui.set_clip_rect(rows_rect);
@@ -2019,8 +2190,12 @@ impl App {
         #[cfg(target_os = "macos")]
         craft_window::title_bar::sync_movable(ui.ctx(), &mut self.window_movable);
         self.take_shot(ui.ctx());
+        // A picture that was asked for holds the window open. A script run with `--shot --after`
+        // past its last step used to close at the step and save nothing, and still say nothing
+        // and exit 0 — so the one command for looking at what a press did produced no picture.
+        let awaiting_shot = self.shot.is_some() || self.shooting;
         if let Some(script) = self.script.as_mut() {
-            script.record(ui.ctx());
+            script.record(ui.ctx(), awaiting_shot);
         }
     }
 
@@ -2079,7 +2254,11 @@ impl App {
         let on_page = !has_project && self.loose.is_none();
         let nav = ((has_project || on_page) && !self.panel_hidden).then_some(self.panel_width);
         let changes = (self.opened.is_some() && self.changes_shown).then_some(changes::WIDTH);
-        let columns = app_layout::columns(full, nav, has_project && !self.ed.tabs.is_empty() && self.place != Place::Verify, changes);
+        // Build always keeps the band, open tabs or not: its panel stands under it, and a strip
+        // appearing when the first plasmid opens would drop the panel 38 points under the pointer
+        // — so the row you pressed is not the row you were looking at.
+        let band = has_project && self.place != Place::Verify && (!self.ed.tabs.is_empty() || self.place == Place::Build);
+        let columns = app_layout::columns(full, nav, band, changes);
         let work_rect = columns.cell;
         // The head band is the title bar (styles.css `.is-desktop .canvas-head`): its empty part
         // moves the window and double-clicking it zooms, as the system setting says. Laid down
@@ -2089,14 +2268,16 @@ impl App {
         if let Some(frame) = frame {
             frame.set_traffic_lights_position(ui.ctx(), egui::Rangef::new(full.top(), full.top() + theme::HEAD_H), 19.0);
         }
-        // With the sidebar away the tabs start right of the traffic lights and its toggle.
-        let lead = columns.tabs.filter(|_| self.panel_hidden).map_or(0.0, |t| (sidebar::TOGGLE_END + 8.0 - (t.left() - full.left())).max(0.0));
+        // The tabs start clear of the window's own switches at the band's left end: the traffic
+        // lights, the toggle and the places. They only reach that far with the sidebar away, or
+        // dragged narrower than the switches standing in its head.
+        let lead = columns.tabs.filter(|_| has_project).map_or(0.0, |t| (full.left() + sidebar::places_end(ui) + 8.0 - t.left()).max(0.0));
 
         match (has_project, self.place) {
             (true, _) if self.work_hidden => {
                 ui.painter().rect_filled(work_rect, 0.0, theme::CANVAS);
             }
-            (true, Place::Build) => self.build_place(ui, work_rect),
+            (true, Place::Build) => self.build_place(ui, work_rect, columns.tabs),
             (true, Place::Verify) => {
                 let hovering = ui.ctx().input(|i| !i.raw.hovered_files.is_empty());
                 self.verify_work(ui, work_rect, hovering);
@@ -2106,8 +2287,10 @@ impl App {
             _ => self.work(ui, work_rect, true),
         }
 
-        // Elsewhere than Edit the strip still shows the tabs of the editor being worked on.
-        if let Some(tabs_rect) = columns.tabs.filter(|_| !self.work_hidden && self.place != Place::Edit) {
+        // Elsewhere than Edit the strip still shows the tabs of the editor being worked on. Build
+        // draws its own, over its editor column alone: the air above its panel belongs to nothing.
+        let strip_elsewhere = !self.work_hidden && !matches!(self.place, Place::Edit | Place::Build);
+        if let Some(tabs_rect) = columns.tabs.filter(|_| strip_elsewhere) {
             self.tab_row(ui, tabs_rect, lead, true);
         }
 
@@ -2116,6 +2299,11 @@ impl App {
         } else if has_project && self.panel_hidden && sidebar::toggle(ui, full.left(), full.top(), true) {
             // Put away, the sidebar's toggle stays where it was, at the tab strip's left end.
             self.command(menus::TOGGLE_PANEL);
+        }
+        // After the sidebar, whose head they stand in, so a press on them lands on them and not
+        // on whatever was drawn underneath.
+        if has_project && let Some(place) = sidebar::places(ui, full.left(), full.top(), columns.nav.map(|nav| nav.right()), self.place) {
+            self.go_to_place(place);
         }
         // The sidebar runs from the window's left edge now, so the projects rail starts under the
         // head band and its traffic lights.
@@ -2170,9 +2358,66 @@ impl App {
 }
 
 impl App {
-    /// The Build place: the map, the console and the folder's page, and the few things Build
-    /// cannot do for itself — opening a plasmid, the clipboard, saying what went wrong.
-    fn build_place(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    /// The Build place: the editor on the left, the build in a panel on its right, and the few
+    /// things Build cannot do for itself — opening a plasmid, the clipboard, saying what went wrong.
+    ///
+    /// THE BUILD STAYS PUT (native only: Max asked for it, 2026-11-26). The build is a narrow panel
+    /// on the left and the plasmid you are checking fills the rest, so the window reads sidebar,
+    /// build, plasmid. What you press in the panel — a parent, an insert, a plasmid a design made —
+    /// opens in the editor beside it, and the panel does not move: checking one never costs you the
+    /// build you were reading. The column is cut by the same [`app_layout::sides`] the editor's own
+    /// split uses.
+    ///
+    /// Only a job's page stands in the panel. The ported console is drawn for a whole column — its
+    /// map answers "where do we cut" and wants the room — so it keeps one, and the web's Build is
+    /// unchanged until a job is open.
+    fn build_place(&mut self, ui: &mut egui::Ui, rect: Rect, tabs: Option<Rect>) {
+        if self.session.is_none() {
+            return;
+        }
+        if self.build_panel_rect(rect).is_none() {
+            self.build_panel(ui, rect);
+            if let Some(tabs) = tabs.filter(|_| !self.work_hidden) {
+                self.tab_row(ui, tabs, 0.0, true);
+            }
+            return;
+        }
+        let column = tabs.map_or(rect, |t| t.union(rect));
+        // THE PANEL STANDS ON THE LEFT, and the plasmid takes the rest (Max, asked and answered
+        // 2026-11-28; he had said so in conversation before that). His written design for the
+        // places says the panel goes on the RIGHT, so this looks like a mistake and is not:
+        // do not swap it back without asking him again.
+        //
+        // Why this way round: Edit and Verify both put what you press on the left and what you
+        // are looking at on the right, and the build panel is a thing you press — a parent, an
+        // insert, a child — each of which opens beside it. The cost, which he took knowingly, is
+        // that the plasmid shifts across when you come here from Edit.
+        let (panel, work) = app_layout::sides(column, self.build.divider);
+        // No tab strip stands over the panel, so the head band above it is painted here — the
+        // strip's own ground, so the band reads as one band across the window.
+        ui.painter().rect_filled(panel, 0.0, theme::CANVAS);
+        // The tabs belong over the plasmid they open, so the strip starts where the panel ends. The
+        // air above the panel is the head band: the traffic lights sit there when the sidebar is
+        // away, which is why the editor's own lead is not wanted on this side.
+        self.editors(ui, rect.intersect(work), tabs.map(|t| t.intersect(work)), 0.0);
+        self.build_panel(ui, rect.intersect(panel));
+        if let Some((frac, _)) = app_layout::split_divider(ui, column, work) {
+            self.build.divider = frac;
+        }
+    }
+
+    /// Where the build's own panel stands in the work column `rect`, when it has one of its own.
+    /// `None` means the build has the whole column, which is how the ported console is drawn.
+    pub(crate) fn build_panel_rect(&self, rect: Rect) -> Option<Rect> {
+        if self.place != Place::Build || self.build.job_open().is_none() {
+            return None;
+        }
+        Some(rect.intersect(app_layout::sides(rect, self.build.divider).0))
+    }
+
+    /// The build itself: the map that answers "where do we cut", the console that asks "what goes
+    /// in", and the folder's page once something has been built.
+    fn build_panel(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let Some(session) = &self.session else {
             return;
         };
@@ -2181,8 +2426,21 @@ impl App {
         let construct = self.build.folder_open().is_none().then(|| self.opened.as_ref().map(|o| o.construct.clone())).flatten();
         let plasmid = self.opened.as_ref().and_then(|o| self.listing.iter().find(|l| l.id == o.id)).map(|l| label(&l.path));
         let root = session.project().root().to_path_buf();
-        let ctx = build::Ctx { backbone: construct.as_ref(), plasmid, listing: &self.listing, folders: &self.folders, root: &root };
-        let requests = self.build.show(ui, rect, session, &ctx);
+        let at = self.build_into_place();
+        let ctx = build::Ctx { backbone: construct.as_ref(), plasmid, at, listing: &self.listing, folders: &self.folders, root: &root };
+        // Kept inside its own column: a chip or a floating row that runs past the panel's edge
+        // stops there rather than standing over the plasmid beside it.
+        let requests = ui
+            .scope_builder(egui::UiBuilder::new().id_salt("build-panel").max_rect(rect), |ui| {
+                ui.set_clip_rect(rect);
+                self.build.show(ui, rect, session, &ctx)
+            })
+            .inner;
+        self.build_requests(requests);
+    }
+
+    /// What the build asked the window for, from its page or from its own column.
+    fn build_requests(&mut self, requests: Vec<build::Request>) {
         for request in requests {
             match request {
                 build::Request::Refresh => self.refresh(),
@@ -2194,10 +2452,78 @@ impl App {
                         }
                     }
                 }
+                // After the Open above, so they are held against the plasmid now in front.
+                build::Request::Hold(oligos) => self.hold_oligos(&oligos),
                 build::Request::Copy(text) => self.to_clipboard = Some(text),
+                // The loop closes: Build hands its plasmids to Verify as that run's maps, and the
+                // window goes and stands in front of it rather than saying where it put it.
+                build::Request::GoVerify(folder) => {
+                    self.verify.screen = verify::Screen::Board(folder);
+                    self.go_to_place(Place::Verify);
+                }
                 build::Request::Say(said) => self.problem = Some(said),
                 build::Request::AskForFiles => self.ask(FileDialog::open_many().title("Sequences to put in"), Then::BuildFiles),
+                // The palette, not Build's own column: what goes into a build is a
+                // plasmid of the project, and the Build place lists builds.
+                build::Request::AskWhatGoesIn => {
+                    self.quick_open = Some(bios_ui::quick_open::QuickOpen::asking(bios_ui::quick_open::Purpose::PutIn));
+                }
             }
+        }
+    }
+
+    /// Build's own column: the project's builds, each with what it makes under it.
+    fn build_nav_panel(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let root = session.project().root().to_path_buf();
+        let ctx = build::Ctx { backbone: None, plasmid: None, at: None, listing: &self.listing, folders: &self.folders, root: &root };
+        let here = self.build.job_open().or_else(|| self.build.folder_open()).map(str::to_string);
+        let children = self.build.nav_children(&ctx);
+        let builds: Vec<bios_ui::build_nav::NavBuild> = self
+            .folder_kinds
+            .iter()
+            .filter(|(_, kind)| kind == "job" || kind == "build")
+            .map(|(folder, kind)| bios_ui::build_nav::NavBuild {
+                name: folder.rsplit('/').next().unwrap_or(folder).to_string(),
+                job: kind == "job",
+                // Only the one whose page is open knows what it makes: reading a table and
+                // resolving every line of it is the job's own work.
+                children: if here.as_deref() == Some(folder.as_str()) { children.clone() } else { Vec::new() },
+                folder: folder.clone(),
+            })
+            .collect();
+        let open = match (&here, self.build.chosen_child()) {
+            (Some(folder), Some(name)) => bios_ui::build_nav::NavOpen::Child { folder: folder.clone(), name: name.to_string() },
+            (Some(folder), None) => bios_ui::build_nav::NavOpen::Build(folder.clone()),
+            (None, _) => bios_ui::build_nav::NavOpen::Nothing,
+        };
+        let chosen = self.build_nav.show(ui, rect, &builds, &open);
+        for choice in chosen {
+            match choice {
+                bios_ui::build_nav::NavChosen::Build(folder) => self.show_build(&folder),
+                bios_ui::build_nav::NavChosen::Child { folder, name } => {
+                    self.show_build(&folder);
+                    let Some(session) = self.session.as_ref() else { continue };
+                    let root = session.project().root().to_path_buf();
+                    let ctx = build::Ctx { backbone: None, plasmid: None, at: None, listing: &self.listing, folders: &self.folders, root: &root };
+                    let requests = self.build.choose_child(session, &ctx, &name);
+                    self.build_requests(requests);
+                }
+            }
+        }
+    }
+
+    /// Opens a build's page: a job's table, or one of the console's build folders.
+    fn show_build(&mut self, folder: &str) {
+        if self.build.job_open() == Some(folder) || self.build.folder_open() == Some(folder) {
+            return;
+        }
+        if self.folder_kinds.iter().any(|(f, kind)| f == folder && kind == "job") {
+            self.build.show_job(folder);
+        } else {
+            self.build.show_folder(folder);
         }
     }
 }
@@ -2278,6 +2604,7 @@ bios [<project folder or sequence file>] [--open <plasmid>] [--select <from>..<t
   --build-fill     with --place build: answer the cut and give the list the screen
   --build-after    with --build-compute: draw what the design makes, not the backbone
   --build-folder   with --place build: open this build folder's page
+  --build-job      with --place build: open this job folder's page
   --settings start with Settings open at appearance, keyboard or about
   --go-to    start with the ⌘P palette open, this typed in it
   --docs     start with the documentation open at this page (what-bios-is, feature, …) or its contents
@@ -2310,6 +2637,7 @@ struct BuildStart {
     fill: bool,
     after: bool,
     folder: Option<String>,
+    job: Option<String>,
 }
 
 /// The Build place as a picture can reach it: what to put in, whether to design it, which half of
@@ -2334,6 +2662,9 @@ fn start_build(app: &mut App, start: BuildStart) {
     if let Some(folder) = start.folder {
         app.build.show_folder(&folder);
     }
+    if let Some(job) = start.job {
+        app.build.show_job(&job);
+    }
 }
 
 /// Where an Exact Find landed, to draw as ribbons while the bar is open. Alignment draws its own
@@ -2352,6 +2683,8 @@ fn row_options<'a>(
     (key, rows_key): (&'a str, &'a str),
     sites: &'a [CutSite],
     found: &'a [rows::Found],
+    joins: &'a [rows::Join],
+    leaving: Option<(usize, usize)>,
     seamed: bool,
     revision: u64,
     lit: Option<usize>,
@@ -2366,10 +2699,16 @@ fn row_options<'a>(
         binders: oligos.sites(),
         hits: oligos.aligner.hits(revision),
         found,
-        // What Exact found is laid out with the oligos, so it changes their key too.
-        oligo_key: found
-            .iter()
-            .fold(oligos.key(), |k, f| k.wrapping_mul(1_000_003).wrapping_add(((f.start as u64) << 32) ^ (f.end as u64) ^ u64::from(f.forward))),
+        joins,
+        leaving,
+        // What Exact found is laid out with the oligos, so it changes their key too — and so does
+        // a build's junctions, which arrive and leave as a parent is opened and closed.
+        oligo_key: joins.iter().fold(
+            found
+                .iter()
+                .fold(oligos.key(), |k, f| k.wrapping_mul(1_000_003).wrapping_add(((f.start as u64) << 32) ^ (f.end as u64) ^ u64::from(f.forward))),
+            |k, j| k.wrapping_mul(1_000_003).wrapping_add(((j.start as u64) << 32) ^ (j.end as u64)),
+        ),
         translations: pane.translations_of(key),
         center_on,
     }
@@ -2441,6 +2780,7 @@ fn main() -> eframe::Result {
     let (mut select, mut caret, mut asking, mut feature, mut find) = (None, None, None, None, None);
     let (mut app_menu, mut acts, mut layers) = (false, false, Vec::new());
     let (mut place, mut build_inserts, mut build_folder, mut build_compute) = (None, None, None, false);
+    let mut build_job: Option<String> = None;
     let (mut build_fill, mut build_after) = (false, false);
     let mut build_file = None;
     let (mut binder, mut hover) = (None, None);
@@ -2493,6 +2833,7 @@ fn main() -> eframe::Result {
             "--focus" => focus = args.next(),
             "--build-inserts" => build_inserts = args.next(),
             "--build-folder" => build_folder = args.next(),
+            "--build-job" => build_job = args.next(),
             "--build-compute" => build_compute = true,
             "--build-file" => build_file = args.next(),
             "--build-fill" => build_fill = true,
@@ -2598,7 +2939,15 @@ fn main() -> eframe::Result {
     verify_open.iter().for_each(|what| app.verify_open(what));
     start_build(
         &mut app,
-        BuildStart { inserts: build_inserts, file: build_file, compute: build_compute, fill: build_fill, after: build_after, folder: build_folder },
+        BuildStart {
+            inserts: build_inserts,
+            file: build_file,
+            compute: build_compute,
+            fill: build_fill,
+            after: build_after,
+            folder: build_folder,
+            job: build_job,
+        },
     );
     if let Some(range) = binder {
         app.flag_binder(&range);

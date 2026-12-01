@@ -15,6 +15,10 @@ flate2 = "1"
 serde = { workspace = true }
 # The zip download's checksums (MIT OR Apache-2.0, already in the tree under flate2).
 crc32fast = "1"
+# Reading a method file (MIT OR Apache-2.0, already in the tree under craft-settings, which reads
+# the window's config.toml with it). The DOM API rather than serde, so a bad method file can say
+# which line is wrong: a method may be written by someone who has never read this code.
+rune = { workspace = true }
 
 [dev-dependencies]
 serde_json = { workspace = true }

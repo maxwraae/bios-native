@@ -15,12 +15,14 @@ use bios_ui::sidebar::Place;
 use egui::ViewportId;
 
 use crate::App;
-use crate::editor::{Editor, Split};
+use crate::editor::{Editor, Shelf, Split};
 
 /// One window's own state, while another window is the one being worked on.
 pub(crate) struct Shell {
     pub(crate) ed: Editor,
     pub(crate) split: Option<Split>,
+    /// The editors of the places this window is not in (editor.rs).
+    pub(crate) shelves: Vec<(Place, Shelf)>,
     pub(crate) place: Place,
     pub(crate) nav: Nav,
     pub(crate) query: String,
@@ -46,6 +48,7 @@ impl App {
         self.park();
         std::mem::swap(&mut self.ed, &mut shell.ed);
         std::mem::swap(&mut self.split, &mut shell.split);
+        std::mem::swap(&mut self.shelves, &mut shell.shelves);
         std::mem::swap(&mut self.place, &mut shell.place);
         std::mem::swap(&mut self.nav, &mut shell.nav);
         std::mem::swap(&mut self.query, &mut shell.query);
@@ -134,6 +137,7 @@ impl App {
         let shell = Shell {
             ed,
             split: None,
+            shelves: Vec::new(),
             place: Place::Edit,
             nav,
             query: String::new(),

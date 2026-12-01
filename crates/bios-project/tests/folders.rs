@@ -125,6 +125,24 @@ fn writing_a_record_changes_the_project_stamp() {
 }
 
 #[test]
+fn changing_an_input_file_changes_the_project_stamp() {
+    // A job's table is a file a person edits by hand. It touches no journal and is not a sequence
+    // file, so without it in the stamp an open window shows a plan worked out from a table that
+    // has since changed, and says nothing.
+    let (_dir, project) = project();
+    project.create_folder("panel").unwrap();
+    project.write_input_file("panel", "combinations.csv", "name,parent,where,insert\n").unwrap();
+    let before = project.stamp();
+    project.write_input_file("panel", "combinations.csv", "name,parent,where,insert\na,b,1|2,c\n").unwrap();
+    assert_ne!(project.stamp(), before, "a changed table is a changed project");
+
+    // And at the root, which is where a job folder often is.
+    let before = project.stamp();
+    project.write_input_file("", "method.rn", "pub fn plan(job) { [] }\n").unwrap();
+    assert_ne!(project.stamp(), before, "an input file at the root counts too");
+}
+
+#[test]
 fn an_item_is_named_after_itself_and_kept_honest_by_a_digest() {
     // Two names that clean up to the same string must not land on one file: the second would look
     // like it had been written when what was there was the first.

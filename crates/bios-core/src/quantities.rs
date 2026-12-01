@@ -145,6 +145,41 @@ pub fn volume_for_um(pmol: f64, target_um: f64) -> Option<f64> {
     (target_um > 0.0 && target_um.is_finite()).then(|| pmol / target_um)
 }
 
+/// One piece of an assembly, and how much of it to put in the tube.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Portion {
+    pub name: String,
+    pub length: u64,
+    /// What it weighs per mole, and whether that came from its bases or from the average.
+    pub weight: f64,
+    pub basis: MassBasis,
+    /// The nanograms of it that are `pmol_each` picomoles.
+    pub ng: f64,
+    /// The microlitres to pipette, once what it arrived at is known. `None` until it is.
+    pub ul: Option<f64>,
+}
+
+/// How much of each piece an equimolar assembly wants: THE SAME NUMBER OF MOLECULES OF EACH, so
+/// the mass of a piece follows its length and a long one weighs more than a short one in the same
+/// tube. That is the whole of it, and it is why the numbers cannot be eyeballed from the gel.
+///
+/// Each piece is its name, its length, and what it arrived at in ng/µl where that is known. A
+/// piece whose bases are given is weighed from them; one that is only a length takes the average.
+/// A piece with no concentration yet still says what it must weigh, so the sheet can be read
+/// before the tubes are opened.
+pub fn equimolar(pieces: &[(String, u64, Option<&str>, Option<f64>)], pmol_each: f64) -> Vec<Portion> {
+    pieces
+        .iter()
+        .map(|(name, length, bases, ng_per_ul)| {
+            let (weight, basis) = dna_weight(*bases, *length, true).unwrap_or((0.0, MassBasis::Average));
+            let ng = ng_from_pmol(pmol_each, weight);
+            // A concentration of nothing is not a volume, it is a piece that will not go in.
+            let ul = ng_per_ul.filter(|c| *c > 0.0 && c.is_finite()).map(|c| ng / c);
+            Portion { name: name.clone(), length: *length, weight, basis, ng, ul }
+        })
+        .collect()
+}
+
 // --- Protein ---
 
 /// One amino-acid residue inside a chain: the free amino acid less a water, as C, H, N, O and S

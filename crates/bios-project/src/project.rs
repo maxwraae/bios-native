@@ -593,6 +593,20 @@ impl Project {
             folder.hash(&mut hasher);
             let record = self.root.join(&folder).join(DOT).join("folder.json");
             fs::metadata(&record).ok().map(|m| (m.len(), m.modified().ok())).hash(&mut hasher);
+            // A folder's input files are the third kind of file it can hold, and the kind a person
+            // edits by hand: a job's table of combinations and its method. They touch no journal
+            // and are not sequence files, so without this a job changed in a text editor is
+            // invisible to an open window — which would leave a plan on screen that no longer
+            // matches the table it was worked out from, saying nothing.
+            for name in self.input_files(&folder.to_string_lossy()).unwrap_or_default() {
+                let path = self.root.join(&folder).join(&name);
+                (name, fs::metadata(&path).ok().map(|m| (m.len(), m.modified().ok()))).hash(&mut hasher);
+            }
+        }
+        // The root is a folder too, and a job folder is often the project itself.
+        for name in self.input_files("").unwrap_or_default() {
+            let path = self.root.join(&name);
+            (name, fs::metadata(&path).ok().map(|m| (m.len(), m.modified().ok()))).hash(&mut hasher);
         }
         hasher.finish()
     }

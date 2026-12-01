@@ -14,9 +14,11 @@ mod files;
 mod gibson;
 mod golden_gate;
 mod history;
+mod job;
 mod oligos;
 mod pcr;
 mod picture;
+mod plan;
 mod primers;
 mod quantities;
 mod read;
@@ -56,6 +58,8 @@ pub static ALL: &[&[CommandSpec]] = &[
     digest::COMMANDS,
     golden_gate::COMMANDS,
     build::COMMANDS,
+    plan::COMMANDS,
+    job::COMMANDS,
     copy::COMMANDS,
     batch::COMMANDS,
     history::COMMANDS,

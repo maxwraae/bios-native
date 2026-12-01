@@ -30,6 +30,7 @@ pub mod locations;
 pub mod model;
 pub mod parts;
 pub mod pcr;
+pub mod plan;
 pub mod primer;
 pub mod primer_binding;
 pub mod primer_design;

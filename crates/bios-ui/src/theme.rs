@@ -142,6 +142,18 @@ pub const FOUND_RIBBON: RibbonInk =
 pub const INSERT: Color32 = hex(0x23ac00);
 pub const ARM: Color32 = hex(0xf87628);
 
+/// The stretch a build takes out, on the letters. Grey and not red: those bases are not a fault,
+/// they are simply not going to be in what you make. Unmultiplied, so it DARKENS the row's own
+/// ground rather than lightening it — a premultiplied grey at this alpha washes the cells white
+/// and reads as a highlight, which is the opposite of what it means.
+/// Premultiplied by hand because the unmultiplied constructor is not const: a near-black at 11%,
+/// which is 0x06 once multiplied through.
+pub const LEAVING: Color32 = Color32::from_rgba_premultiplied(0x06, 0x06, 0x06, 0x1c);
+
+/// A junction a build will make, where it lands on bases that stay: the arm's own orange, so the
+/// band standing over the opening and the overlap down on the letters read as one thing.
+pub const JOIN_RIBBON: RibbonInk = RibbonInk { fill: hex(0xfde3d0), edge: ARM, ink: hex(0xa8490f), lift: hex(0xf0a977), lift_ink: hex(0x6b2c05) };
+
 const CODING_SAGE: Color32 = hex(0x6fae7f);
 const SCAFFOLD: Color32 = hex(0x5f7e9b);
 const SIGNAL: Color32 = hex(0x565b66);

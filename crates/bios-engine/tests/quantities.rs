@@ -1,5 +1,5 @@
-//! `dna_amount`, `protein_stats` and `genetic_codes` through `Session::execute`, and the genetic
-//! code `translate` and `find_orfs` now take.
+//! `dna_amount`, `reaction_mix`, `protein_stats` and `genetic_codes` through `Session::execute`,
+//! and the genetic code `translate` and `find_orfs` now take.
 //!
 //! The numbers come from the same places as the recorded answers in `bios-core/tests/quantities.rs`:
 //! UniProt P62593 for the TEM-1 beta-lactamase weight, the published oligonucleotide mass formula,
@@ -270,4 +270,53 @@ fn a_cds_is_translated_with_its_own_table_unless_a_code_is_named() {
     // And a code the caller names wins over the qualifier.
     let asked = s.execute("protein_stats", &json!({ "plasmid": "cds", "feature": "gene", "code": 1 })).unwrap();
     assert_eq!((asked["protein"].as_str(), asked["code"].as_u64()), (Some("M*A"), Some(1)));
+}
+
+#[test]
+fn an_equimolar_mix_weighs_each_piece_by_its_length() {
+    let (_dir, s) = session();
+    let out = s
+        .execute(
+            "reaction_mix",
+            &json!({
+                "pieces": [
+                    { "name": "backbone", "length_bp": 5712, "ng_per_ul": 68 },
+                    { "name": "insert", "length_bp": 97, "ng_per_ul": 42 },
+                    { "name": "not measured", "length_bp": 1000 },
+                ],
+                "pmol_each": 0.05,
+                "total_ul": 20,
+            }),
+        )
+        .unwrap();
+
+    // THE POINT OF EQUIMOLAR: the same molecules of each, so the mass follows the length. The
+    // backbone is 59 times the insert's length and wants 59 times its mass, which is the number
+    // nobody can read off a gel.
+    let (back, insert) = (&out["pieces"][0]["add"], &out["pieces"][1]["add"]);
+    assert_eq!(back["ng"].as_f64().unwrap(), 186.0, "0.05 pmol x 5712 bp x 650 / 1000");
+    assert_eq!(insert["ng"].as_f64().unwrap(), 3.15, "0.05 pmol x 97 bp x 650 / 1000");
+    let ratio = back["ng"].as_f64().unwrap() / insert["ng"].as_f64().unwrap();
+    assert!((ratio - 5712.0 / 97.0).abs() < 0.5, "mass follows length: {ratio}");
+
+    // And the volumes are those masses at what each one arrived at.
+    assert_eq!(back["ul"].as_f64().unwrap(), 2.73, "186 ng at 68 ng/ul");
+    assert_eq!(insert["ul"].as_f64().unwrap(), 0.0751, "3.15 ng at 42 ng/ul");
+
+    // A piece nobody has measured still says what it must weigh, so the sheet reads before the
+    // tubes are opened; it just has no volume.
+    assert_eq!(out["pieces"][2]["add"]["ng"].as_f64().unwrap(), 32.5);
+    assert!(out["pieces"][2]["add"]["ul"].is_null());
+
+    // What is left for the master mix is the rest of the tube.
+    assert_eq!(out["pieces_ul"].as_f64().unwrap(), 2.81);
+    assert_eq!(out["master_mix_ul"].as_f64().unwrap(), 17.2);
+}
+
+#[test]
+fn a_piece_that_says_neither_a_length_nor_bases_is_refused_by_name() {
+    let (_dir, s) = session();
+    let e = s.execute("reaction_mix", &json!({ "pieces": [{ "name": "mystery" }] })).unwrap_err();
+    assert!(e.0.contains("mystery"), "{}", e.0);
+    assert!(e.0.contains("what it weighs"), "{}", e.0);
 }

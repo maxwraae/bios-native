@@ -1,0 +1,135 @@
+// USER cloning (uracil-specific excision reagent).
+//
+// Each primer carries one deoxyuridine in place of a T, 8 to 10 bases from its 5' end. USER
+// excises that base, the short 5' piece of that strand melts away, and what is left at each end is
+// a single-stranded 3' overhang. Pieces join because their overhangs are complementary; no ligase
+// is needed, and the cell seals the nicks after transformation.
+//
+// Two things here were unsayable as data:
+//   - WHERE THE U GOES. An oligo ordered as plain DNA is inert: USER has nothing to excise and
+//     there is no overhang. The one number the person at the order form needs had no field.
+//   - THAT THE BOUNDARY MUST LAND ON A T, because the U replaces one. That is a constraint on the
+//     IDENTITY of a base, and the whole vocabulary for a boundary was length and temperature.
+
+const OVERHANG_MIN = 8;
+const OVERHANG_MAX = 10;
+const ARM = 22;
+
+pub fn about() {
+    #{
+        name: "user",
+        title: "USER cloning (uracil excision)",
+        about: "Amplify every piece with primers carrying one deoxyuridine 8 to 10 bases from the 5' end. USER excises it, leaving single-stranded 3' overhangs that anneal to each other. Nothing is ligated and nothing is synthesised: what you buy is two dU primers per piece.",
+        also_known_as: ["uracil excision cloning", "USER fusion", "USER friendly cloning"],
+    }
+}
+
+// THE CONSTRAINT THE SCHEMA COULD NOT REACH, and the reason this method needs code rather than
+// numbers. The uracil REPLACES A T, so the primer's tail must end on one. The tail's 3' base is
+// the base at the junction, so changing the overhang's LENGTH does not change which base that is:
+// the only freedom is where the junction sits. A real design slides it by a base or two, which is
+// a search over base identity — a thing no `bp` range or `slide_bp` could ever express, because
+// both of those are about length and temperature.
+const SLIDE_MAX = 12;
+
+fn ends_in_t(bases) {
+    bases.len() > 0 && bases[(bases.len() - 1)..bases.len()] == "T"
+}
+
+pub fn plan(job) {
+    let parent = job.parent();
+    let at = job.at();
+    let inserts = job.inserts();
+
+    if inserts.len() != 1 {
+        return #{ refused: "this method plans one insert into one parent" };
+    }
+    if !parent.circular {
+        return #{ refused: `${parent.name} is linear, and this method closes a ring` };
+    }
+    // Every piece is amplified, so every piece needs somewhere for a primer to sit.
+    if inserts[0].bases.len() < ARM + OVERHANG_MAX {
+        return #{ refused: `"${inserts[0].name}" is ${inserts[0].bases.len()} bp, and this method amplifies every piece: it needs at least ${ARM + OVERHANG_MAX} bp for a primer to anneal over beyond the overhang. Use q5, which carries a change this small on the primer tails instead.` };
+    }
+
+    let n = parent.length;
+    let last_before = 0;
+    let first_after = 0;
+    if at.kind == "point" {
+        last_before = at.after - 1;
+        first_after = at.after % n;
+    } else if at.kind == "span" {
+        last_before = at.from - 2;
+        first_after = at.to % n;
+    } else {
+        return #{ refused: `this method cannot open a parent by ${at.kind}` };
+    }
+
+    let full = bios::arc(parent.bases, first_after, last_before);
+    let insert = inserts[0].bases;
+
+    // Slide the junction until both of its overhangs end on a T.
+    if !ends_in_t(insert[(insert.len() - OVERHANG_MIN)..insert.len()]) {
+        return #{ refused: `the end of "${inserts[0].name}" does not end in a T, so its dU primer has no base to carry the uracil on. Trim it by a base, or use gibson, which needs no modified base.` };
+    }
+    let slide = -1;
+    let step = 0;
+    while step <= SLIDE_MAX {
+        let shortened = full.len() - step;
+        if shortened > OVERHANG_MIN {
+            let candidate = full[(shortened - OVERHANG_MIN)..shortened];
+            if ends_in_t(candidate) && slide < 0 { slide = step; }
+        }
+        step += 1;
+    }
+    if slide < 0 {
+        return #{ refused: `no junction within ${SLIDE_MAX} bases of here gives the backbone's dU primer a T to carry the uracil on. Move the insertion point, or use gibson, which needs no modified base.` };
+    }
+    let warnings = [];
+    if slide > 0 {
+        warnings.push(`The junction was moved ${slide} base(s) so that the backbone's dU primer has a T to carry the uracil on; without one, USER has nothing to excise and the oligo is inert.`);
+        // BOTH boundaries move. Moving only one would quietly drop those bases from the product,
+        // which is a silent deletion and the worst thing a plan can do.
+        last_before = (last_before - slide + n) % n;
+        first_after = (first_after - slide + n) % n;
+    }
+    let backbone = bios::arc(parent.bases, first_after, last_before);
+    let left = backbone[(backbone.len() - OVERHANG_MIN)..backbone.len()];
+    let right = insert[(insert.len() - OVERHANG_MIN)..insert.len()];
+    if left == right {
+        return #{ refused: "both junctions in this tube read the same bases, so the pieces would anneal in more than one order" };
+    }
+    if left == bios::revcomp(left) {
+        return #{ refused: `the ${left} overhang is its own reverse complement, so two copies of one piece anneal to each other head to head instead of to their partner` };
+    }
+
+    // The U sits at the overhang's last base, counted from the 5' end of the oligo. THIS is the
+    // number the order form needs, and it is reported because the method can say it.
+    let f_u = left.len();
+    let r_u = right.len();
+
+    #{
+        pieces: [
+            #{ name: parent.name, source: "amplify", template: parent.name, forward: 0, reverse: 1,
+               middle: backbone[0..(backbone.len() - left.len())],
+               left: #{ carry: "as_cut", bases: right, phosphate: "none" },
+               right: #{ carry: "as_cut", bases: left, phosphate: "none" } },
+            #{ name: inserts[0].name, source: "amplify", template: inserts[0].name, forward: 2, reverse: 3,
+               middle: insert[0..(insert.len() - right.len())],
+               left: #{ carry: "as_cut", bases: left, phosphate: "none" },
+               right: #{ carry: "as_cut", bases: right, phosphate: "none" } },
+        ],
+        oligos: [
+            // The footprints are stated, because a primer with no footprint cannot be checked
+            // against the template by anything, and an unverifiable primer is one you order blind.
+            #{ name: `${parent.name}-F`, sequence: `${right}${bios::arc(parent.bases, first_after, first_after + ARM - 1)}`, tail: right, forward: true,
+               anneal_from: first_after, anneal_to: first_after + ARM - 1, what: `dU primer (U at base ${r_u})` },
+            #{ name: `${parent.name}-R`, sequence: `${bios::revcomp(left)}${bios::revcomp(bios::arc(parent.bases, last_before - left.len() - ARM + 1, last_before - left.len()))}`, tail: bios::revcomp(left), forward: false,
+               anneal_from: last_before - left.len() - ARM + 1, anneal_to: last_before - left.len(), what: `dU primer (U at base ${f_u})` },
+            #{ name: `${inserts[0].name}-F`, sequence: `${left}${insert[0..ARM]}`, tail: left, forward: true, what: `dU primer (U at base ${f_u})` },
+            #{ name: `${inserts[0].name}-R`, sequence: `${bios::revcomp(right)}${bios::revcomp(insert[(insert.len() - right.len() - ARM)..(insert.len() - right.len())])}`, tail: bios::revcomp(right), forward: false, what: `dU primer (U at base ${r_u})` },
+        ],
+        warnings: warnings,
+        steps: [#{ name: "USER and anneal", all_pieces: true }],
+    }
+}
