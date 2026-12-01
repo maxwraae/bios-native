@@ -26,7 +26,7 @@ pub struct Named {
     /// The path to open, as a listing shows it. Empty for bases written into the table itself,
     /// which are nothing to open.
     pub path: String,
-    /// What it says on the right: a length, or how many lines name it.
+    /// What it says on the right: a length, or how many children it makes.
     pub note: String,
 }
 
@@ -200,7 +200,8 @@ pub struct Model<'a> {
     pub method_from: &'a str,
     pub parents: &'a [Named],
     pub inserts: &'a [Named],
-    /// The distinct `where` cells, as written, and how many lines each stands on.
+    /// The distinct `where` cells, as written, and how many children each stands on. Not lines:
+    /// one line naming a list of inserts opens the same place for every one of them.
     pub openings: &'a [(String, usize)],
     /// What the build itself opens and where, off the folder's own record: what a line added
     /// from now on will use. `None` for a table somebody wrote by hand, which says it per line.
@@ -362,8 +363,8 @@ fn sections(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
     // two parents opened the same way, so this is its own list rather than a field on a parent.
     if !model.openings.is_empty() {
         side_panel::header(ui, "Opening", Some(model.openings.len()), true, None);
-        for (said, lines) in model.openings {
-            let note = if *lines == 1 { "1 line".to_string() } else { format!("{lines} lines") };
+        for (said, children) in model.openings {
+            let note = many(*children, "child");
             side_panel::row(ui, &side_panel::RowFace { name: said, range: &note, ..Default::default() });
         }
         side_panel::rule(ui);
@@ -371,8 +372,12 @@ fn sections(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
 
     // What the table makes, and what it could not.
     side_panel::header(ui, "The table", None, true, None);
-    let makes = if model.makes == 1 { "makes" } else { "make" };
-    plain(ui, &format!("{} of {} {makes} something", model.makes, many(model.lines, "line")), theme::INK);
+    // A LINE AND A CHILD ARE NO LONGER THE SAME COUNT. A cell naming a list — `inserts/*`, or a
+    // folder of backbones — is ONE line that makes a child per match, so "2 of 1 line make
+    // something" was the old sentence read aloud. The two numbers are said as the two things
+    // they are; which lines would not read is the block directly below.
+    let makes = if model.lines == 1 { "makes" } else { "make" };
+    plain(ui, &format!("{} {makes} {}", many(model.lines, "line"), many(model.makes, "child")), theme::INK);
     if model.unread.is_empty() {
         plain(ui, "Every line reads", theme::MUTED);
     } else {

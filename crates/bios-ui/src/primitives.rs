@@ -350,14 +350,18 @@ fn group_sized(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material, 
         }
         let painter = ui.painter();
         if segment.active {
-            match material {
-                Material::Glass | Material::Float => {
-                    shadow(painter, r, chip, theme::SHADOW_1);
-                    painter.rect_filled(r, corner(chip, r), theme::FLOAT);
-                }
-                Material::Ghost => {
-                    painter.rect_filled(r, corner(chip, r), theme::CELL);
-                }
+            // THE ONE YOU ARE IN HAS TO BE SEEN (Max, 2026-11-29: "make seeing in the glass
+            // buttons which is active clearer everywhere"). The chip has to stand against the
+            // ground its own group stands on, which is not one colour: `CELL` is a shade off
+            // `RAIL_GROUND` and all but vanished into the sidebar's head, and white on the
+            // opaque white group over the map was no chip at all. So: white where the group is
+            // transparent or translucent, a tint where the group itself is white, and the lift
+            // under both, which is what tells a chip from a patch of ground.
+            let fill = if material == Material::Float { theme::CELL_ACTIVE } else { theme::FLOAT };
+            shadow(painter, r, chip, theme::SHADOW_1);
+            painter.rect_filled(r, corner(chip, r), fill);
+            if material == Material::Ghost {
+                painter.rect_stroke(r, corner(chip, r), Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
             }
         }
         let ink = if !segment.enabled {

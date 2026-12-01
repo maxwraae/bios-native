@@ -13,6 +13,8 @@
 //! than a thousand files. What a row could not be resolved against is reported as a column of
 //! reasons, never as a row that quietly vanished.
 
+use std::collections::HashMap;
+
 use bios_core::build::{DesignPieces, order_across, order_tsv};
 use bios_core::model::Construct;
 use bios_core::plan::kernel::Source;
@@ -129,7 +131,7 @@ pub const COMMANDS: &[CommandSpec] = &[
                 name: "insert",
                 kind: Kind::String,
                 required: true,
-                description: "What goes in: a plasmid or sequence file, or several joined by `+` in the order they go round the ring.",
+                description: "What goes in: a plasmid or sequence file, the bases themselves written out (`A`, `GGT`, `ACGTACGT` — which is how a point change or a codon swap is said), a pattern naming several (`inserts/*`), or any of those joined by `+` in the order they go round the ring.",
             },
             Param { name: "name", kind: Kind::String, required: false, description: "What to call the child. Defaults to `<insert>-into-<parent>`." },
             Param {
@@ -141,6 +143,21 @@ pub const COMMANDS: &[CommandSpec] = &[
         ],
         effect: Effect::Write,
         run: Run::Call(add_build_line),
+    },
+    CommandSpec {
+        name: "add_build_lines",
+        description: "Add many lines to a build's table at once: the same line add_build_line takes, a list of them, written in one go. EVERY LINE IS READ AGAINST THE PROJECT BEFORE ANY OF THEM IS WRITTEN, and if one will not read nothing is written at all, so a table somebody is about to spend money from never holds half of what was meant. Use this for changes that differ one by one - a swap at its own place carrying its own bases - which is what a library of hundreds is. A panel where the same thing goes into several plasmids, or several things into the same opening, needs no list at all: a `parent` or `insert` naming a folder and a star (`backbones/*`, `inserts/*`) is ONE line that makes a child per match, and both together make the whole cross product.",
+        params: &[
+            JOB,
+            Param {
+                name: "lines",
+                kind: Kind::Objects,
+                required: true,
+                description: "The lines. Each is {\"insert\": …} and may also say \"parent\", \"where\", \"name\" or \"method\", exactly as add_build_line takes them; what the build was started with fills in whatever a line leaves out.",
+            },
+        ],
+        effect: Effect::Write,
+        run: Run::Call(add_build_lines),
     },
     CommandSpec {
         name: "remove_build_line",
@@ -226,7 +243,7 @@ fn create_build(session: &Session, args: &Args) -> Result<Value, Failure> {
 /// than sitting on the folder until the first line picks it up and fails carrying it.
 fn check_started(session: &Session, folder: &str, parent: &str, place: Option<&str>) -> Result<(), Failure> {
     let listed = session.project().list()?;
-    let parents = within(folder, parent).iter().map(|c| match_parents(c, &listed)).find(|found| !found.is_empty()).unwrap_or_default();
+    let parents = within(folder, parent).iter().map(|c| match_listed(c, &listed)).find(|found| !found.is_empty()).unwrap_or_default();
     if parents.is_empty() {
         return fail(format!("no parent matches {parent:?}"));
     }
@@ -250,6 +267,148 @@ fn check_started(session: &Session, folder: &str, parent: &str, place: Option<&s
     Ok(())
 }
 
+/// What one line was given, before the build's own record fills in whatever it leaves out.
+struct Given {
+    parent: Option<String>,
+    place: Option<String>,
+    insert: String,
+    name: Option<String>,
+    method: Option<String>,
+}
+
+impl Given {
+    fn from_map(line: &Map<String, Value>) -> Result<Given, Failure> {
+        let said = |key: &str| -> Option<String> { line.get(key).and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) };
+        let Some(insert) = said("insert") else {
+            return fail("every line says what goes in: give it an \"insert\"".to_string());
+        };
+        Ok(Given { parent: said("parent"), place: said("where"), insert, name: said("name"), method: said("method") })
+    }
+}
+
+/// A cell naming a list rather than one thing, on either side of a line.
+fn fans_out(cell: &str) -> bool {
+    cell.split('+').any(|part| part.trim().ends_with('*'))
+}
+
+/// The lines a build is about to get, turned into rows and read against the project before a
+/// single one of them is written.
+///
+/// ALL OF THEM OR NONE, for the reason one line is resolved before it is written: a table is what
+/// somebody then spends money from, and half a panel written down is worse than none at all —
+/// the names look complete, and the ones that are missing are the ones nobody notices.
+fn prepared(session: &Session, job: &Job, folder: &str, given: &[Given]) -> Result<Vec<Row>, Failure> {
+    let mut rows: Vec<Row> = Vec::new();
+    let mut taken: Vec<String> = job.table.rows.iter().filter_map(|r| job.table.cell(r, "name").map(str::to_string)).collect();
+    let start = job.table.rows.last().map_or(2, |r| r.line + 1);
+    for (nth, line) in given.iter().enumerate() {
+        let at = |what: String| -> Failure { Failure(if given.len() == 1 { what } else { format!("line {} of {}: {what}", nth + 1, given.len()) }) };
+        let Some(parent) = line.parent.clone().or_else(|| folder_started(session, folder, "parent")) else {
+            return Err(at("say which plasmid this opens: the build was not started with one".to_string()));
+        };
+        let Some(place) = line.place.clone().or_else(|| folder_started(session, folder, "where")) else {
+            return Err(at(format!("say where {parent:?} opens: the build was not started with a place")));
+        };
+        // EVERY LINE BIOS WRITES NAMES ITS OWN METHOD, as the tables people write do: this line's
+        // own, else whatever the rest of the table uses, else what the build was started with.
+        let method = line
+            .method
+            .clone()
+            .or_else(|| job.table.rows.iter().find_map(|r| job.table.cell(r, "method").map(str::to_string)))
+            .or_else(|| folder_method(session, folder))
+            .unwrap_or_else(|| job.method.name.clone());
+        // A LINE THAT FANS OUT IS LEFT UNNAMED, because its children are named one by one after
+        // what goes into what. Naming it `*-into-pUC19` would be a name for a child that is never
+        // made, and it is `resolve` that would then have to refuse the whole line.
+        let spreads = fans_out(&line.insert) || fans_out(&parent);
+        let name = match (&line.name, spreads) {
+            (Some(name), _) => name.clone(),
+            (None, true) => String::new(),
+            (None, false) => format!("{}-into-{}", leaf(&line.insert), leaf(&parent)),
+        };
+        if !name.is_empty() {
+            if taken.iter().any(|t| t == &name) {
+                return Err(at(format!(
+                    "this build already makes something called {name:?}. Give the line a name of its own, or remove that one first."
+                )));
+            }
+            taken.push(name.clone());
+        }
+        rows.push(Row {
+            line: start + nth,
+            cells: COLUMNS
+                .iter()
+                .map(|column| match *column {
+                    "name" => name.clone(),
+                    "parent" => parent.clone(),
+                    "where" => place.clone(),
+                    "insert" => line.insert.clone(),
+                    _ => method.clone(),
+                })
+                .collect(),
+        });
+    }
+    Ok(rows)
+}
+
+/// A cell of a row Bios has just built. These are always in `COLUMNS` order, whatever order the
+/// file's own columns are in, so they must not be read through the table's headers.
+fn mine<'a>(row: &'a Row, column: &str) -> &'a str {
+    COLUMNS.iter().position(|c| *c == column).and_then(|i| row.cells.get(i)).map(String::as_str).unwrap_or_default()
+}
+
+/// Every child the new rows would make, refusing as a whole if any one of them will not read.
+fn reads(session: &Session, job: &Job, rows: &[Row]) -> Result<Vec<Resolved>, Failure> {
+    let mut table = job.table.clone();
+    table.headers = COLUMNS.iter().map(|c| (*c).to_string()).collect();
+    table.rows = rows.to_vec();
+    let listed = session.project().list()?;
+    let trial = Job { folder: job.folder.clone(), method: job.method.clone(), method_from: job.method_from.clone(), table };
+    let (made, skipped) = resolve_all(&trial, &listed, session);
+    if let Some(no) = skipped.first() {
+        let which = if rows.len() == 1 { String::new() } else { format!(" (line {} of {})", no.line.saturating_sub(rows[0].line) + 1, rows.len()) };
+        return fail(format!("that line would not read{which}: {}", no.why));
+    }
+    Ok(made)
+}
+
+/// The table with every new line appended, written the way the file is already written.
+fn appended(text: &str, job: &Job, rows: &[Row]) -> String {
+    let mut out = text.to_string();
+    for row in rows {
+        let said = mine(row, "method");
+        let method = if said.is_empty() { job.method.name.clone() } else { said.to_string() };
+        out = append_line(&out, &job.table, row, &method);
+    }
+    out
+}
+
+fn add_build_lines(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let given = args.str("job")?;
+    let lines = args.objects("lines");
+    if lines.is_empty() {
+        return fail("give the build some lines to add".to_string());
+    }
+    let job = open_job(session, &given)?;
+    let folder = folder_arg(&given).to_string();
+    let rows = prepared(session, &job, &folder, &lines.iter().map(Given::from_map).collect::<Result<Vec<_>, _>>()?)?;
+    let made = reads(session, &job, &rows)?;
+
+    let text = session.project().input_file(&folder, COMBINATIONS)?.unwrap_or_default();
+    session.project().write_input_file(&folder, COMBINATIONS, &appended(&text, &job, &rows))?;
+    // A PANEL OF HUNDREDS IS NOT A LIST TO READ BACK. The count is the answer; read_job names
+    // every child for anybody who wants them.
+    const SHOWN: usize = 20;
+    let names: Vec<String> = made.iter().take(SHOWN).map(|r| r.name.clone()).collect();
+    Ok(json!({
+        "job": job.folder,
+        "added": rows.len(),
+        "makes": made.len(),
+        "names": names,
+        "more": made.len().saturating_sub(names.len()),
+    }))
+}
+
 fn add_build_line(session: &Session, args: &Args) -> Result<Value, Failure> {
     let given = args.str("job")?;
     let insert = args.str("insert")?.trim().to_string();
@@ -259,67 +418,31 @@ fn add_build_line(session: &Session, args: &Args) -> Result<Value, Failure> {
     // same opening is only what goes in — which is how a panel of variants is actually written.
     // Neither is ever guessed: a build started with neither, on a line that gives neither, is
     // refused rather than opened somewhere nobody chose.
-    let given_parent = args.opt_str("parent")?.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-    let given_place = args.opt_str("where")?.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
-    let Some(parent) = given_parent.or_else(|| folder_started(session, &folder, "parent")) else {
-        return fail("say which plasmid this opens: the build was not started with one".to_string());
-    };
-    let Some(place) = given_place.or_else(|| folder_started(session, &folder, "where")) else {
-        return fail(format!("say where {parent:?} opens: the build was not started with a place"));
-    };
-    // EVERY LINE BIOS WRITES NAMES ITS OWN METHOD, as the tables people write do: this line's
-    // own, else whatever the rest of the table uses, else what the build was started with.
-    let method = args
-        .opt_str("method")?
-        .or_else(|| job.table.rows.iter().find_map(|r| job.table.cell(r, "method").map(str::to_string)))
-        .or_else(|| folder_method(session, folder_arg(&given)))
-        .unwrap_or_else(|| job.method.name.clone());
-    // A child is named after what goes into what, which is how the tables people write name them.
-    let name = match args.opt_str("name")? {
-        Some(name) => name.trim().to_string(),
-        None => format!("{}-into-{}", leaf(&insert), leaf(&parent)),
-    };
-    if name.is_empty() {
+    let said_name = args.opt_str("name")?.map(|n| n.trim().to_string());
+    if said_name.as_deref() == Some("") {
         return fail("a child needs a name".to_string());
     }
-    if job.table.rows.iter().any(|r| job.table.cell(r, "name") == Some(name.as_str())) {
-        return fail(format!("this build already makes something called {name:?}. Give the line a name of its own, or remove that one first."));
-    }
-
-    // WRITTEN ONLY IF IT READS. The line is resolved against the project exactly as read_job
-    // resolves every other line, so a parent that is not there or a feature no parent carries is
-    // refused in the same words now rather than sitting in the table to fail later.
-    let mut table = job.table.clone();
-    let line = Row {
-        line: table.rows.last().map_or(2, |r| r.line + 1),
-        cells: COLUMNS
-            .iter()
-            .map(|column| match *column {
-                "name" => name.clone(),
-                "parent" => parent.clone(),
-                "where" => place.clone(),
-                "insert" => insert.clone(),
-                _ => method.clone(),
-            })
-            .collect(),
+    let one = Given {
+        parent: args.opt_str("parent")?.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()),
+        place: args.opt_str("where")?.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()),
+        insert: insert.clone(),
+        name: said_name,
+        method: args.opt_str("method")?,
     };
-    table.headers = COLUMNS.iter().map(|c| (*c).to_string()).collect();
-    table.rows = vec![line.clone()];
-    let listed = session.project().list()?;
-    let trial = Job { folder: job.folder.clone(), method: job.method.clone(), method_from: job.method_from.clone(), table };
-    let (made, skipped) = resolve_all(&trial, &listed, session);
-    if let Some(no) = skipped.first() {
-        return fail(format!("that line would not read: {}", no.why));
-    }
+    // WRITTEN ONLY IF IT READS, which is `prepared` and `reads` — the same two steps a hundred
+    // lines go through, so one line and a panel are refused in the same words.
+    let rows = prepared(session, &job, &folder, std::slice::from_ref(&one))?;
+    let made = reads(session, &job, &rows)?;
 
     let text = session.project().input_file(&folder, COMBINATIONS)?.unwrap_or_default();
-    session.project().write_input_file(&folder, COMBINATIONS, &append_line(&text, &job.table, &line, &method))?;
+    session.project().write_input_file(&folder, COMBINATIONS, &appended(&text, &job, &rows))?;
+    let row = &rows[0];
     Ok(json!({
         "job": job.folder,
-        "name": name,
+        "name": mine(row, "name"),
         "makes": made.len(),
         "parents": made.iter().map(|r| r.parent.name.clone()).collect::<Vec<_>>(),
-        "where": place,
+        "where": mine(row, "where"),
         "insert": insert,
     }))
 }
@@ -553,6 +676,9 @@ struct Resolved {
     /// cell is already the truth: it is what the table says and what they would edit.
     said: String,
     inserts: Vec<Insert>,
+    /// This line's own `method` cell, where it has one. The build's method is used when it has
+    /// none; a line that names one is planned BY that one.
+    method: Option<String>,
 }
 
 struct Skipped {
@@ -579,7 +705,7 @@ fn resolve(job: &Job, row: &Row, listed: &[Listed], session: &Session) -> (Vec<R
         Err(e) => return fail_row(e.message),
     };
 
-    let parents = within(&job.folder, parent_cell).iter().map(|c| match_parents(c, listed)).find(|found| !found.is_empty()).unwrap_or_default();
+    let parents = within(&job.folder, parent_cell).iter().map(|c| match_listed(c, listed)).find(|found| !found.is_empty()).unwrap_or_default();
     if parents.is_empty() {
         return fail_row(format!("no parent matches {parent_cell:?}"));
     }
@@ -590,29 +716,48 @@ fn resolve(job: &Job, row: &Row, listed: &[Listed], session: &Session) -> (Vec<R
             parents.len()
         ));
     }
-    let inserts = match within(&job.folder, insert_cell)
-        .iter()
-        .map(|c| read_inserts(c, listed, session))
-        .find(|r| r.is_ok())
-        .unwrap_or_else(|| read_inserts(insert_cell, listed, session))
-    {
-        Ok(i) => i,
+    let sets = match insert_sets(&job.folder, insert_cell, listed, session) {
+        Ok(sets) => sets,
         Err(why) => return fail_row(why),
     };
+    // ONE NAME CANNOT NAME TWENTY CHILDREN. A line that fans out is named after what goes into
+    // what, which is different for every child it makes; a `name` cell would hand all of them the
+    // same name, and freezing would then write several plasmids each claiming to be that one.
+    if parents.len() * sets.len() > 1 && !matches!(name.as_str(), "" | "*") {
+        return fail_row(format!(
+            "this line makes {} children and {name:?} names one of them. Leave the name empty and each is named after what goes into what.",
+            parents.len() * sets.len()
+        ));
+    }
 
     let (mut made, mut skipped) = (Vec::new(), Vec::new());
     for parent in parents {
-        let child = child_name(&name, &parent, insert_cell);
         let construct = match session.project().read(&parent.id) {
             Ok(loaded) => loaded.construct,
             Err(e) => {
-                skipped.push(Skipped { line: row.line, name: child, why: e.to_string() });
+                skipped.push(Skipped { line: row.line, name: child_name(&name, &parent, insert_cell), why: e.to_string() });
                 continue;
             }
         };
-        match place_in(&place, &construct) {
-            Ok(at) => made.push(Resolved { line: row.line, name: child, parent, at, said: where_cell.to_string(), inserts: inserts.clone() }),
-            Err(why) => skipped.push(Skipped { line: row.line, name: child, why }),
+        // THE PLACE IS THE PARENT'S, NOT THE INSERT'S, so it is read once per parent however many
+        // things the line puts there.
+        let at = match place_in(&place, &construct) {
+            Ok(at) => at,
+            Err(why) => {
+                skipped.push(Skipped { line: row.line, name: child_name(&name, &parent, insert_cell), why });
+                continue;
+            }
+        };
+        for (said, inserts) in &sets {
+            made.push(Resolved {
+                line: row.line,
+                name: child_name(&name, &parent, said),
+                parent: parent.clone(),
+                at: at.clone(),
+                said: where_cell.to_string(),
+                inserts: inserts.clone(),
+                method: job.table.cell(row, "method").map(str::trim).filter(|m| !m.is_empty()).map(str::to_string),
+            });
         }
     }
     (made, skipped)
@@ -635,8 +780,56 @@ fn within(folder: &str, cell: &str) -> Vec<String> {
     if folder.is_empty() { vec![cell.to_string()] } else { vec![format!("{folder}/{cell}"), cell.to_string()] }
 }
 
-/// A plain name, or a folder and a star for every construct in it.
-fn match_parents(cell: &str, listed: &[Listed]) -> Vec<Listed> {
+/// Every set of inserts one insert cell names.
+///
+/// A cell is ONE set — `gfp`, or `gfp+linker` in the order they go round the ring — unless one of
+/// its parts is a pattern, and then the LINE FANS OUT: `inserts/*` is a child per insert in that
+/// folder, which is how a panel of variants is written as a single line instead of one line per
+/// variant. With a parent pattern beside it, `backbones/* · inserts/*` is the whole cross product
+/// in one line.
+///
+/// ONLY ONE PART MAY BE A PATTERN. Two lists in one cell could mean the cross product or a zip of
+/// the two, which are different numbers of children, and a table about to be spent from may not
+/// mean two things at once.
+fn insert_sets(folder: &str, cell: &str, listed: &[Listed], session: &Session) -> Result<Vec<(String, Vec<Insert>)>, String> {
+    let parts: Vec<&str> = cell.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return Err("the insert cell is empty".to_string());
+    }
+    let stars: Vec<usize> = parts.iter().enumerate().filter(|(_, p)| p.ends_with('*')).map(|(i, _)| i).collect();
+    if stars.len() > 1 {
+        return Err(format!("{cell:?} names {} lists of inserts, and a line fans out over one. Give each list a line of its own.", stars.len()));
+    }
+    let Some(star) = stars.first().copied() else {
+        return read_within(folder, cell, listed, session).map(|set| vec![(cell.to_string(), set)]);
+    };
+    let found = within(folder, parts[star]).iter().map(|c| match_listed(c, listed)).find(|m| !m.is_empty()).unwrap_or_default();
+    if found.is_empty() {
+        return Err(format!("no insert matches {:?}", parts[star]));
+    }
+    let mut out = Vec::new();
+    for one in found {
+        let mut named: Vec<String> = parts.iter().map(|p| (*p).to_string()).collect();
+        // Written the way a person writes a reference, which is also the way a child gets named:
+        // the full path carries `.gb`, and a child called `backbone_inserts_short.gb` is named
+        // after a FILE rather than after what went into it.
+        named[star] = refs::label(&one.path);
+        let said = named.join("+");
+        let set = read_within(folder, &said, listed, session)?;
+        out.push((said, set));
+    }
+    Ok(out)
+}
+
+/// An insert cell read the way a person wrote it: against the job's own folder first, the project
+/// root second, exactly as a parent cell is found.
+fn read_within(folder: &str, cell: &str, listed: &[Listed], session: &Session) -> Result<Vec<Insert>, String> {
+    within(folder, cell).iter().map(|c| read_inserts(c, listed, session)).find(|r| r.is_ok()).unwrap_or_else(|| read_inserts(cell, listed, session))
+}
+
+/// A plain name, or a folder and a star for every construct in it. Parents and inserts are found
+/// the same way, because a pattern means the same thing on either side of a line.
+fn match_listed(cell: &str, listed: &[Listed]) -> Vec<Listed> {
     if let Some(prefix) = cell.strip_suffix('*') {
         let prefix = prefix.trim_end_matches('/');
         return listed
@@ -655,15 +848,38 @@ fn match_parents(cell: &str, listed: &[Listed]) -> Vec<Listed> {
 fn read_inserts(cell: &str, listed: &[Listed], session: &Session) -> Result<Vec<Insert>, String> {
     let mut out = Vec::new();
     for part in cell.split('+').map(str::trim).filter(|p| !p.is_empty()) {
-        if part.len() >= 4 && part.bytes().all(|b| b"ACGTUacgtu".contains(&b)) {
-            out.push(Insert { name: format!("{} bp", part.len()), bases: part.to_uppercase() });
+        let dna = part.bytes().all(|b| b"ACGTUacgtu".contains(&b));
+        // Four bases or more is DNA without asking, because no plasmid in a project is called
+        // "ACGTACGT" and a lookup would only cost a refusal.
+        if part.len() >= 4 && dna {
+            out.push(written_out(part));
             continue;
         }
-        let row = refs::plasmid(listed, part).map_err(|_| format!("no insert called {part:?}"))?;
-        let construct = session.project().read(&row.id).map_err(|e| e.to_string())?.construct;
-        out.push(Insert { name: row.name.clone(), bases: construct.sequence });
+        match refs::plasmid(listed, part) {
+            Ok(row) => {
+                let construct = session.project().read(&row.id).map_err(|e| e.to_string())?.construct;
+                out.push(Insert { name: row.name.clone(), bases: construct.sequence });
+            }
+            // A SHORT RUN OF BASES IS STILL DNA. One base to three is a point change or a codon —
+            // the commonest change anybody makes — and a table could not say one at all: "A" was
+            // looked up as a plasmid and refused for not being one, so five hundred single swaps
+            // was a library Bios had no way to write down. The project's own names still win, so
+            // a construct genuinely called "ATG" is that construct.
+            Err(_) if dna => out.push(written_out(part)),
+            Err(_) => return Err(format!("no insert called {part:?}")),
+        }
     }
     if out.is_empty() { Err("the insert cell is empty".to_string()) } else { Ok(out) }
+}
+
+/// Bases written straight into a table, named after how many of them there are.
+fn written_out(part: &str) -> Insert {
+    let bases = part.to_uppercase();
+    // UNDER A DOZEN BASES, THE BASES ARE THE NAME. A point mutation is read as `ATG` by the person
+    // who typed it, on the list beside the table and on the order form; calling it "3 bp" hides
+    // the one thing about it worth seeing. Longer than that it stops being a name and is a length.
+    let name = if bases.chars().count() <= 12 { bases.clone() } else { format!("{} bp", bases.chars().count()) };
+    Insert { name, bases }
 }
 
 /// A place, against one particular parent. This is where a feature becomes a span.
@@ -744,7 +960,7 @@ fn read_job(session: &Session, args: &Args) -> Result<Value, Failure> {
 /// a piece renumbered by a later freeze cannot be read into an older sheet.
 fn read_order(session: &Session, args: &Args) -> Result<Value, Failure> {
     let job = open_job(session, &args.str("job")?)?;
-    let order = args.str("order")?;
+    let order = order_named(session, &job, &args.str("order")?)?;
     let pmol_each = args.opt_num("pmol_each")?.unwrap_or(0.05);
     let project = session.project();
     let sheet = |name: &str| -> Result<Table, Failure> {
@@ -808,6 +1024,37 @@ fn read_order(session: &Session, args: &Args) -> Result<Value, Failure> {
     }))
 }
 
+/// The order folder a name means: its path, or the LABEL it was frozen under.
+///
+/// `freeze_job` is given a label and hands one back, so the label is the name somebody has in
+/// their hand — and passing it here used to look for a folder of that name at the top of the
+/// project, miss, and report "has no arrived.csv: it was written before this version of Bios"
+/// about an order written thirty seconds earlier. A name that is not an order of this job now
+/// says so, and says which ones are.
+fn order_named(session: &Session, job: &Job, given: &str) -> Result<String, Failure> {
+    let given = given.trim().trim_end_matches('/');
+    let base = if job.folder == ROOT { ORDERS.to_string() } else { format!("{}/{ORDERS}", job.folder) };
+    let under = format!("{base}/{given}");
+    for tried in [given.to_string(), under] {
+        if session.project().input_file(&tried, "arrived.csv").map_err(|e| Failure(e.to_string()))?.is_some() {
+            return Ok(tried);
+        }
+    }
+    let known: Vec<String> = session
+        .project()
+        .folder_metas()
+        .map_err(|e| Failure(e.to_string()))?
+        .into_iter()
+        .filter(|(path, meta)| meta.kind == "order" && path.display().to_string().starts_with(&base))
+        .map(|(path, _)| path.display().to_string())
+        .collect();
+    fail(format!(
+        "{given:?} is not an order of {:?}. {}",
+        job.folder,
+        if known.is_empty() { "It has not been frozen into one yet.".to_string() } else { format!("Its orders: {}", known.join(", ")) }
+    ))
+}
+
 fn frozen_orders(session: &Session, job: &Job, listed: &[Listed]) -> Result<Vec<Value>, Failure> {
     let base = if job.folder == ROOT { ORDERS.to_string() } else { format!("{}/{ORDERS}", job.folder) };
     let mut out = Vec::new();
@@ -845,6 +1092,40 @@ fn diverged(session: &Session, listed: &[Listed], child: &Value) -> Option<Value
     }
 }
 
+/// Every method the table names, compiled once each.
+///
+/// A LINE'S OWN METHOD IS THE LINE'S. `add_build_line` has always written a `method` cell and has
+/// always said that a line naming one wins over the build's — and both planning and freezing then
+/// used the job's method for every row regardless. A table mixing Gibson and Golden Gate was
+/// worked out entirely as whichever method the first row happened to name, said nothing about it,
+/// and the order that came out was for a reaction nobody had asked for. Freezing was the worse
+/// half: it writes the children to disk as real plasmids, so the wrong method became a wrong
+/// PLASMID sitting in the project under the right name.
+///
+/// A folder carrying its own `method.rn` is still one method, because a method written into a
+/// folder IS that folder's; a row may not name its way out of it.
+fn methods_named(job: &Job, made: &[Resolved]) -> Result<HashMap<String, Method>, Failure> {
+    let mut methods: HashMap<String, Method> = HashMap::new();
+    if job.method_from == METHOD_FILE {
+        return Ok(methods);
+    }
+    for row in made {
+        let Some(name) = row.method.as_deref().filter(|n| *n != job.method.name) else { continue };
+        if methods.contains_key(name) {
+            continue;
+        }
+        let text = builtin_method(name)
+            .ok_or_else(|| Failure(format!("line {}: there is no method called {name:?}. list_methods names the ones there are.", row.line)))?;
+        methods.insert(name.to_string(), compile(name, text).map_err(|e| Failure(format!("{name}: {e}")))?);
+    }
+    Ok(methods)
+}
+
+/// The method one row is worked out by: the one its own cell names, else the build's.
+fn method_for<'a>(row: &Resolved, methods: &'a HashMap<String, Method>, job: &'a Job) -> &'a Method {
+    row.method.as_deref().and_then(|name| methods.get(name)).unwrap_or(&job.method)
+}
+
 fn resolve_all(job: &Job, listed: &[Listed], session: &Session) -> (Vec<Resolved>, Vec<Skipped>) {
     let mut made = Vec::new();
     let mut skipped = Vec::new();
@@ -862,6 +1143,8 @@ fn plan_job(session: &Session, args: &Args) -> Result<Value, Failure> {
     let (made, skipped) = resolve_all(&job, &listed, session);
     let only = args.strings("only");
 
+    let methods = methods_named(&job, &made)?;
+
     let mut planned: Vec<(&Resolved, Plan)> = Vec::new();
     let mut pieces_per_child: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for row in &made {
@@ -869,7 +1152,8 @@ fn plan_job(session: &Session, args: &Args) -> Result<Value, Failure> {
             continue;
         }
         let parent = session.project().read(&row.parent.id)?.construct;
-        let out = plan(&parent, &row.at, &row.inserts, &job.method);
+        let method = method_for(row, &methods, &job);
+        let out = plan(&parent, &row.at, &row.inserts, method);
         pieces_per_child.push((row.name.clone(), buyable(&out)));
         planned.push((row, out));
     }
@@ -987,6 +1271,9 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels) -> Value {
         "line": row.line,
         "name": row.name,
         "parent": row.parent.name,
+        // Which method actually made this one. On a table that mixes them, the job's own method
+        // is not the answer for every row.
+        "method": out.method,
         "planned": out.planned(),
         "length": out.child.as_ref().map(|c| c.sequence.len()),
         "oligos": out.oligos.len(),
@@ -1079,6 +1366,9 @@ fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
     let listed = session.project().list()?;
     let (made, skipped) = resolve_all(&job, &listed, session);
     let only = args.strings("only");
+    // THE SAME METHOD PER ROW AS `plan_job` USES. Freezing is where a wrong method stops being a
+    // wrong answer on screen and becomes a wrong plasmid written to disk under the right name.
+    let methods = methods_named(&job, &made)?;
 
     let mut planned: Vec<(&Resolved, Plan, Construct)> = Vec::new();
     for row in &made {
@@ -1086,7 +1376,7 @@ fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
             continue;
         }
         let parent = session.project().read(&row.parent.id)?.construct;
-        let out = plan(&parent, &row.at, &row.inserts, &job.method);
+        let out = plan(&parent, &row.at, &row.inserts, method_for(row, &methods, &job));
         if out.planned() {
             planned.push((row, out, parent));
         }

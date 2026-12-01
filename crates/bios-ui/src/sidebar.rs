@@ -3,8 +3,9 @@
 //! project's name on its own line, then its quick actions as rows (glyph and words). The place's
 //! own list (the project's folders and plasmids, or Verify's verifications) fills the rest.
 //!
-//! The places themselves are not rows here: they are one small group of icons at the head band's
-//! left end, right of the toggle ([`places`]).
+//! The places themselves are not rows here: they are one small group of icons on a line of their
+//! own under the window's buttons, over the way out ([`head`]) — and, while the sidebar is away
+//! and there is no such line, at the head band's left end, right of the toggle ([`places`]).
 //!
 //! A deliberate departure from the web app (Max, 2026-11-22 and 23), modelled on the Claude desktop
 //! app's sidebar: the web's separate places strip (`layout/PlaceStrip.tsx`, `layout/placeStrip.css`)
@@ -70,6 +71,8 @@ impl Place {
 /// What the head shows.
 pub struct Head<'a> {
     pub project: &'a str,
+    /// Which place the window is in, for the group on the line under the window's buttons.
+    pub place: Place,
     /// The quick actions under the project's name, top to bottom: a glyph and what it does.
     pub acts: &'a [(&'a [Node], &'a str)],
 }
@@ -81,6 +84,8 @@ pub enum Pressed {
     TogglePanel,
     /// "← Projects": leave for all projects.
     AllProjects,
+    /// One of the places on the line under the window's buttons: go there.
+    Go(Place),
     /// The quick action at this index of `Head::acts`.
     Act(usize),
 }
@@ -92,6 +97,11 @@ pub enum Pressed {
 /// it, so there is nothing to clear there and the 100pt would be an empty gutter down the left of
 /// every window.
 const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 100.0 } else { 16.0 };
+/// The places' own line, under the first row: the group and the air around it.
+const PLACES_H: f32 = 40.0;
+/// Where that group starts in the sidebar, so its first icon stands over the glyphs of the rows
+/// under it (a row insets 4, then 10 to its glyph's left edge, and a segment 3 to the icon's box).
+const PILL_X: f32 = 7.0;
 /// The "← Projects" row under the first row, a little apart from the name under it.
 const BACK_H: f32 = theme::SIDE_ROW + 4.0;
 /// The project's name line.
@@ -138,8 +148,19 @@ pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>) -> (f32, Option<Pres
         pressed = Some(Pressed::TogglePanel);
     }
 
+    // THE PLACES ON A LINE OF THEIR OWN (Max, 2026-11-29: "put the build edit verification on a
+    // separate line below, above projects"). Level with the traffic lights they had only the
+    // gap between the toggle and the sidebar's edge to stand in: on any ordinary width they
+    // reached past it into the tab strip, which pushed the first tab along and left the patch of
+    // band they hung over belonging to neither column.
+    let places_row = Rect::from_min_size(pos2(rect.left(), rect.top() + theme::HEAD_H), vec2(rect.width(), PLACES_H));
+    let pill_at = pos2(rect.left() + PILL_X, places_row.center().y - SMALL_GROUP_H / 2.0);
+    if let Some(place) = pill(ui, pill_at, head.place) {
+        pressed = Some(Pressed::Go(place));
+    }
+
     // The way out, a row like the rest: an arrow and "Projects" (Max, 2026-11-23).
-    let back_row = Rect::from_min_size(pos2(rect.left(), rect.top() + theme::HEAD_H), vec2(rect.width(), BACK_H));
+    let back_row = Rect::from_min_size(pos2(rect.left(), places_row.bottom()), vec2(rect.width(), BACK_H));
     let back = Rect::from_min_size(pos2(rect.left() + 4.0, back_row.top() + 1.0), vec2(rect.width() - 8.0, ROW - 2.0));
     let response = ui.interact(back, ui.scope_id().with("sidebar-project"), Sense::click());
     let hovered = response.hovered();
@@ -202,18 +223,26 @@ pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>) -> (f32, Option<Pres
     (top + 8.0, pressed)
 }
 
-/// The places as one small group of icons at the head band's LEFT end, just right of the panel
-/// toggle (Max, 2026-11-28: "the tabs should be up in the left with an icon like here in claude").
+/// The places as one small group of icons, top-left at `at`: icons alone, as the Claude app's
+/// are (Max, 2026-11-28: "the tabs should be up in the left with an icon like here in claude"),
+/// each saying its name and chord on hover.
 ///
 /// They were rows in the sidebar, under the project's name, and then words at the band's right
 /// end. A row says "a thing in this project", and a place is not that — it is which of Bios you
 /// are in, so it belongs with the window's own switches, which on a Mac are the traffic lights
-/// and the panel toggle at the top left. Icons alone, as the Claude app's are, each saying its
-/// name and chord on hover.
+/// and the panel toggle at the top left.
+fn pill(ui: &mut egui::Ui, at: Pos2, current: Place) -> Option<Place> {
+    let segments = place_segments(current);
+    let pressed = primitives::group_small_square(ui, at, &segments, Material::Ghost);
+    // The place you are in is where you are: pressing it again does nothing, as its row did.
+    pressed.and_then(|i| Place::ALL.get(i).copied()).filter(|place| *place != current)
+}
+
+/// The same group at the head band's left end, just right of the panel toggle, for a window whose
+/// sidebar is away: there is no line under the window's buttons then, and the switch that says
+/// which of Bios you are in cannot go away with the project's own column.
 ///
-/// Measured from the window's left edge `left` and the band's top `top`, so the group stands in
-/// the same spot whether the sidebar is shown or away: it switches the window, not the project,
-/// and a control that moved when the sidebar went away would be a different control.
+/// Measured from the window's left edge `left` and the band's top `top`.
 pub fn places(ui: &mut egui::Ui, left: f32, top: f32, nav_right: Option<f32>, current: Place) -> Option<Place> {
     let segments = place_segments(current);
     let width = primitives::group_small_square_width(ui, &segments);
@@ -226,9 +255,7 @@ pub fn places(ui: &mut egui::Ui, left: f32, top: f32, nav_right: Option<f32>, cu
     let painter = ui.painter();
     painter.rect_filled(Rect::from_min_max(behind.min, pos2(edge, behind.bottom())), 0.0, theme::RAIL_GROUND);
     painter.rect_filled(Rect::from_min_max(pos2(edge, behind.top()), behind.max), 0.0, theme::CANVAS);
-    let pressed = primitives::group_small_square(ui, at, &segments, Material::Ghost);
-    // The place you are in is where you are: pressing it again does nothing, as its row did.
-    pressed.and_then(|i| Place::ALL.get(i).copied()).filter(|place| *place != current)
+    pill(ui, at, current)
 }
 
 fn place_segments(current: Place) -> Vec<Segment<'static>> {
@@ -282,7 +309,7 @@ pub fn edge(ui: &mut egui::Ui, rect: Rect) -> Option<(f32, bool)> {
 mod tests {
     use egui::{Event, PointerButton, Pos2, Rect, pos2, vec2};
 
-    use super::{Head, PLACES_X, Place, Pressed, TOGGLE_X, head, places};
+    use super::{Head, PILL_X, PLACES_X, Place, Pressed, TOGGLE_X, head, places};
 
     /// Clicks at `at` over a few frames of the head in a 200-wide sidebar, and says what was pressed.
     fn click(at: Pos2) -> Vec<Pressed> {
@@ -294,8 +321,8 @@ mod tests {
             let input = egui::RawInput { events, screen_rect: Some(rect), ..egui::RawInput::default() };
             ctx.run_ui(input, |ui| {
                 let acts: [(&[crate::icon::Node], &str); 1] = [(crate::lucide::PLUS, "New")];
-                let (top, pressed) = head(ui, rect, &Head { project: "Reporter plasmids", acts: &acts });
-                assert!(top > 38.0 + 38.0 + 34.0 + 34.0, "the list starts under the quick actions");
+                let (top, pressed) = head(ui, rect, &Head { project: "Reporter plasmids", place: Place::Edit, acts: &acts });
+                assert!(top > 38.0 + 40.0 + 38.0 + 34.0 + 34.0, "the list starts under the quick actions");
                 out.extend(pressed);
             })
             .drop_without_applying_deltas();
@@ -316,9 +343,25 @@ mod tests {
 
     #[test]
     fn projects_leads_out_the_name_stands_alone_and_an_action_is_a_row() {
-        assert_eq!(click(pos2(150.0, 38.0 + 17.0)), [Pressed::AllProjects]);
-        assert!(click(pos2(30.0, 38.0 + 38.0 + 17.0)).is_empty());
-        assert_eq!(click(pos2(150.0, 38.0 + 38.0 + 34.0 + 17.0)), [Pressed::Act(0)]);
+        assert_eq!(click(pos2(150.0, 38.0 + 40.0 + 17.0)), [Pressed::AllProjects]);
+        assert!(click(pos2(30.0, 38.0 + 40.0 + 38.0 + 17.0)).is_empty());
+        assert_eq!(click(pos2(150.0, 38.0 + 40.0 + 38.0 + 34.0 + 17.0)), [Pressed::Act(0)]);
+    }
+
+    /// THE PLACES HAVE A LINE OF THEIR OWN, under the window's buttons and over the way out, and
+    /// what is under them has moved down by it. In the first row they stood in the gap between
+    /// the toggle and the sidebar's edge, which on any ordinary width is not wide enough for
+    /// them: they reached over the divider into the tabs.
+    #[test]
+    fn the_places_stand_on_their_own_line_under_the_window_s_buttons() {
+        // The second and third segments of the group, which starts PILL_X in and runs 24-wide
+        // segments 2 apart after 1 of border and 2 of padding, in the middle of the 40 high line.
+        let segment = |which: f32| pos2(PILL_X + 3.0 + which * 26.0 + 12.0, 38.0 + 20.0);
+        assert_eq!(click(segment(1.0)), [Pressed::Go(Place::Build)]);
+        assert_eq!(click(segment(2.0)), [Pressed::Go(Place::Verify)]);
+        // The place you are in does nothing, and the line is not the way out.
+        assert!(click(segment(0.0)).is_empty());
+        assert!(click(pos2(150.0, 38.0 + 20.0)).is_empty());
     }
 
     /// Presses at `at` over a few frames of the places in a head band 600 wide, and says where it

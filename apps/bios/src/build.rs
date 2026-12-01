@@ -165,6 +165,19 @@ pub struct Build {
     planning: Option<Receiver<Result<Value, String>>>,
     /// The child being looked at, by name.
     chosen: Option<String>,
+    /// ONE CHILD, WORKED OUT BECAUSE IT WAS PRESSED, before Run has worked out any of them.
+    ///
+    /// A build's column lists what it makes from the table's own first column, so the names are
+    /// there before anything has been computed — and a press on one used to do nothing at all,
+    /// which left the question a person has at that moment ("is this what I meant?") answerable
+    /// only by running the whole job and spending the wait. Planning ONE row is what pressing a
+    /// PARENT has always cost, and this holds the answer to it: a `plan_job` about a single child.
+    ///
+    /// It is deliberately NOT the job's plan. Nothing is tallied from it, nothing can be frozen
+    /// from it, and the page still says the job has not been run — because one row worked out is
+    /// not five hundred worked out, and a state word that said otherwise would be a lie about
+    /// what has been checked.
+    peek: Option<Value>,
     /// A freeze in flight, and where the last one landed.
     freezing: Option<Receiver<Result<Value, String>>>,
     frozen: Option<String>,
@@ -219,6 +232,7 @@ impl Default for Build {
             planned_for: None,
             planning: None,
             chosen: None,
+            peek: None,
             freezing: None,
             frozen: None,
             verifying: None,
@@ -357,6 +371,8 @@ impl Build {
         if !same {
             self.plan = None;
             self.planned_for = None;
+            self.peek = None;
+            self.chosen = None;
         }
     }
 
@@ -369,6 +385,8 @@ impl Build {
     /// and a plan worked out from the old one is marked stale rather than read as current.
     pub fn project_changed(&mut self) {
         self.job_page = None;
+        // One child worked out from the table as it was is not what the table says now.
+        self.peek = None;
     }
 
     /// What this build takes out of `plasmid`, for its map to wash: the stretch that leaves.
@@ -435,7 +453,7 @@ impl Build {
     /// guess from the name: one insert may go into three backbones, and the children are named
     /// after both.
     fn open_child(&mut self, session: &Session, ctx: &Ctx, child: &str) -> Vec<Request> {
-        let (Some(job), Some(plan)) = (self.job.clone(), self.plan.as_ref()) else {
+        let (Some(job), Some(plan)) = (self.job.clone(), self.looking()) else {
             return Vec::new();
         };
         let Some(parent) = plan["children"]
@@ -468,31 +486,113 @@ impl Build {
     /// lie over, which is the picture the web app's Build had and the one a person believes the
     /// plan by.
     pub(crate) fn choose_child(&mut self, session: &Session, ctx: &Ctx, name: &str) -> Vec<Request> {
-        // BEFORE RUN THERE IS NO PLAN TO DRAW. Cold on a job ordered a fortnight ago the column
-        // still lists what it makes, and those children are plasmids on disk by now — so pressing
-        // one opens the thing itself rather than lighting a row and doing nothing. A child that
-        // has neither been worked out nor written down is not anything yet, and says so by not
-        // taking the press.
-        if self.plan.is_none() {
+        // Pressing the one already open closes it, and takes its drawing off the parent with it:
+        // the list is what you step along. Asked first, so closing a child costs nothing.
+        if self.chosen.as_deref() == Some(name) {
             self.chosen = None;
-            return self.made(ctx, name).map(Request::Open).into_iter().collect();
-        }
-        let shut = self.chosen.as_deref() == Some(name);
-        self.chosen = (!shut).then(|| name.to_string());
-        if shut {
-            // Pressing the one already open closes it, and takes its drawing off the parent with
-            // it: the list is what you step along.
             self.opening_on = None;
             self.band_on = None;
             self.joins_on = None;
             return Vec::new();
         }
+        // THE PRESS IS WHAT WORKS IT OUT (Max, 2026-11-29: "i click and they are computed right
+        // there and i can see them, see do i agree"). A child whose job has not been run is a
+        // name from the table and nothing else, and it used to answer the press with nothing at
+        // all — so the one question worth asking before spending anything could only be answered
+        // by running the whole job first. One row is one method call, which is exactly what
+        // pressing a parent has always spent.
+        if self.plan.is_none() && !self.peek_child(session, name) {
+            // Nothing could be worked out for it: a line that will not read at all. A child
+            // already written down is still a plasmid on disk, so the press opens that instead.
+            self.chosen = None;
+            return self.made(ctx, name).map(Request::Open).into_iter().collect();
+        }
+        self.chosen = Some(name.to_string());
         self.open_child(session, ctx, name)
+    }
+
+    /// Works out the one child that was pressed, so there is something to draw before Run.
+    ///
+    /// `false` when the table's line for it would not read, which is the one case where there is
+    /// nothing to show: the page says why under the build's own table, and the press falls back
+    /// to whatever that name has already been written down as.
+    fn peek_child(&mut self, session: &Session, name: &str) -> bool {
+        let Some(job) = self.job.clone() else {
+            return false;
+        };
+        self.peek = None;
+        let Ok(planned) = session.execute("plan_job", &json!({ "job": job, "only": [name] })) else {
+            return false;
+        };
+        let found = planned["children"].as_array().is_some_and(|all| all.iter().any(|c| c["name"].as_str() == Some(name)));
+        if found {
+            self.peek = Some(planned);
+        }
+        found
+    }
+
+    /// The plan a child's picture is drawn from: the job's own once Run has worked every child
+    /// out, and before that whatever the press worked out for the one being looked at. The same
+    /// picture either way, which is the point — a view you could only get after running the lot
+    /// would be no use for deciding whether to.
+    fn looking(&self) -> Option<&Value> {
+        self.plan.as_ref().or(self.peek.as_ref())
     }
 
     /// The child being looked at, for the column to light its row.
     pub(crate) fn chosen_child(&self) -> Option<&str> {
         self.chosen.as_deref()
+    }
+
+    /// Whether RUN has worked this job out. One child worked out because it was pressed is not
+    /// that, and nothing that counts, tallies or freezes may read it as though it were — which is
+    /// an invariant with no screen of its own, so a test is the only thing that asks.
+    #[cfg(test)]
+    pub(crate) fn planned(&self) -> bool {
+        self.plan.is_some()
+    }
+
+    /// What is drawn on the parent standing beside the page: the stretch the opening takes out,
+    /// and how many bands of pieces stand over it. On screen this IS the picture; a test is the
+    /// only other thing that can ask whether it was built.
+    #[cfg(test)]
+    pub(crate) fn drawn_on_parent(&self) -> (Option<(i64, i64)>, usize) {
+        let leaves = self.opening_on.as_ref().and_then(|(_, leaves)| *leaves);
+        (leaves, self.band_on.as_ref().map_or(0, |(_, bands)| bands.len()))
+    }
+
+    /// The open job's page, read once and kept. `read_job` reads every parent the table names,
+    /// which on a job of a thousand lines is a thousand files, so it is not asked every frame. A
+    /// job whose page will not read is no longer open: there is nothing to draw for it.
+    pub(crate) fn read_page(&mut self, session: &Session) -> Result<(), String> {
+        let Some(job) = self.job.clone() else { return Ok(()) };
+        if self.job_page.is_some() {
+            return Ok(());
+        }
+        match session.execute("read_job", &json!({ "job": job })) {
+            Ok(page) => {
+                self.job_page = Some(page);
+                Ok(())
+            }
+            Err(e) => {
+                self.job = None;
+                Err(e.to_string())
+            }
+        }
+    }
+
+    /// The inserts named across the table, each one once, with how long it is. A method rather
+    /// than a line inside the page, so that what the list says can be asked for without drawing.
+    fn inserts_named(&self, ctx: &Ctx) -> Vec<job_panel::Named> {
+        let rows = self.job_page.as_ref().and_then(|p| p["makes"].as_array().cloned()).unwrap_or_default();
+        let first = |m: &Value| m["inserts"].as_array().and_then(|i| i.first()).and_then(|i| i["name"].as_str()).map(str::to_string);
+        named(&rows, ctx, first, false)
+    }
+
+    /// What the page's Inserts list reads, name and note, for a test that cannot see a screen.
+    #[cfg(test)]
+    pub(crate) fn insert_notes(&self, ctx: &Ctx) -> Vec<(String, String)> {
+        self.inserts_named(ctx).into_iter().map(|n| (n.name, n.note)).collect()
     }
 
     /// What the open job makes, for Build's own column: every child the table names, with how
@@ -505,7 +605,9 @@ impl Build {
         let Some(page) = self.job_page.as_ref() else {
             return Vec::new();
         };
-        let planned = self.plan.as_ref().map(|plan| children_of(plan, &|name: &str| self.made(ctx, name).is_some())).unwrap_or_default();
+        // A child worked out because it was pressed fills in its own row, and only its own: the
+        // rest stay quiet, because nothing has been worked out about them.
+        let planned = self.looking().map(|plan| children_of(plan, &|name: &str| self.made(ctx, name).is_some())).unwrap_or_default();
         page["makes"]
             .as_array()
             .into_iter()
@@ -1191,14 +1293,8 @@ impl Build {
         let Some(job) = self.job.clone() else {
             return Vec::new();
         };
-        if self.job_page.is_none() {
-            match session.execute("read_job", &json!({ "job": job })) {
-                Ok(page) => self.job_page = Some(page),
-                Err(e) => {
-                    self.job = None;
-                    return vec![Request::Say(e.to_string())];
-                }
-            }
+        if let Err(say) = self.read_page(session) {
+            return vec![Request::Say(say)];
         }
         let Some(page) = self.job_page.clone() else {
             return Vec::new();
@@ -1206,8 +1302,7 @@ impl Build {
 
         let makes = page["makes"].as_array().cloned().unwrap_or_default();
         let parents = named(&makes, ctx, |m| m["parent"].as_str().map(str::to_string), true);
-        let inserts =
-            named(&makes, ctx, |m| m["inserts"].as_array().and_then(|i| i.first()).and_then(|i| i["name"].as_str()).map(str::to_string), false);
+        let inserts = self.inserts_named(ctx);
         let openings = counted(&makes, |m| m["where"].as_str().map(str::to_string));
         let unread: Vec<job_panel::Unread> = page["skipped"]
             .as_array()
@@ -1237,8 +1332,9 @@ impl Build {
         // listing, not guessed from the job's state: an order frozen a fortnight ago is on disk
         // whatever this window has done since.
         let is_made = |name: &str| self.made(ctx, name).is_some();
+        let looking = self.looking().cloned();
         let chosen = self.chosen.as_deref().and_then(|name| {
-            plan.as_ref().and_then(|p| chosen_child(p, name)).map(|mut c| {
+            looking.as_ref().and_then(|p| chosen_child(p, name)).map(|mut c| {
                 c.made = is_made(&c.name);
                 c
             })
@@ -2065,7 +2161,7 @@ fn counted(rows: &[Value], pick: impl Fn(&Value) -> Option<String>) -> Vec<(Stri
 }
 
 /// The distinct parents or inserts across the rows, as rows to press. `by_lines` says what the
-/// note on the right is: how many lines name this parent, or how long this insert is.
+/// note on the right is: how many children this parent makes, or how long this insert is.
 ///
 /// A name is matched back to a plasmid in the project so that pressing it opens that plasmid.
 /// Bases written into the table itself match nothing, and are a row that does not open.
@@ -2075,14 +2171,31 @@ fn named(rows: &[Value], ctx: &Ctx, pick: impl Fn(&Value) -> Option<String>, by_
         .map(|(name, lines)| {
             let found = ctx.listing.iter().find(|l| l.name == name);
             let note = if by_lines {
-                if lines == 1 { "1 line".to_string() } else { format!("{lines} lines") }
+                // CHILDREN, NOT LINES. These are counted off the resolved children, and one line
+                // naming a list of inserts makes several of them.
+                if lines == 1 { "1 child".to_string() } else { format!("{lines} children") }
             } else {
-                found.map_or_else(|| format!("{} bp", name.len()), |l| format!("{} bp", l.length))
+                // BASES TYPED INTO THE TABLE ARE MEASURED, NOT COUNTED AS A NAME. The planner
+                // puts the length of every insert on the row; a long one is listed under a label
+                // ("40 bp"), and counting the letters of that label called it 5 bp.
+                let bp = found.map(|l| l.length).or_else(|| measured(rows, &name)).unwrap_or(name.len());
+                format!("{bp} bp")
             };
             let path = found.map(|l| crate::label(&l.path)).unwrap_or_default();
             job_panel::Named { name, path, note }
         })
         .collect()
+}
+
+/// How long an insert is, as the row that names it says. `read_job` measures every insert it
+/// resolved, which is the only place the length of bases written into the table is known.
+fn measured(rows: &[Value], name: &str) -> Option<usize> {
+    rows.iter()
+        .filter_map(|r| r["inserts"].as_array())
+        .flatten()
+        .find(|i| i["name"].as_str() == Some(name))
+        .and_then(|i| i["length"].as_u64())
+        .map(|bp| bp as usize)
 }
 
 fn read_design(value: &Value) -> Designed {

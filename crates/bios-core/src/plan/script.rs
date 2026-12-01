@@ -523,6 +523,24 @@ fn same(a: &str, b: &str) -> bool {
     !a.is_empty() && a.eq_ignore_ascii_case(b)
 }
 
+/// Whether the bases this end brings CAN be the stretch it shares with its neighbour.
+///
+/// `Carry::Seam` is new DNA "in neither neighbour" by its own definition — the two 5' tails of a
+/// divergent primer pair, each carrying its own half of a change — so two such ends ABUT. They
+/// never spell one stretch between them, however alike they read.
+///
+/// WHY THIS IS ASKED OF THE CARRY AND NOT OF THE STRING. Sharing used to be inferred from what
+/// had been written: an end whose bases were already at the tail of the product was taken for a
+/// copy of them. For a whole-plasmid mutagenesis that is a coincidence, not a copy — the change
+/// is split in half across the two tails, and a half that happened to begin with the same base
+/// as the other was trimmed away as a duplicate. The product came out short by half the change,
+/// with the right length for no change at all and the wrong sequence. The second engine caught
+/// the length and said so, which is why no such plasmid was ever reported as checked; what it
+/// could not do was make the plan right.
+fn may_share(end: &End) -> bool {
+    !matches!(end.carry, Carry::Seam { .. })
+}
+
 /// What a ring of pieces makes: the molecule, every bond the reaction has to form, and where each
 /// piece landed on it.
 ///
@@ -559,8 +577,10 @@ pub fn assemble(pieces: &[Piece]) -> Result<Assembled, String> {
 
     for (i, piece) in pieces.iter().enumerate() {
         let left = left_of(piece);
-        // The bases this end brings may already be written: that IS the shared junction.
-        let already = !left.is_empty() && out.len() >= left.len() && out.get(out.len() - left.len()..).is_some_and(|t| same(t, &left));
+        // The bases this end brings may already be written: that IS the shared junction — but
+        // only where both ends are the kind that CAN share one (`may_share`).
+        let shares = may_share(&piece.left) && i > 0 && pieces.get(i - 1).is_some_and(|p| may_share(&p.right));
+        let already = shares && !left.is_empty() && out.len() >= left.len() && out.get(out.len() - left.len()..).is_some_and(|t| same(t, &left));
         if !already {
             out.push_str(&left);
         }
@@ -580,7 +600,12 @@ pub fn assemble(pieces: &[Piece]) -> Result<Assembled, String> {
 
     // Closing the ring is the same join, between the last piece's right end and the first's left.
     let (last, first) = (right_of(&pieces[n - 1]), left_of(&pieces[0]));
-    let closing = if same(&last, &first) {
+    // ON A RING OF ONE THESE ARE THE TWO ENDS OF THE SAME PIECE, which is exactly where a carry
+    // of new DNA must not be mistaken for a shared stretch.
+    let could = may_share(&pieces[n - 1].right) && may_share(&pieces[0].left);
+    let closing = if !could {
+        String::new()
+    } else if same(&last, &first) {
         last.clone()
     } else if !last.is_empty() && out.starts_with(last.as_str()) && out.ends_with(last.as_str()) {
         // The far arm was a copy of what the ring already begins with.

@@ -1217,7 +1217,7 @@ impl App {
                 (bios_ui::lucide::FOLDER_PLUS, "New folder"),
             ],
         };
-        let (body_top, pressed) = sidebar::head(ui, rect, &sidebar::Head { project: &project, acts: &acts });
+        let (body_top, pressed) = sidebar::head(ui, rect, &sidebar::Head { project: &project, place: self.place, acts: &acts });
         let body = Rect::from_min_max(egui::pos2(rect.left(), body_top), rect.max);
         let mut chosen = Vec::new();
         if self.place == Place::Verify {
@@ -1248,6 +1248,7 @@ impl App {
         match pressed {
             Some(sidebar::Pressed::TogglePanel) => self.command(menus::TOGGLE_PANEL),
             Some(sidebar::Pressed::AllProjects) => self.leave_project(),
+            Some(sidebar::Pressed::Go(place)) => self.go_to_place(place),
             Some(sidebar::Pressed::Act(i)) => match (self.place, i) {
                 (Place::Verify, _) => self.verify.screen = verify::Screen::Front,
                 (Place::Build, _) => self.nav_chose(session_nav::Chosen::NewBuild),
@@ -2269,9 +2270,13 @@ impl App {
             frame.set_traffic_lights_position(ui.ctx(), egui::Rangef::new(full.top(), full.top() + theme::HEAD_H), 19.0);
         }
         // The tabs start clear of the window's own switches at the band's left end: the traffic
-        // lights, the toggle and the places. They only reach that far with the sidebar away, or
-        // dragged narrower than the switches standing in its head.
-        let lead = columns.tabs.filter(|_| has_project).map_or(0.0, |t| (full.left() + sidebar::places_end(ui) + 8.0 - t.left()).max(0.0));
+        // lights and the toggle, and the places as well while the sidebar is away and they stand
+        // in the band beside it. With the sidebar shown they are a line lower, in its head, and
+        // the band's left end ends with the toggle — which is the whole width of the group given
+        // back to the tabs. They only reach that far with the sidebar away, or dragged narrower
+        // than the switches standing in its head.
+        let switches = if columns.nav.is_some() { sidebar::TOGGLE_END } else { sidebar::places_end(ui) };
+        let lead = columns.tabs.filter(|_| has_project).map_or(0.0, |t| (full.left() + switches + 8.0 - t.left()).max(0.0));
 
         match (has_project, self.place) {
             (true, _) if self.work_hidden => {
@@ -2300,9 +2305,13 @@ impl App {
             // Put away, the sidebar's toggle stays where it was, at the tab strip's left end.
             self.command(menus::TOGGLE_PANEL);
         }
-        // After the sidebar, whose head they stand in, so a press on them lands on them and not
-        // on whatever was drawn underneath.
-        if has_project && let Some(place) = sidebar::places(ui, full.left(), full.top(), columns.nav.map(|nav| nav.right()), self.place) {
+        // With the sidebar away the places have no line of their own to stand on, so they keep
+        // their old spot in the band beside the toggle. Drawn after the sidebar, whose head they
+        // would stand in, so a press lands on them and not on whatever was drawn underneath.
+        if has_project
+            && columns.nav.is_none()
+            && let Some(place) = sidebar::places(ui, full.left(), full.top(), None, self.place)
+        {
             self.go_to_place(place);
         }
         // The sidebar runs from the window's left edge now, so the projects rail starts under the
@@ -2503,16 +2512,20 @@ impl App {
         for choice in chosen {
             match choice {
                 bios_ui::build_nav::NavChosen::Build(folder) => self.show_build(&folder),
-                bios_ui::build_nav::NavChosen::Child { folder, name } => {
-                    self.show_build(&folder);
-                    let Some(session) = self.session.as_ref() else { continue };
-                    let root = session.project().root().to_path_buf();
-                    let ctx = build::Ctx { backbone: None, plasmid: None, at: None, listing: &self.listing, folders: &self.folders, root: &root };
-                    let requests = self.build.choose_child(session, &ctx, &name);
-                    self.build_requests(requests);
-                }
+                bios_ui::build_nav::NavChosen::Child { folder, name } => self.chose_child(&folder, &name),
             }
         }
+    }
+
+    /// Looks at one of the things a build makes: the row in the column and the picture on the
+    /// page are the same press, and before Run it is the press that works that child out.
+    fn chose_child(&mut self, folder: &str, name: &str) {
+        self.show_build(folder);
+        let Some(session) = self.session.as_ref() else { return };
+        let root = session.project().root().to_path_buf();
+        let ctx = build::Ctx { backbone: None, plasmid: None, at: None, listing: &self.listing, folders: &self.folders, root: &root };
+        let requests = self.build.choose_child(session, &ctx, name);
+        self.build_requests(requests);
     }
 
     /// Opens a build's page: a job's table, or one of the console's build folders.
@@ -2605,6 +2618,7 @@ bios [<project folder or sequence file>] [--open <plasmid>] [--select <from>..<t
   --build-after    with --build-compute: draw what the design makes, not the backbone
   --build-folder   with --place build: open this build folder's page
   --build-job      with --place build: open this job folder's page
+  --build-child    with --build-job: press one of the things it makes, by name
   --settings start with Settings open at appearance, keyboard or about
   --go-to    start with the ⌘P palette open, this typed in it
   --docs     start with the documentation open at this page (what-bios-is, feature, …) or its contents
@@ -2638,6 +2652,7 @@ struct BuildStart {
     after: bool,
     folder: Option<String>,
     job: Option<String>,
+    child: Option<String>,
 }
 
 /// The Build place as a picture can reach it: what to put in, whether to design it, which half of
@@ -2664,6 +2679,11 @@ fn start_build(app: &mut App, start: BuildStart) {
     }
     if let Some(job) = start.job {
         app.build.show_job(&job);
+        // Pressing one of the things it makes, which before Run is also what works that child
+        // out. The job has to be open first, so this comes after it and not with the flags.
+        if let Some(child) = start.child {
+            app.chose_child(&job, &child);
+        }
     }
 }
 
@@ -2781,6 +2801,7 @@ fn main() -> eframe::Result {
     let (mut app_menu, mut acts, mut layers) = (false, false, Vec::new());
     let (mut place, mut build_inserts, mut build_folder, mut build_compute) = (None, None, None, false);
     let mut build_job: Option<String> = None;
+    let mut build_child: Option<String> = None;
     let (mut build_fill, mut build_after) = (false, false);
     let mut build_file = None;
     let (mut binder, mut hover) = (None, None);
@@ -2834,6 +2855,7 @@ fn main() -> eframe::Result {
             "--build-inserts" => build_inserts = args.next(),
             "--build-folder" => build_folder = args.next(),
             "--build-job" => build_job = args.next(),
+            "--build-child" => build_child = args.next(),
             "--build-compute" => build_compute = true,
             "--build-file" => build_file = args.next(),
             "--build-fill" => build_fill = true,
@@ -2947,6 +2969,7 @@ fn main() -> eframe::Result {
             after: build_after,
             folder: build_folder,
             job: build_job,
+            child: build_child,
         },
     );
     if let Some(range) = binder {

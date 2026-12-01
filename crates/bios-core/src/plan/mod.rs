@@ -214,8 +214,13 @@ pub fn plan(parent: &Construct, at: &Where, inserts: &[Insert], method: &Method)
         }
     };
 
+    // THE JOINS ARE PART OF THE CHILD, not just part of the picture of it. Worked out here, where
+    // the seams are, so that every child carries them wherever it is made - planned, frozen, or
+    // saved by a command - and the plasmid can still say how it was built once the plan is gone.
+    let joins = features::overlaps(&proposal.pieces, &seams, sequence.len());
     let reactions = reactions_of(&proposal, seams);
-    let (features, delta) = features::carried(parent, &proposal.pieces, &sequence);
+    let (mut features, delta) = features::carried(parent, &proposal.pieces, &sequence);
+    features.extend(joins);
     let child = Child { sequence, circular: true, features, delta };
     let mut out = Plan {
         method: method.name.clone(),

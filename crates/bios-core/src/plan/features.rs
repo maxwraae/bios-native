@@ -24,7 +24,7 @@
 
 use crate::edits::{FeatureDelta, TruncatedFeature};
 use crate::model::{Construct, Feature, Segment, Strand};
-use crate::plan::kernel::Piece;
+use crate::plan::kernel::{Carry, End, Piece, Seam, Side};
 
 /// A piece's own bases, found on the parent and found on the product.
 struct Placement {
@@ -185,4 +185,65 @@ fn named(name: &str, at: usize, span: usize, clen: usize) -> Feature {
         location_operator: None,
         location_unsupported: None,
     }
+}
+
+/// THE OVERLAPS, WRITTEN ONTO THE CHILD.
+///
+/// A junction is neither something the child inherited nor a piece of new DNA. It is the stretch
+/// two pieces SHARE, and it is the method itself: the thing a reader has to look at to believe
+/// the assembly. The Build place draws it from the plan, which is no use a fortnight later, when
+/// what is in front of somebody is the plasmid. So the child carries its own joins, and they go
+/// out through GenBank to whatever tool opens the file next.
+///
+/// Not directional, because an overlap is double-stranded and belongs to both pieces; the note
+/// says the one thing a position cannot, which is how warm it was solved to.
+///
+/// A BLUNT JOIN IS LEFT OUT. Nothing is read there at all, so there is no stretch to annotate,
+/// and a feature of no bases would say two pieces meet where they merely touch.
+///
+/// AND IT IS CALLED WHAT IT IS. A stretch the two pieces SHARE is an overlap; new DNA where two
+/// ends abut — the halves of a change riding on a divergent primer pair — is a junction, and
+/// calling that an overlap would say the pieces have a stretch in common when what they have is a
+/// bond. Which it is comes from the end's own `Carry`, never from how the bases read.
+pub fn overlaps(pieces: &[Piece], seams: &[Seam], clen: usize) -> Vec<Feature> {
+    if clen == 0 {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for seam in seams {
+        let reads = seam.reads.chars().count();
+        if reads == 0 {
+            continue;
+        }
+        let shared = upstream(pieces, seam).is_none_or(|end| !matches!(end.carry, Carry::Seam { .. }));
+        let start = seam.child_start.rem_euclid(clen as i64) as usize;
+        let mut made = named(if shared { "overlap" } else { "junction" }, start, reads, clen);
+        made.notes = vec![("note".to_string(), vec![note_of(seam, reads, shared)])];
+        out.push(made);
+    }
+    out
+}
+
+/// The end this junction is made at, on the piece that runs into it.
+fn upstream<'a>(pieces: &'a [Piece], seam: &Seam) -> Option<&'a End> {
+    let (which, side) = seam.from;
+    pieces.get(which).map(|piece| match side {
+        Side::Left => &piece.left,
+        Side::Right => &piece.right,
+    })
+}
+
+/// What a join says about itself in one line: how much of it there is, how warm it melts, and —
+/// only where the stretch is long enough for the question to mean anything — whether those bases
+/// turn up anywhere else on the plasmid they have just made.
+fn note_of(seam: &Seam, reads: usize, shared: bool) -> String {
+    let what = if shared { "shared where two pieces join" } else { "of new DNA where two pieces meet" };
+    let mut said = format!("{reads} bp {what}");
+    if let Some(tm) = seam.tm {
+        said.push_str(&format!(", Tm {tm:.1} \u{b0}C"));
+    }
+    if seam.unambiguous() == Some(false) {
+        said.push_str("; these bases are found elsewhere on this plasmid too");
+    }
+    said
 }

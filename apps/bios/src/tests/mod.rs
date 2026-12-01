@@ -2,6 +2,7 @@
 //! project, run against real project folders in temporary directories.
 
 mod ask;
+mod build;
 mod card;
 mod edit;
 mod editors;

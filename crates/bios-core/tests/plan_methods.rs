@@ -183,6 +183,30 @@ fn q5_is_a_ring_of_one_and_rebuilds() {
     assert!(on_circle(&product, &ins.bases), "the change reads in the order it was given");
 }
 
+/// A WHOLE-PLASMID CHANGE IS NOT AN OVERLAP, so its two halves must never be merged into one.
+///
+/// Q5 splits the change across the two 5' tails of a divergent primer pair — `Carry::Seam`, which
+/// is new DNA "in neither neighbour". Whether two ends shared a stretch used to be inferred from
+/// the string that had been written instead of from what the ends declare, so a tail that merely
+/// BEGAN with the same bases as the other was trimmed away as a copy of it: a change of six Gs
+/// came back as three. The product was then exactly the length of the parent with no change in
+/// it, and the wrong sequence — the mistake this method's own comments call the easiest to make
+/// in whole-plasmid mutagenesis and the hardest to see.
+///
+/// It held for a random nine bases, which is why it went unseen, and failed for every homopolymer,
+/// repeat and codon swap — which is most of what anybody actually orders.
+#[test]
+fn q5_keeps_both_halves_of_a_change_whose_two_tails_read_alike() {
+    let parent = clean_parent();
+    for bases in ["GG", "GGT", "GGGGGG", "GCTGCT", "AAAAAAAAAA", "ATATATATAT"] {
+        let ins = Insert { name: "swap".to_string(), bases: bases.to_string() };
+        let out = run(&method("q5.rn", Q5), &parent, &Where::After(1200), std::slice::from_ref(&ins)).expect("plans");
+        let product = rebuilds(&out, "q5");
+        assert_eq!(product.len(), parent.sequence.len() + bases.len(), "{bases:?} came back short of its own change");
+        assert!(on_circle(&product, bases), "{bases:?} reads on the product it was put into");
+    }
+}
+
 #[test]
 fn q5_refuses_a_change_too_big_for_a_primer_tail_and_names_the_way_round_it() {
     let out = run(&method("q5.rn", Q5), &clean_parent(), &Where::After(1200), &[insert("cassette", 400, 9)]).expect_err("refused");

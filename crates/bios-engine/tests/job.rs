@@ -896,3 +896,216 @@ fn the_bench_sheet_says_what_goes_in_the_tube_and_not_what_was_bought() {
     assert!(sheet.contains("cut from cuttable"), "{sheet}");
     assert!(sheet.contains("amplified off backbone with "), "{sheet}");
 }
+
+/// A PANEL OF HUNDREDS IS NOT WRITTEN ONE COMMAND AT A TIME. `add_build_line` rewrites the whole
+/// table per call and leaves the plan stale per call, so five hundred swaps was five hundred round
+/// trips and five hundred stale pages. The list goes in at once — and for the same reason one line
+/// is read before it is written, all of it or none of it does.
+#[test]
+fn a_panel_of_lines_goes_in_at_once_or_not_at_all() {
+    let (_dir, s) = session();
+    s.execute("create_build", &json!({ "folder": "swaps", "parent": "parents/backbone", "where": "1200|1201" })).unwrap();
+
+    let added = s
+        .execute(
+            "add_build_lines",
+            &json!({ "job": "swaps", "lines": [
+                { "insert": "inserts/short" },
+                { "insert": "inserts/middling", "where": "2400|2401" },
+                { "insert": "ACGTACGTACGTACGTACGT", "name": "twenty bases" },
+            ]}),
+        )
+        .unwrap();
+    assert_eq!(added["added"], 3);
+    assert_eq!(added["makes"], 3);
+
+    let page = s.execute("read_job", &json!({ "job": "swaps" })).unwrap();
+    assert_eq!(page["lines"], 3);
+    let makes = page["makes"].as_array().unwrap().clone();
+    // Each line kept what it was given, and took the build's own opening where it said nothing.
+    let at = |name: &str| makes.iter().find(|m| m["name"] == name).unwrap()["where"].as_str().unwrap().to_string();
+    assert_eq!(at("short-into-backbone"), "1200|1201");
+    assert_eq!(at("middling-into-backbone"), "2400|2401");
+    assert_eq!(at("twenty bases"), "1200|1201");
+
+    // ONE BAD LINE AMONG GOOD ONES WRITES NOTHING. Half a panel in the table is worse than none:
+    // the names look complete, and the ones that are missing are the ones nobody notices.
+    let refused = s
+        .execute(
+            "add_build_lines",
+            &json!({ "job": "swaps", "lines": [
+                { "insert": "inserts/long" },
+                { "insert": "inserts/nope" },
+            ]}),
+        )
+        .map_err(|e| e.to_string())
+        .expect_err("a line that will not read refuses the lot");
+    assert!(refused.contains("no insert called"), "{refused}");
+    assert!(refused.contains("line 2 of 2"), "{refused}");
+    assert_eq!(s.execute("read_job", &json!({ "job": "swaps" })).unwrap()["lines"], 3, "nothing was written");
+
+    let out = s.execute("plan_job", &json!({ "job": "swaps" })).unwrap();
+    assert_eq!(out["children"].as_array().unwrap().len(), 3);
+}
+
+/// AN INSERT CELL NAMING A LIST FANS THE LINE OUT, as a parent cell already did. A panel of
+/// variants is then one line per PANEL rather than one line per variant, and a pattern on both
+/// sides makes one line the whole cross product.
+#[test]
+fn an_insert_naming_a_folder_fans_the_line_out() {
+    let (_dir, s) = session();
+    s.execute("create_build", &json!({ "folder": "panel", "parent": "parents/backbone", "where": "1200|1201" })).unwrap();
+    let added = s.execute("add_build_lines", &json!({ "job": "panel", "lines": [{ "insert": "inserts/*" }] })).unwrap();
+
+    // One line, and a child per insert in that folder — each named after the one that went in.
+    assert_eq!(added["added"], 1);
+    assert_eq!(added["makes"], 3);
+    let page = s.execute("read_job", &json!({ "job": "panel" })).unwrap();
+    assert_eq!(page["lines"], 1);
+    let mut names: Vec<&str> = page["makes"].as_array().unwrap().iter().filter_map(|m| m["name"].as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["backbone_inserts_long", "backbone_inserts_middling", "backbone_inserts_short"]);
+    let out = s.execute("plan_job", &json!({ "job": "panel" })).unwrap();
+    assert_eq!(out["children"].as_array().unwrap().len(), 3);
+    assert!(out["children"].as_array().unwrap().iter().all(|c| c["checked"] == json!(true)), "{out:#?}");
+
+    // TWO LISTS IN ONE CELL MEAN TWO THINGS — the cross product, or a zip of the two — so the
+    // line is refused rather than made to pick one.
+    write_table(&s, "name,parent,where,insert,method\n*,parents/backbone,1200|1201,inserts/*+inserts/*,gibson\n");
+    let both = s.execute("read_job", &json!({ "job": "." })).unwrap();
+    let why = both["skipped"][0]["why"].as_str().unwrap_or_default();
+    assert!(why.contains("names 2 lists of inserts"), "{both:#?}");
+}
+
+/// A LINE'S OWN METHOD IS THE LINE'S, which is what `add_build_line` has always promised of its
+/// `method` cell. Planning used the job's method for every row regardless, so a table mixing two
+/// methods was planned entirely as whichever the FIRST row named, said nothing about it, and the
+/// order that came out was for a reaction nobody asked for: a wrong order, silently.
+#[test]
+fn a_line_is_planned_by_the_method_its_own_cell_names() {
+    let (_dir, s) = session();
+    s.execute("create_plasmid", &json!({ "name": "ring", "sequence": dna(4200, 41), "circular": true, "folder": "parents" })).unwrap();
+    // One table, two methods: a Gibson that buys a fragment, and a Q5 that buys only primers.
+    write_table(
+        &s,
+        "name,parent,where,insert,method\n\
+         by-gibson,parents/ring,1000|1001,inserts/long,gibson\n\
+         by-q5,parents/ring,2000..2000,ACGT,q5\n",
+    );
+
+    let out = s.execute("plan_job", &json!({ "job": "." })).unwrap();
+    let children = out["children"].as_array().unwrap();
+    let of = |name: &str| children.iter().find(|c| c["name"] == name).unwrap().clone();
+    assert_eq!(of("by-gibson")["method"], "gibson");
+    assert_eq!(of("by-q5")["method"], "q5", "the second line is NOT planned as the first one's method");
+
+    // And the difference is what you BUY: the Gibson has a fragment made for it, the Q5 carries
+    // its change on the primers and has nothing synthesised at all. Both amplify, so the oligo
+    // count alone would not have told them apart.
+    assert_eq!(of("by-gibson")["pieces"], 1, "a fragment is made for the Gibson");
+    assert_eq!(of("by-q5")["pieces"], 0, "nothing is made for the Q5");
+    assert!(out["to_order"].as_array().unwrap().iter().any(|o| o["kind"] == "fragment"), "{out:#?}");
+    assert!(children.iter().all(|c| c["checked"] == json!(true)), "{out:#?}");
+
+    // AND FREEZING USES THE SAME METHOD PER ROW, which is the half that matters: it writes the
+    // children to disk as real plasmids, so a row planned by the wrong method becomes a wrong
+    // PLASMID sitting in the project under the right name. A Q5 ring of one has ONE junction, of
+    // its own change; the Gibson this row would have been frozen as has two arms of about 30 bp.
+    let frozen = s.execute("freeze_job", &json!({ "job": ".", "label": "mixed" })).unwrap();
+    let made_q5 = frozen["plasmids"].as_array().unwrap().iter().find(|p| p["name"] == "by-q5").unwrap()["plasmid"].as_str().unwrap().to_string();
+    let read = s.execute("read_plasmid", &json!({ "plasmid": made_q5, "genbank": false })).unwrap();
+    let joins: Vec<&Value> = read["features"].as_array().unwrap().iter().filter(|f| f["name"] == "junction" || f["name"] == "overlap").collect();
+    assert_eq!(joins.len(), 1, "a ring of one has one join, not a Gibson's two: {:#?}", read["features"]);
+    assert_eq!(joins[0]["name"], "junction", "its ends abut, they do not share a stretch");
+    assert_eq!(read["length"], 4203, "one base left and four went in");
+
+    // A cell naming a method that is not there is refused by name, not planned as something else.
+    write_table(&s, "name,parent,where,insert,method\none,parents/ring,1000|1001,inserts/long,nosuch\n");
+    let refused = s.execute("plan_job", &json!({ "job": "." })).map_err(|e| e.to_string()).expect_err("no such method");
+    assert!(refused.contains("no such method"), "{refused}");
+}
+
+/// A SINGLE SWAP IS A LINE. One base to three is a point change or a codon, which is the
+/// commonest thing anybody makes — and it could not be written down: a cell of fewer than four
+/// bases was looked up as a plasmid and refused for not being one, so "these five hundred swaps"
+/// was a library Bios had no way to say. Q5 is the method for it: the change rides on the
+/// primers' tails and nothing is bought but two oligos.
+#[test]
+fn a_swap_of_a_few_bases_is_written_into_the_table_as_those_bases() {
+    let (_dir, s) = session();
+    s.execute("create_plasmid", &json!({ "name": "ring", "sequence": dna(4200, 31), "circular": true, "folder": "parents" })).unwrap();
+    s.execute("create_build", &json!({ "folder": "swaps", "method": "q5", "parent": "parents/ring", "where": "1000..1000" })).unwrap();
+
+    // Three swaps at three places, each carrying its own bases: a one-base substitution, a codon,
+    // and a two-base change. This is the shape a library of hundreds has.
+    s.execute(
+        "add_build_lines",
+        &json!({ "job": "swaps", "lines": [
+            { "insert": "A", "name": "1000A" },
+            { "insert": "GGT", "where": "2000..2002", "name": "2000GGT" },
+            { "insert": "CA", "where": "3000..3001", "name": "3000CA" },
+        ]}),
+    )
+    .unwrap();
+
+    let out = s.execute("plan_job", &json!({ "job": "swaps" })).unwrap();
+    let children = out["children"].as_array().unwrap();
+    assert_eq!(children.len(), 3);
+    assert!(children.iter().all(|c| c["checked"] == json!(true)), "{out:#?}");
+    // The one-base swap leaves the ring the length it was; the codon is one base longer than the
+    // three it replaced is not — it replaces three with three.
+    let bp = |name: &str| children.iter().find(|c| c["name"] == name).unwrap()["length"].as_u64().unwrap();
+    assert_eq!(bp("1000A"), 4200);
+    assert_eq!(bp("2000GGT"), 4200);
+    assert_eq!(bp("3000CA"), 4200);
+
+    // Nothing is bought but oligos, which is the whole reason to pick this method: two per swap.
+    let kinds: Vec<&str> = out["to_order"].as_array().unwrap().iter().filter_map(|o| o["kind"].as_str()).collect();
+    assert_eq!(kinds.len(), 6, "two primers for each of the three swaps: {kinds:?}");
+    assert!(kinds.iter().all(|k| k.contains("oligo")), "{kinds:?}");
+
+    // AND THE BASES ARE WHAT THE INSERT IS CALLED. A swap is read as `GGT` by the person who
+    // typed it, on the list beside the table and on the order form; "3 bp" is a label that hides
+    // the one thing about a point mutation worth seeing, and the length is on the row anyway.
+    let page = s.execute("read_job", &json!({ "job": "swaps" })).unwrap();
+    let insert = |name: &str| page["makes"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap()["inserts"][0].clone();
+    assert_eq!(insert("1000A"), json!({ "name": "A", "length": 1 }));
+    assert_eq!(insert("2000GGT"), json!({ "name": "GGT", "length": 3 }));
+    assert_eq!(insert("3000CA"), json!({ "name": "CA", "length": 2 }));
+
+    // AND A NAME THAT IS NOT DNA IS STILL A MISSING INSERT, not silently taken for bases.
+    let refused = s
+        .execute("add_build_lines", &json!({ "job": "swaps", "lines": [{ "insert": "nope", "name": "x" }] }))
+        .map_err(|e| e.to_string())
+        .expect_err("a name that is not DNA and not a plasmid");
+    assert!(refused.contains("no insert called"), "{refused}");
+}
+
+/// THE OVERLAPS ARE PART OF THE PLASMID, not just part of the picture of it (Max, 2026-11-29:
+/// "when we compute they are saved as actual final plasmids now showing the overlap"). The Build
+/// place draws each junction from the plan, and the plan is gone by the time the DNA arrives — so
+/// a child believable only on that screen could not be checked against anything afterwards.
+#[test]
+fn a_frozen_child_carries_the_overlaps_it_was_joined_by() {
+    let (_dir, s) = session();
+    write_table(
+        &s,
+        "name,parent,where,insert,method\n\
+         one,parents/backbone,1200|1201,inserts/middling,gibson\n",
+    );
+    let frozen = s.execute("freeze_job", &json!({ "job": ".", "label": "overlaps" })).unwrap();
+    let made = frozen["plasmids"][0]["plasmid"].as_str().unwrap().to_string();
+
+    let read = s.execute("read_plasmid", &json!({ "plasmid": made })).unwrap();
+    let joins: Vec<&Value> = read["features"].as_array().unwrap().iter().filter(|f| f["name"] == "overlap").collect();
+    // A Gibson of one insert into one opening is a ring of two pieces, so two joins.
+    assert_eq!(joins.len(), 2, "{:#?}", read["features"]);
+    for join in &joins {
+        let shown = join.to_string();
+        assert!(shown.contains("shared where two pieces join"), "{shown}");
+        assert!(shown.contains("Tm"), "a junction says how warm it melts: {shown}");
+    }
+
+    // AND THEY GO OUT THROUGH GENBANK, so the next tool to open the file sees them too.
+    assert!(read["genbank"].as_str().unwrap().contains("overlap"), "{}", read["genbank"]);
+}
