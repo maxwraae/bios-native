@@ -133,3 +133,13 @@ fn the_update_commands_need_no_project_and_only_the_install_counts_as_a_change()
     assert!(bios_engine::command("read_plasmid").unwrap().needs_project());
     assert_eq!((check.effect, update.effect), (Effect::Read, Effect::Write));
 }
+
+#[test]
+fn the_update_tools_say_they_are_what_updating_bios_means() {
+    // An agent finds a tool by what its description says. Asked "can we update the bios app",
+    // one searched its tools, found nothing that named the request, and went to the files on disk.
+    let check = bios_engine::command("check_for_update").unwrap().description;
+    assert!(check.starts_with("Is the Bios app up to date?") && check.contains("asks to update Bios"), "{check}");
+    let update = bios_engine::command("update_bios").unwrap().description;
+    assert!(update.starts_with("Update the Bios app:"), "{update}");
+}

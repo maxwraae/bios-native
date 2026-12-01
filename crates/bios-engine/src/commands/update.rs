@@ -13,14 +13,14 @@ use crate::{Args, CommandSpec, Effect, Failure, Run, Session};
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "check_for_update",
-        description: "Whether a newer version of Bios has been published: the version running now, the newest release, whether it is newer, and its release notes. It changes nothing. Install it with update_bios once the person agrees.",
+        description: "Is the Bios app up to date? Use this when the person asks to update Bios, to check for updates, or which version they have. Whether a newer version of Bios has been published: the version running now, the newest release, whether it is newer, and its release notes. It changes nothing. Install it with update_bios once the person agrees.",
         params: &[],
         effect: Effect::Read,
         run: Run::Call(check_for_update),
     },
     CommandSpec {
         name: "update_bios",
-        description: "Download the newest release of Bios, check it and install it in place of this copy; an open Bios window closes and opens again on the new version. Ask the person first. Afterwards this MCP connection still runs the old version: tell the person to reconnect Bios's MCP server (in Claude Code: /mcp, then reconnect bios) to get the new version's tools.",
+        description: "Update the Bios app: download the newest release of Bios, check it and install it in place of this copy; an open Bios window closes and opens again on the new version. Ask the person first. Afterwards this MCP connection still runs the old version: tell the person to reconnect Bios's MCP server (in Claude Code: /mcp, then reconnect bios) to get the new version's tools.",
         params: &[],
         effect: Effect::Write,
         run: Run::Call(update_bios),
