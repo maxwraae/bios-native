@@ -339,3 +339,60 @@ fn saving_the_clone_keeps_it_as_a_new_plasmid() {
     assert_eq!(entries[0]["command"], "save_restriction_clone");
     assert!(entries[0]["summary"].as_str().unwrap().contains("cloned into pUC19"), "{:?}", entries[0]);
 }
+
+/// BOTH ARCS, BECAUSE A PAIR OF CUTS DOES NOT SAY WHICH SIDE YOU MEANT.
+///
+/// EcoRI cuts pUC19 after base 396 and HindIII after 447, so the pair means either "take out the
+/// 51 bp polylinker between them" or "take out the other 2635 bp", which is the whole plasmid
+/// bar the polylinker. Nothing in the pair itself says which, and on a real vector one of the
+/// two carries the origin and the marker — so the command gives both and says what each costs.
+#[test]
+fn an_opening_offers_both_arcs_a_pair_of_cuts_defines() {
+    let (_dir, s) = lab();
+    let out = s.execute("find_openings", &json!({ "plasmid": "pUC19", "enzymes": ["EcoRI", "HindIII"] })).unwrap();
+
+    assert_eq!(out["plasmid"], "pUC19");
+    assert_eq!(out["length"], 2686);
+    assert_eq!(out["circular"], true);
+    let openings = out["openings"].as_array().expect("openings");
+    assert_eq!(openings.len(), 1, "one pair, cutting once each: {out:#}");
+
+    let one = &openings[0];
+    let names: Vec<&str> = one["enzymes"].as_array().unwrap().iter().filter_map(Value::as_str).collect();
+    assert_eq!(names, ["EcoRI", "HindIII"], "{one:#}");
+    let at: Vec<i64> = one["cuts"].as_array().unwrap().iter().filter_map(|c| c["at"].as_i64()).collect();
+    assert_eq!(at, [397, 448], "1-based, as every position Bios reports is: {one:#}");
+
+    let arcs = one["arcs"].as_array().expect("both arcs");
+    assert_eq!(arcs.len(), 2, "a circle has two: {one:#}");
+    let between = arcs.iter().find(|a| a["arc"] == "between").expect("the stretch between the cuts");
+    let origin = arcs.iter().find(|a| a["arc"] == "origin").expect("the one the other way round");
+    assert_eq!(between["bp"], 51, "the polylinker: {between}");
+    assert_eq!(origin["bp"], 2635, "everything else: {origin}");
+    assert_eq!(between["bp"].as_i64().unwrap() + origin["bp"].as_i64().unwrap(), 2686, "the two arcs are the whole plasmid");
+
+    // And each one says what it would cost. The big arc takes the origin and the marker with it,
+    // which is the thing a person is choosing between.
+    let said = |a: &Value, key: &str| a[key].as_array().unwrap().iter().filter_map(Value::as_str).map(str::to_string).collect::<Vec<_>>();
+    let gone = said(origin, "removes");
+    assert!(gone.iter().any(|f| f.contains("AmpR")), "the big arc loses the marker: {gone:?}");
+    assert!(said(between, "removes").len() < gone.len(), "the small arc loses less: {between}");
+}
+
+/// AN ENZYME THAT CUTS EIGHTY TIMES IS NOT AN OPENING, so it is not offered until it is asked
+/// for. Without that rule the eight pairs worth reading are buried under hundreds that are not.
+#[test]
+fn only_enzymes_that_cut_once_are_offered_unless_asked() {
+    let (_dir, s) = lab();
+    let strict = s.execute("find_openings", &json!({ "plasmid": "pUC19", "limit": 500 })).unwrap();
+    for one in strict["openings"].as_array().unwrap() {
+        for cut in one["cuts"].as_array().unwrap() {
+            assert_eq!(cut["cuts_here"], 1, "a unique cutter only: {one:#}");
+        }
+    }
+    let loose = s.execute("find_openings", &json!({ "plasmid": "pUC19", "max_cuts": 2, "limit": 500 })).unwrap();
+    assert!(
+        loose["openings"].as_array().unwrap().len() >= strict["openings"].as_array().unwrap().len(),
+        "letting two-cutters in cannot lose openings"
+    );
+}

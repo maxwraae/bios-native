@@ -6,8 +6,7 @@
 //! binder), go and find out about it, and work on it. Rows whose capability Bios does not have are not offered (the web leaves a row out
 //! the same way when its action is absent).
 
-use egui::epaint::Shadow;
-use egui::{Align2, Color32, CornerRadius, CursorIcon, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, CursorIcon, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::primitives::text_width;
 use crate::theme;
@@ -203,7 +202,7 @@ pub enum Outcome {
 }
 
 /// `.row-menu-item`: 6px 10px round 13px type.
-const ITEM_H: f32 = 13.0 * 1.25 + 12.0;
+const ITEM_H: f32 = theme::TOKENS.text.body * 1.25 + 12.0;
 const RULE_H: f32 = 9.0;
 /// How long a pointer rests on a row before its submenu opens.
 const ARM: f64 = 0.12;
@@ -222,9 +221,9 @@ fn width_of(ui: &Ui, groups: &[Vec<Item>], min: f32) -> f32 {
         .iter()
         .flatten()
         .map(|it| {
-            let mut w = text_width(ui, &it.text, theme::sans(13.0));
+            let mut w = text_width(ui, &it.text, theme::sans(theme::TOKENS.text.body));
             for note in [it.hint.as_deref(), it.kbd].into_iter().flatten() {
-                w += 12.0 + text_width(ui, note, theme::mono(11.0));
+                w += 12.0 + text_width(ui, note, theme::mono(theme::TOKENS.text.small));
             }
             if !it.children.is_empty() {
                 w += 12.0 + 8.0;
@@ -351,18 +350,18 @@ fn panel(
 ) -> Rect {
     let shown = egui::Area::new(id).order(egui::Order::Tooltip).fixed_pos(corner).fade_in(false).show(ctx, |ui| {
         egui::Frame::new()
-            .fill(theme::CELL)
-            .stroke(Stroke::new(1.0, theme::HAIRLINE))
-            .corner_radius(theme::RADIUS)
-            .inner_margin(4.0)
-            .shadow(Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_rgba_unmultiplied(30, 35, 40, 20) })
+            .fill(theme::TOKENS.color.cell)
+            .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
+            .corner_radius(theme::TOKENS.radius.card)
+            .inner_margin(theme::TOKENS.space.xs)
+            .shadow(theme::TOKENS.shadow.menu)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let width = width_of(ui, groups, min_width) - 8.0 - 2.0;
                 for (gi, group) in groups.iter().enumerate() {
                     if gi > 0 {
                         let (r, _) = ui.allocate_exact_size(vec2(width, RULE_H), Sense::hover());
-                        ui.painter().hline(r.left() + 6.0..=r.right() - 6.0, r.center().y, Stroke::new(1.0, theme::HAIRLINE));
+                        ui.painter().hline(r.left() + 6.0..=r.right() - 6.0, r.center().y, Stroke::new(1.0, theme::TOKENS.color.hairline));
                     }
                     for it in group {
                         let sense = if it.muted { Sense::hover() } else { Sense::click() };
@@ -384,23 +383,25 @@ fn panel(
 fn row(ui: &Ui, it: &Item, r: Rect, lit: bool) {
     let painter = ui.painter();
     if lit && !it.muted {
-        painter.rect_filled(r, CornerRadius::same(theme::RADIUS_SM as u8), theme::ROW_HOVER);
+        painter.rect_filled(r, CornerRadius::same(theme::TOKENS.radius.sm as u8), theme::TOKENS.color.row_hover);
     }
     let ink = if it.danger {
-        theme::SANA_SCARLET
+        theme::TOKENS.color.sana_scarlet
     } else if it.muted {
-        theme::MUTED
+        theme::TOKENS.color.muted
     } else {
-        theme::INK
+        theme::TOKENS.color.ink
     };
-    painter.text(pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, &it.text, theme::sans(13.0), ink);
+    painter.text(pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, &it.text, theme::sans(theme::TOKENS.text.body), ink);
     let mut right = r.right() - 10.0;
     if !it.children.is_empty() {
-        let chev = painter.text(pos2(right, r.center().y), Align2::RIGHT_CENTER, "›", theme::sans(13.0), theme::MUTED);
+        let chev =
+            painter.text(pos2(right, r.center().y), Align2::RIGHT_CENTER, "›", theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
         right = chev.left() - 8.0;
     }
     for note in [it.kbd, it.hint.as_deref()].into_iter().flatten() {
-        let drawn = painter.text(pos2(right, r.center().y), Align2::RIGHT_CENTER, note, theme::mono(11.0), theme::MUTED);
+        let drawn =
+            painter.text(pos2(right, r.center().y), Align2::RIGHT_CENTER, note, theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.muted);
         right = drawn.left() - 8.0;
     }
 }

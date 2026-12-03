@@ -77,6 +77,28 @@ const CLONE: &[Param] = &[PLASMID, VECTOR_ENZYMES, FROM_PLASMID, FROM_ENZYMES, F
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
+        name: "find_openings",
+        description: "Every way a plasmid can be opened with a pair of restriction enzymes, so a cloning site can be chosen by reading rather than by trying one and looking. Each pair says where each of its two enzymes cuts, and gives BOTH stretches that pair defines — because two cuts on a circle say nothing about which side you meant to take out, and on most plasmids one of the two holds the origin and the resistance marker. Each stretch says how long it is and which features it would remove outright or cut through. Only enzymes that cut once are offered unless max_cuts says otherwise: an enzyme that cuts eighty times is not an opening. Nothing is read from a plan and nothing is written.",
+        params: &[
+            PLASMID,
+            Param { name: "enzymes", kind: Kind::Strings, required: false, description: "Only consider these enzymes. The usual set by default." },
+            Param {
+                name: "max_cuts",
+                kind: Kind::Integer,
+                required: false,
+                description: "Allow enzymes that cut up to this many times. 1 by default, which is what makes a cut an opening.",
+            },
+            Param {
+                name: "limit",
+                kind: Kind::Integer,
+                required: false,
+                description: "At most this many openings. 40 by default; the answer says whether there were more.",
+            },
+        ],
+        effect: Effect::Read,
+        run: Run::Call(find_openings),
+    },
+    CommandSpec {
         name: "digest_plasmid",
         description: "Cut a plasmid with one or more restriction enzymes and report the fragments. This is the tool for a diagnostic digest or a virtual gel: do not work fragment sizes out yourself. Fragments come back longest first, as a gel runs them, with each one's length, where it lies on the plasmid (through the origin where it does), what its two ends are (blunt, or a 5' or 3' overhang with its bases) and which enzyme made each end, plus the features that lie whole inside it and the ones it is cut through. A length is the fragment's top strand from one cut to the next, which is the size everyone quotes; the lengths add up to the whole plasmid, and the total is reported so that can be seen. One cut in a circular plasmid gives ONE linear fragment, not two. An enzyme that does not cut is named. An enzyme that cuts outside its recognition site (BsaI and the other Type IIS enzymes) is handled like any other.",
         params: &[PLASMID, ENZYMES, DIGEST_START, DIGEST_END],
@@ -671,4 +693,95 @@ fn save_restriction_clone(session: &Session, args: &Args) -> Result<Value, Failu
         map.insert("features".into(), json!(kept));
     }
     Ok(made)
+}
+
+// ── EVERY WAY A PLASMID CAN BE OPENED ────────────────────────────────────────────────────────
+
+/// How many openings to offer before the list stops being a list.
+const OPENINGS: usize = 40;
+
+/// Every way a pair of restriction enzymes could open this plasmid.
+///
+/// Both arcs of each pair, because a pair of cuts does not say which side you meant to take out
+/// and on most plasmids one of the two holds the origin and the marker.
+fn find_openings(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let listed = session.project().list()?;
+    let found = session.project().read(&refs::plasmid(&listed, &args.str("plasmid")?)?.id)?;
+    let c = &found.construct;
+    let length = c.len() as i64;
+    let most = args.opt_int("max_cuts")?.unwrap_or(1).max(1) as usize;
+    let limit = args.opt_int("limit")?.unwrap_or(OPENINGS as i64).max(1) as usize;
+
+    let named = args.strings("enzymes");
+    let options: Vec<bios_core::build::EnzymeOption> = if named.is_empty() {
+        bios_core::build::common_enzyme_options(&c.sequence, c.circular)
+    } else {
+        let names: Vec<&str> = named.iter().map(String::as_str).collect();
+        bios_core::build::enzyme_options(&c.sequence, c.circular, &names)
+    };
+    // An enzyme that cuts eighty times is not an opening, and listing all eighty buries the
+    // eight that are.
+    let usable: Vec<&bios_core::build::EnzymeOption> = options.iter().filter(|o| o.count <= most).collect();
+
+    let mut openings = Vec::new();
+    'pairs: for (i, a) in usable.iter().enumerate() {
+        for b in usable.iter().skip(i + 1) {
+            for (ca, cb) in a.cuts.iter().flat_map(|ca| b.cuts.iter().map(move |cb| (ca, cb))) {
+                if openings.len() >= limit {
+                    break 'pairs;
+                }
+                let (lo, hi) = if ca.at <= cb.at { (ca.at as i64, cb.at as i64) } else { (cb.at as i64, ca.at as i64) };
+                // Two enzymes cutting at the same base open nothing.
+                if lo == hi {
+                    continue;
+                }
+                let mut arcs = vec![arc(c, "between", lo, hi - 1, length)];
+                // A linear plasmid has one stretch between two cuts and no way round the back.
+                if c.circular {
+                    arcs.push(arc(c, "origin", hi, lo - 1, length));
+                }
+                openings.push(json!({
+                    "enzymes": [a.enzyme, b.enzyme],
+                    "cuts": [cut_at(a, ca), cut_at(b, cb)],
+                    "arcs": arcs,
+                }));
+            }
+        }
+    }
+    Ok(json!({
+        "plasmid": c.name,
+        "length": length,
+        "circular": c.circular,
+        "openings": openings,
+        "more": openings.len() >= limit,
+    }))
+}
+
+/// One cut, as a person counts it.
+fn cut_at(option: &bios_core::build::EnzymeOption, cut: &bios_core::build::EnzymeCut) -> Value {
+    json!({
+        "enzyme": option.enzyme,
+        "site": option.site,
+        "cuts_here": option.count,
+        "at": cut.at as i64 + 1,
+        "site_from": cut.site_start as i64 + 1,
+    })
+}
+
+/// One of the two stretches a pair of cuts defines, and what it would cost you.
+fn arc(c: &Construct, which: &str, from: i64, to: i64, length: i64) -> Value {
+    let bp = bios_core::build::span_overlap((from, to), (0, length - 1), length);
+    let (mut removes, mut clips) = (Vec::new(), Vec::new());
+    for f in &c.features {
+        let (start, end) = (f.start as i64, f.end as i64);
+        let whole = bios_core::build::span_overlap((start, end), (start, end), length);
+        let shared = bios_core::build::span_overlap((start, end), (from, to), length);
+        if shared == 0 {
+            continue;
+        }
+        // Wholly inside and it is gone; partly inside and it is cut through, which is usually
+        // worse news than losing it outright.
+        if shared >= whole { removes.push(f.name.clone()) } else { clips.push(f.name.clone()) }
+    }
+    json!({ "arc": which, "from": from + 1, "to": to + 1, "bp": bp, "removes": removes, "clips": clips })
 }

@@ -20,5 +20,6 @@ pub mod rank;
 pub mod ring_map;
 pub mod scene;
 pub mod selection;
+pub mod stage;
 pub mod text_fit;
 pub mod viewport;

@@ -12,16 +12,17 @@ use egui::{Pos2, Rect, Ui, pos2, vec2};
 
 use crate::lucide;
 use crate::primitives::{Face, Material, Segment, group, group_width};
+use crate::theme;
 
 /// How far the control stands in from the map's top right corner. The same air the plasmid's
 /// name has in the opposite corner.
-const INSET: f32 = 16.0;
+const INSET: f32 = theme::TOKENS.space.xl;
 
 /// The icon size every button draws at, as in the row at the foot.
 const ICON: f32 = 15.0;
 
 /// Between the style group and the View button.
-const GAP: f32 = 6.0;
+const GAP: f32 = theme::TOKENS.space.sm;
 
 /// What the corner shows.
 #[derive(Clone, Debug)]

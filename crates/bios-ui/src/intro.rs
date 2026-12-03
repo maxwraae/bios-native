@@ -9,8 +9,8 @@
 use egui::text::{LayoutJob, TextFormat};
 use egui::{Align2, Color32, CornerRadius, CursorIcon, Key, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
+use crate::primitives;
 use crate::theme::{self, Weight};
-use crate::{primitives, theme::hex};
 
 /// A mark in the text, standing for what the page draws (`.align-sw`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -197,9 +197,9 @@ fn r(v: f32) -> CornerRadius {
 fn paint_swatch(painter: &egui::Painter, x: f32, y: f32, swatch: Swatch) -> f32 {
     let bar = |fill: Color32, edge: Option<Color32>| {
         let rect = Rect::from_min_size(pos2(x, y - 4.0), vec2(22.0, 8.0));
-        painter.rect_filled(rect, r(theme::RADIUS_SM.min(4.0)), fill);
+        painter.rect_filled(rect, r(theme::TOKENS.radius.sm.min(4.0)), fill);
         if let Some(edge) = edge {
-            painter.rect_stroke(rect, r(4.0), Stroke::new(1.0, edge), StrokeKind::Inside);
+            painter.rect_stroke(rect, r(theme::TOKENS.radius.chip), Stroke::new(1.0, edge), StrokeKind::Inside);
         }
         22.0
     };
@@ -212,25 +212,25 @@ fn paint_swatch(painter: &egui::Painter, x: f32, y: f32, swatch: Swatch) -> f32 
         7.0
     };
     match swatch {
-        Swatch::Agree => bar(theme::alpha(theme::INK, 0.13), None),
-        Swatch::Differ => bar(theme::SANA_SCARLET, None),
-        Swatch::Thin => bar(theme::SANA_AMBER, None),
-        Swatch::None => bar(Color32::TRANSPARENT, Some(theme::HAIRLINE_STRONG)),
-        Swatch::DotPick => dot(theme::SANA_GREEN, None),
-        Swatch::DotCaveat => dot(theme::SANA_AMBER, None),
-        Swatch::DotFail => dot(theme::SANA_SCARLET, None),
-        Swatch::DotQuiet => dot(Color32::TRANSPARENT, Some(theme::HAIRLINE_STRONG)),
-        Swatch::DotBuild => dot(theme::SANA_BLUE, None),
+        Swatch::Agree => bar(theme::alpha(theme::TOKENS.color.ink, 0.13), None),
+        Swatch::Differ => bar(theme::TOKENS.color.sana_scarlet, None),
+        Swatch::Thin => bar(theme::TOKENS.color.sana_amber, None),
+        Swatch::None => bar(Color32::TRANSPARENT, Some(theme::TOKENS.color.hairline_strong)),
+        Swatch::DotPick => dot(theme::TOKENS.color.sana_green, None),
+        Swatch::DotCaveat => dot(theme::TOKENS.color.sana_amber, None),
+        Swatch::DotFail => dot(theme::TOKENS.color.sana_scarlet, None),
+        Swatch::DotQuiet => dot(Color32::TRANSPARENT, Some(theme::TOKENS.color.hairline_strong)),
+        Swatch::DotBuild => dot(theme::TOKENS.color.sana_blue, None),
     }
 }
 
 /// Lays out one bullet in `width`, with room left in the text for each swatch, and paints it.
 /// Gives back its height.
 fn bullet(ui: &egui::Ui, painter: &egui::Painter, at: egui::Pos2, width: f32, spans: &[Span]) -> f32 {
-    let size = 12.5;
+    let size = theme::TOKENS.text.item;
     let mut job = LayoutJob { wrap: egui::text::TextWrapping { max_width: width, ..Default::default() }, ..Default::default() };
     job.halign = egui::Align::LEFT;
-    let plain = TextFormat { font_id: theme::sans(size), color: theme::INK, line_height: Some(size * 1.45), ..Default::default() };
+    let plain = TextFormat { font_id: theme::sans(size), color: theme::TOKENS.color.ink, line_height: Some(size * 1.45), ..Default::default() };
     // A swatch is room left before the run after it (`leading_space`), painted there afterwards.
     let mut marks: Vec<(usize, f32, Swatch)> = Vec::new();
     let mut room = 0.0;
@@ -238,7 +238,7 @@ fn bullet(ui: &egui::Ui, painter: &egui::Painter, at: egui::Pos2, width: f32, sp
         let (text, format) = match span {
             Span::Text(t) => (*t, plain.clone()),
             Span::Bold(t) => (*t, TextFormat { font_id: theme::sans_weight(size, Weight::Semibold), ..plain.clone() }),
-            Span::Code(t) => (*t, TextFormat { font_id: theme::mono(11.5), ..plain.clone() }),
+            Span::Code(t) => (*t, TextFormat { font_id: theme::mono(theme::TOKENS.text.label), ..plain.clone() }),
             Span::Mark(s) => {
                 room = if matches!(s, Swatch::Agree | Swatch::Differ | Swatch::Thin | Swatch::None) { 22.0 } else { 7.0 };
                 marks.push((job.text.len(), room, *s));
@@ -249,14 +249,14 @@ fn bullet(ui: &egui::Ui, painter: &egui::Painter, at: egui::Pos2, width: f32, sp
         room = 0.0;
     }
     let galley = ui.fonts_mut(|f| f.layout_job(job));
-    painter.galley(at, galley.clone(), theme::INK);
+    painter.galley(at, galley.clone(), theme::TOKENS.color.ink);
     for (byte, room, swatch) in marks {
         let index = galley.text().get(..byte).map_or(0, |s| s.chars().count());
         let rect = galley.pos_from_cursor(egui::text::CCursor::new(index));
         paint_swatch(painter, at.x + rect.min.x - room, at.y + rect.center().y, swatch);
     }
     // The bullet itself.
-    painter.circle_filled(pos2(at.x - 9.0, at.y + size * 1.45 / 2.0), 2.0, theme::INK);
+    painter.circle_filled(pos2(at.x - 9.0, at.y + size * 1.45 / 2.0), 2.0, theme::TOKENS.color.ink);
     galley.size().y
 }
 
@@ -266,7 +266,7 @@ pub fn show(ui: &mut egui::Ui, area: Rect, sheet: &Sheet, keys: &[(String, &str)
     let mut close = false;
     egui::Area::new(egui::Id::unique("intro-veil")).order(egui::Order::Foreground).fixed_pos(area.min).fade_in(false).show(ui.ctx(), |ui| {
         let veil = ui.interact(area, ui.scope_id().with("intro-veil"), Sense::click());
-        ui.painter().rect_filled(area, 0.0, theme::alpha(theme::CANVAS, 0.85));
+        ui.painter().rect_filled(area, 0.0, theme::alpha(theme::TOKENS.color.canvas, 0.85));
         let width = (area.width() - 48.0).min(820.0);
         let inner_w = width - 64.0;
         let col_w = (inner_w - 32.0) / 2.0;
@@ -274,7 +274,8 @@ pub fn show(ui: &mut egui::Ui, area: Rect, sheet: &Sheet, keys: &[(String, &str)
         let top = area.top() + 48.0;
         // Measure, then draw: the sheet is as tall as its taller column.
         let painter = ui.painter().clone();
-        let lede_galley = ui.fonts_mut(|f| f.layout(sheet.lede.to_string(), theme::sans(14.0), theme::MUTED, inner_w - 120.0));
+        let lede_galley =
+            ui.fonts_mut(|f| f.layout(sheet.lede.to_string(), theme::sans(theme::TOKENS.text.lead), theme::TOKENS.color.muted, inner_w - 120.0));
         let head_h = 30.0 + 6.0 + lede_galley.size().y + 20.0;
         let measure = ui.painter().with_clip_rect(Rect::NOTHING);
         let column_h = |sections: &[Section], with_keys: bool, painter: &egui::Painter, x: f32, y0: f32| {
@@ -287,8 +288,8 @@ pub fn show(ui: &mut egui::Ui, area: Rect, sheet: &Sheet, keys: &[(String, &str)
                     pos2(x, y + 7.0),
                     Align2::LEFT_CENTER,
                     section.title.to_uppercase(),
-                    theme::sans_weight(11.0, Weight::Semibold),
-                    theme::INK,
+                    theme::sans_weight(theme::TOKENS.text.small, Weight::Semibold),
+                    theme::TOKENS.color.ink,
                 );
                 y += 14.0 + 5.0;
                 for item in section.items {
@@ -297,12 +298,24 @@ pub fn show(ui: &mut egui::Ui, area: Rect, sheet: &Sheet, keys: &[(String, &str)
             }
             if with_keys && !keys.is_empty() {
                 y += 14.0;
-                painter.text(pos2(x, y + 7.0), Align2::LEFT_CENTER, "KEYS", theme::sans_weight(11.0, Weight::Semibold), theme::INK);
+                painter.text(
+                    pos2(x, y + 7.0),
+                    Align2::LEFT_CENTER,
+                    "KEYS",
+                    theme::sans_weight(theme::TOKENS.text.small, Weight::Semibold),
+                    theme::TOKENS.color.ink,
+                );
                 y += 14.0 + 5.0;
-                let key_w = keys.iter().map(|(k, _)| primitives::text_width(ui, k, theme::mono(11.5))).fold(0.0, f32::max);
+                let key_w = keys.iter().map(|(k, _)| primitives::text_width(ui, k, theme::mono(theme::TOKENS.text.label))).fold(0.0, f32::max);
                 for (chord, label) in keys {
-                    painter.text(pos2(x, y + 9.0), Align2::LEFT_CENTER, chord, theme::mono(11.5), theme::MUTED);
-                    painter.text(pos2(x + key_w + 12.0, y + 9.0), Align2::LEFT_CENTER, *label, theme::sans(12.5), theme::INK);
+                    painter.text(pos2(x, y + 9.0), Align2::LEFT_CENTER, chord, theme::mono(theme::TOKENS.text.label), theme::TOKENS.color.muted);
+                    painter.text(
+                        pos2(x + key_w + 12.0, y + 9.0),
+                        Align2::LEFT_CENTER,
+                        *label,
+                        theme::sans(theme::TOKENS.text.item),
+                        theme::TOKENS.color.ink,
+                    );
                     y += 18.0 + 4.0;
                 }
             }
@@ -328,9 +341,9 @@ pub fn show(ui: &mut egui::Ui, area: Rect, sheet: &Sheet, keys: &[(String, &str)
 
 /// The sheet's card: its shadow, its white and its edge.
 fn paint_card(painter: &egui::Painter, rect: Rect) {
-    primitives::shadow(painter, rect, theme::RADIUS_TAB, theme::SHADOW_CELL);
-    painter.rect_filled(rect, r(theme::RADIUS_TAB), theme::FLOAT);
-    painter.rect_stroke(rect, r(theme::RADIUS_TAB), Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
+    primitives::shadow(painter, rect, theme::TOKENS.radius.tab, theme::TOKENS.shadow.cell);
+    painter.rect_filled(rect, r(theme::TOKENS.radius.tab), theme::TOKENS.color.float);
+    painter.rect_stroke(rect, r(theme::TOKENS.radius.tab), Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
 }
 
 /// Paints the card, its title and lede, and Done in the top right; gives back where the text
@@ -339,8 +352,8 @@ fn head(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, title: &str, lede: s
     paint_card(painter, rect);
     let x0 = rect.left() + 32.0;
     let y0 = rect.top() + 28.0;
-    painter.text(pos2(x0, y0), Align2::LEFT_TOP, title, theme::serif(30.0), theme::INK);
-    painter.galley(pos2(x0, y0 + 30.0 + 6.0), lede, theme::MUTED);
+    painter.text(pos2(x0, y0), Align2::LEFT_TOP, title, theme::serif(theme::TOKENS.text.display), theme::TOKENS.color.ink);
+    painter.galley(pos2(x0, y0 + 30.0 + 6.0), lede, theme::TOKENS.color.muted);
     let done_w = pill_width(ui, "Done", Some("esc"));
     let done = Rect::from_min_size(pos2(rect.right() - 32.0 - done_w, y0), vec2(done_w, 30.0));
     if pill(ui, painter, done, "Done", Some("esc"), false) {
@@ -351,8 +364,8 @@ fn head(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, title: &str, lede: s
 
 /// How wide a pill is for its words and key.
 fn pill_width(ui: &egui::Ui, text: &str, key: Option<&str>) -> f32 {
-    let key_w = key.map_or(0.0, |k| 8.0 + primitives::text_width(ui, k, theme::mono(11.5)));
-    primitives::text_width(ui, text, theme::sans(13.0)) + key_w + 24.0
+    let key_w = key.map_or(0.0, |k| 8.0 + primitives::text_width(ui, k, theme::mono(theme::TOKENS.text.label)));
+    primitives::text_width(ui, text, theme::sans(theme::TOKENS.text.body)) + key_w + 24.0
 }
 
 /// A button in the sheet, drawn as Done is: words on the left, its key on the right. The primary
@@ -360,18 +373,24 @@ fn pill_width(ui: &egui::Ui, text: &str, key: Option<&str>) -> f32 {
 fn pill(ui: &egui::Ui, painter: &egui::Painter, at: Rect, text: &str, key: Option<&str>, primary: bool) -> bool {
     let response = ui.interact(at, ui.scope_id().with(("intro-pill", text)), Sense::click());
     let (fill, ink) = match (primary, response.hovered()) {
-        (true, false) => (theme::ACCENT, theme::ON_ACCENT),
-        (true, true) => (theme::ACCENT_HOVER, theme::ON_ACCENT),
-        (false, false) => (theme::CELL, theme::INK),
-        (false, true) => (theme::CELL_HOVER, theme::INK),
+        (true, false) => (theme::TOKENS.color.accent, theme::TOKENS.color.on_accent),
+        (true, true) => (theme::TOKENS.color.accent_hover, theme::TOKENS.color.on_accent),
+        (false, false) => (theme::TOKENS.color.cell, theme::TOKENS.color.ink),
+        (false, true) => (theme::TOKENS.color.cell_hover, theme::TOKENS.color.ink),
     };
-    painter.rect_filled(at, r(theme::RADIUS_SM), fill);
+    painter.rect_filled(at, r(theme::TOKENS.radius.sm), fill);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    painter.text(pos2(at.left() + 12.0, at.center().y), Align2::LEFT_CENTER, text, theme::sans(13.0), ink);
+    painter.text(pos2(at.left() + 12.0, at.center().y), Align2::LEFT_CENTER, text, theme::sans(theme::TOKENS.text.body), ink);
     if let Some(key) = key {
-        painter.text(pos2(at.right() - 12.0, at.center().y), Align2::RIGHT_CENTER, key, theme::mono(11.5), theme::MUTED);
+        painter.text(
+            pos2(at.right() - 12.0, at.center().y),
+            Align2::RIGHT_CENTER,
+            key,
+            theme::mono(theme::TOKENS.text.label),
+            theme::TOKENS.color.muted,
+        );
     }
     response.clicked()
 }
@@ -413,19 +432,22 @@ pub fn welcome(ui: &mut egui::Ui, area: Rect, connect: &str, copied: bool) -> Op
     let mut chosen = None;
     egui::Area::new(egui::Id::unique("welcome-veil")).order(egui::Order::Foreground).fixed_pos(area.min).fade_in(false).show(ui.ctx(), |ui| {
         let veil = ui.interact(area, ui.scope_id().with("welcome-veil"), Sense::click());
-        ui.painter().rect_filled(area, 0.0, theme::alpha(theme::CANVAS, 0.85));
+        ui.painter().rect_filled(area, 0.0, theme::alpha(theme::TOKENS.color.canvas, 0.85));
         let width = (area.width() - 48.0).min(640.0);
         let inner_w = width - 64.0;
         let left = area.center().x - width / 2.0;
         let top = area.top() + 48.0;
         let painter = ui.painter().clone();
-        let lede = ui.fonts_mut(|f| f.layout(WELCOME_LEDE.to_string(), theme::sans(14.0), theme::MUTED, inner_w - 120.0));
+        let lede =
+            ui.fonts_mut(|f| f.layout(WELCOME_LEDE.to_string(), theme::sans(theme::TOKENS.text.lead), theme::TOKENS.color.muted, inner_w - 120.0));
         let head_h = 30.0 + 6.0 + lede.size().y + 20.0;
         // The connect line, in a well with Copy at its right.
         let copy_text = if copied { "Copied" } else { "Copy" };
         let copy_w = pill_width(ui, "Copied", None);
         let well_w = inner_w - 16.0;
-        let line = ui.fonts_mut(|f| f.layout(connect.to_string(), theme::mono(11.5), theme::INK, well_w - 24.0 - copy_w - 8.0));
+        let line = ui.fonts_mut(|f| {
+            f.layout(connect.to_string(), theme::mono(theme::TOKENS.text.label), theme::TOKENS.color.ink, well_w - 24.0 - copy_w - 8.0)
+        });
         let well_h = (line.size().y + 20.0).max(42.0);
         // Measure, then draw.
         let points = |painter: &egui::Painter, x: f32, y0: f32| {
@@ -457,8 +479,8 @@ pub fn welcome(ui: &mut egui::Ui, area: Rect, connect: &str, copied: bool) -> Op
         }
         let (_, well_top) = points(&painter, x0, y0 + head_h);
         let well = Rect::from_min_size(pos2(x0 + 16.0, well_top), vec2(well_w, well_h));
-        painter.rect_filled(well, r(theme::RADIUS_SM), theme::CELL_SUNKEN);
-        painter.galley(pos2(well.left() + 12.0, well.center().y - line.size().y / 2.0), line, theme::INK);
+        painter.rect_filled(well, r(theme::TOKENS.radius.sm), theme::TOKENS.color.cell_sunken);
+        painter.galley(pos2(well.left() + 12.0, well.center().y - line.size().y / 2.0), line, theme::TOKENS.color.ink);
         let copy = Rect::from_min_size(pos2(well.right() - 8.0 - copy_w, well.center().y - 15.0), vec2(copy_w, 30.0));
         if pill(ui, &painter, copy, copy_text, None, false) {
             chosen = Some(Welcomed::Copy);
@@ -488,13 +510,19 @@ pub fn button(ui: &mut egui::Ui, area: Rect, top: bool, open: bool, tip: &str) -
     let y = if top { area.top() + 16.0 } else { area.bottom() - 16.0 - 32.0 };
     let rect = Rect::from_min_size(pos2(area.right() - 16.0 - 32.0, y), vec2(32.0, 32.0));
     let response = ui.interact(rect, ui.scope_id().with("intro-btn"), Sense::click());
-    primitives::glass(ui.painter(), rect, theme::RADIUS_SM);
+    primitives::glass(ui.painter(), rect, theme::TOKENS.radius.sm);
     if open || response.hovered() {
-        ui.painter().rect_filled(rect, r(theme::RADIUS_SM), theme::alpha(theme::INK, 0.06));
+        ui.painter().rect_filled(rect, r(theme::TOKENS.radius.sm), theme::alpha(theme::TOKENS.color.ink, 0.06));
     }
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, "?", theme::sans(15.0), if open { theme::INK } else { hex(0x3a3a3c) });
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "?",
+        theme::sans(theme::TOKENS.text.large),
+        if open { theme::TOKENS.color.ink } else { theme::TOKENS.color.glyph },
+    );
     response.on_hover_text(tip).clicked()
 }

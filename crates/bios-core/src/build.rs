@@ -87,6 +87,34 @@ pub fn arcs_between(a: usize, b: usize, length: usize) -> (usize, usize) {
     (between, length.saturating_sub(between))
 }
 
+/// How many bases two stretches of one molecule share.
+///
+/// Both are 0-based and inclusive at each end, and either may run through the origin, which is
+/// what `from > to` means — the same way a feature on a circular plasmid is written everywhere
+/// else in Bios. A stretch longer than the molecule is clamped to it.
+///
+/// Span arithmetic on a circle is the sort of thing that gets written three times and wrong
+/// twice, so it is written once, here, where the DNA maths lives.
+pub fn span_overlap(a: (i64, i64), b: (i64, i64), length: i64) -> i64 {
+    if length <= 0 {
+        return 0;
+    }
+    let runs = |(from, to): (i64, i64)| -> Vec<(i64, i64)> {
+        let (from, to) = (from.rem_euclid(length), to.rem_euclid(length));
+        if from <= to { vec![(from, to)] } else { vec![(from, length - 1), (0, to)] }
+    };
+    let mut shared = 0;
+    for (a0, a1) in runs(a) {
+        for (b0, b1) in runs(b) {
+            let (lo, hi) = (a0.max(b0), a1.min(b1));
+            if hi >= lo {
+                shared += hi - lo + 1;
+            }
+        }
+    }
+    shared.min(length)
+}
+
 // ── WHAT A PASTED PILE OF INSERTS TURNS INTO ────────────────────────────────────────────────
 //
 // Nobody types an insert's name in Build. A name comes with the thing when it has one — a FASTA

@@ -77,15 +77,15 @@ impl EnzymesPanel {
         // `.enz-tools`: the field, then the chips, 8px in, with a rule under.
         let field = Rect::from_min_size(pos2(inner.left() + 8.0, inner.top() + 8.0), vec2(inner.width() - 16.0, 30.0));
         let painter = ui.painter().clone();
-        painter.rect_filled(field, CornerRadius::same(theme::RADIUS_SM as u8), theme::CANVAS);
-        icon::paint(&painter, pos2(field.left() + 9.0 + 7.0, field.center().y), 14.0, lucide::SEARCH, theme::MUTED);
+        painter.rect_filled(field, CornerRadius::same(theme::TOKENS.radius.sm as u8), theme::TOKENS.color.canvas);
+        icon::paint(&painter, pos2(field.left() + 9.0 + 7.0, field.center().y), 14.0, lucide::SEARCH, theme::TOKENS.color.muted);
         let input = Rect::from_min_max(pos2(field.left() + 30.0, field.center().y - 9.0), pos2(field.right() - 9.0, field.center().y + 9.0));
         let edit = egui::TextEdit::singleline(&mut self.query)
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
-            .font(theme::sans(13.0))
-            .text_color(theme::INK)
-            .hint_text(egui::RichText::new("Name, alias or site…").color(theme::MUTED))
+            .font(theme::sans(theme::TOKENS.text.body))
+            .text_color(theme::TOKENS.color.ink)
+            .hint_text(egui::RichText::new("Name, alias or site…").color(theme::TOKENS.color.muted))
             .desired_width(input.width());
         ui.put(input, edit);
         let all = format!("All {}", enzymes().len());
@@ -104,7 +104,7 @@ impl EnzymesPanel {
             self.filter = *filter;
         }
         let tools_bottom = chips_top + 28.0 + 6.0;
-        painter.hline(inner.left()..=inner.right(), tools_bottom + 0.5, Stroke::new(1.0, theme::HAIRLINE));
+        painter.hline(inner.left()..=inner.right(), tools_bottom + 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
 
         let list = Rect::from_min_max(pos2(inner.left(), tools_bottom + 1.0), inner.max);
         let groups = group_rows(rows, &self.query, self.filter, shown);
@@ -145,7 +145,7 @@ impl EnzymesPanel {
                     }
                     side_panel::rule(ui);
                 }
-                ui.add_space(34.0 + 16.0);
+                ui.add_space(theme::TOKENS.space.panel_end);
             });
         });
         outcome
@@ -173,10 +173,10 @@ fn item(ui: &mut Ui, row: &EnzymeRow, via: Option<&str>, on: bool) -> Option<Out
     let response = response.on_hover_text(tip);
     let painter = ui.painter();
     if on {
-        painter.rect_filled(rect, 0.0, theme::CELL_ACTIVE);
-        painter.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())), 0.0, theme::CUT_SITE);
+        painter.rect_filled(rect, 0.0, theme::TOKENS.color.cell_active);
+        painter.rect_filled(Rect::from_min_size(rect.min, vec2(2.0, rect.height())), 0.0, theme::TOKENS.color.cut_site);
     } else if cuts > 0 && response.hovered() {
-        painter.rect_filled(rect, 0.0, theme::CELL_HOVER);
+        painter.rect_filled(rect, 0.0, theme::TOKENS.color.cell_hover);
     }
     if cuts > 0 && response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -188,24 +188,30 @@ fn item(ui: &mut Ui, row: &EnzymeRow, via: Option<&str>, on: bool) -> Option<Out
             right = painter.text(pos2(right, y), Align2::RIGHT_CENTER, text, font, ink).left() - 6.0;
         }
     };
-    place(&where_, theme::mono(10.5), theme::MUTED);
+    place(&where_, theme::mono(theme::TOKENS.text.caption), theme::TOKENS.color.muted);
     if !row.type2s {
-        place(&row.overhang_text, theme::mono(10.5), theme::MUTED);
+        place(&row.overhang_text, theme::mono(theme::TOKENS.text.caption), theme::TOKENS.color.muted);
     }
-    place(row.caret_site.as_deref().unwrap_or(row.site), theme::mono(10.5), theme::CUT_SITE);
+    place(row.caret_site.as_deref().unwrap_or(row.site), theme::mono(theme::TOKENS.text.caption), theme::TOKENS.color.cut_site);
     if row.type2s {
-        let w = text_width(ui, "IIS", theme::mono(9.5)) + 10.0;
+        let w = text_width(ui, "IIS", theme::mono(theme::TOKENS.text.ruler)) + 10.0;
         let tag = Rect::from_min_size(pos2(right - w, y - 7.0), vec2(w, 14.0));
-        painter.rect_filled(tag, CornerRadius::same(7), theme::CELL_ACTIVE);
-        painter.text(tag.center(), Align2::CENTER_CENTER, "IIS", theme::mono(9.5), theme::MUTED);
+        painter.rect_filled(tag, CornerRadius::from(theme::TOKENS.radius.control), theme::TOKENS.color.cell_active);
+        painter.text(tag.center(), Align2::CENTER_CENTER, "IIS", theme::mono(theme::TOKENS.text.ruler), theme::TOKENS.color.muted);
         right = tag.left() - 6.0;
     }
     let left = rect.left() + 14.0;
     let name_clip = Rect::from_min_max(pos2(left, rect.top()), pos2(right.max(left), rect.bottom()));
     let clipped = painter.with_clip_rect(name_clip);
-    let name = clipped.text(pos2(left, y), Align2::LEFT_CENTER, row.name, theme::sans(12.5), if cuts > 0 { theme::INK } else { theme::MUTED });
+    let name = clipped.text(
+        pos2(left, y),
+        Align2::LEFT_CENTER,
+        row.name,
+        theme::sans(theme::TOKENS.text.item),
+        if cuts > 0 { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted },
+    );
     if let Some(via) = via {
-        clipped.text(pos2(name.right() + 6.0, y), Align2::LEFT_CENTER, via, theme::sans(11.0), theme::MUTED);
+        clipped.text(pos2(name.right() + 6.0, y), Align2::LEFT_CENTER, via, theme::sans(theme::TOKENS.text.small), theme::TOKENS.color.muted);
     }
     let mut outcome = response.clicked().then(|| Outcome::Toggle(row.name.to_string()));
     if on && cuts > 0 {
@@ -214,7 +220,7 @@ fn item(ui: &mut Ui, row: &EnzymeRow, via: Option<&str>, on: bool) -> Option<Out
         for site in &row.sites {
             let (r, response) = ui.allocate_exact_size(vec2(width, 3.0 + 12.0 + 3.0), Sense::click());
             let painter = ui.painter();
-            painter.rect_filled(r, 0.0, if response.hovered() { theme::CELL_HOVER } else { theme::CELL_ACTIVE });
+            painter.rect_filled(r, 0.0, if response.hovered() { theme::TOKENS.color.cell_hover } else { theme::TOKENS.color.cell_active });
             if response.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
@@ -222,17 +228,29 @@ fn item(ui: &mut Ui, row: &EnzymeRow, via: Option<&str>, on: bool) -> Option<Out
                 pos2(r.left() + 28.0, r.center().y),
                 Align2::LEFT_CENTER,
                 grouped(site.recognition_start + 1),
-                theme::mono(10.5),
-                theme::INK,
+                theme::mono(theme::TOKENS.text.caption),
+                theme::TOKENS.color.ink,
             );
             let hang = match site.overhang.kind {
                 OverhangKind::Blunt => "blunt".to_string(),
                 OverhangKind::FivePrime => format!("5′ {}", site.overhang.seq),
                 OverhangKind::ThreePrime => format!("3′ {}", site.overhang.seq),
             };
-            let hang = painter.text(pos2(at.right() + 8.0, r.center().y), Align2::LEFT_CENTER, hang, theme::mono(10.5), theme::MUTED);
+            let hang = painter.text(
+                pos2(at.right() + 8.0, r.center().y),
+                Align2::LEFT_CENTER,
+                hang,
+                theme::mono(theme::TOKENS.text.caption),
+                theme::TOKENS.color.muted,
+            );
             if site.strand == Strand::Reverse {
-                painter.text(pos2(hang.right() + 8.0, r.center().y), Align2::LEFT_CENTER, "◂", theme::sans(10.0), theme::MUTED);
+                painter.text(
+                    pos2(hang.right() + 8.0, r.center().y),
+                    Align2::LEFT_CENTER,
+                    "◂",
+                    theme::sans(theme::TOKENS.text.tiny),
+                    theme::TOKENS.color.muted,
+                );
             }
             if response.clicked() {
                 let (start, end) = site_span(row, site);
@@ -241,7 +259,7 @@ fn item(ui: &mut Ui, row: &EnzymeRow, via: Option<&str>, on: bool) -> Option<Out
             bottom = r.bottom();
         }
         let (pad, _) = ui.allocate_exact_size(vec2(width, 4.0), Sense::hover());
-        ui.painter().rect_filled(Rect::from_min_max(pos2(pad.left(), bottom), pad.max), 0.0, theme::CELL_ACTIVE);
+        ui.painter().rect_filled(Rect::from_min_max(pos2(pad.left(), bottom), pad.max), 0.0, theme::TOKENS.color.cell_active);
     }
     outcome
 }

@@ -254,10 +254,12 @@ fn lay_out(ui: &egui::Ui, runs: &[Run], width: f32, size: f32, color: egui::Colo
             Run::Text(t) => (t, plain.clone()),
             Run::Bold(t) => (t, TextFormat { font_id: theme::sans_weight(size, Weight::Semibold), ..plain.clone() }),
             Run::Italic(t) => (t, TextFormat { italics: true, ..plain.clone() }),
-            Run::Code(t) => (t, TextFormat { font_id: theme::mono(13.0), background: theme::CELL_SUNKEN, ..plain.clone() }),
+            Run::Code(t) => {
+                (t, TextFormat { font_id: theme::mono(theme::TOKENS.text.body), background: theme::TOKENS.color.cell_sunken, ..plain.clone() })
+            }
             Run::Link(t, to) => {
                 links.push((chars, chars + t.chars().count(), to.clone()));
-                (t, TextFormat { underline: Stroke::new(1.0, theme::alpha(theme::INK, 0.35)), ..plain.clone() })
+                (t, TextFormat { underline: Stroke::new(1.0, theme::alpha(theme::TOKENS.color.ink, 0.35)), ..plain.clone() })
             }
         };
         chars += text.chars().count();
@@ -278,26 +280,36 @@ impl Docs {
         egui::Area::new(egui::Id::unique("docs-page")).order(egui::Order::Foreground).fixed_pos(screen.min).fade_in(false).show(ui.ctx(), |ui| {
             ui.interact(screen, ui.scope_id().with("docs-ground"), Sense::click());
             let painter = ui.painter().clone();
-            painter.rect_filled(screen, 0.0, theme::CANVAS);
+            painter.rect_filled(screen, 0.0, theme::TOKENS.color.canvas);
             // The head: the mark, "Bios docs", and the way back.
             let head = Rect::from_min_size(screen.min, vec2(screen.width(), 57.0));
-            painter.rect_filled(head, 0.0, theme::RAIL_GROUND);
-            painter.line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0, theme::HAIRLINE));
+            painter.rect_filled(head, 0.0, theme::TOKENS.color.rail_ground);
+            painter.line_segment([head.left_bottom(), head.right_bottom()], Stroke::new(1.0, theme::TOKENS.color.hairline));
             mark::paint(&painter, pos2(head.left() + 35.0, head.center().y), 22.0);
-            painter.text(pos2(head.left() + 54.0, head.center().y - 1.0), Align2::LEFT_CENTER, "Bios", theme::serif(19.0), theme::INK);
+            painter.text(
+                pos2(head.left() + 54.0, head.center().y - 1.0),
+                Align2::LEFT_CENTER,
+                "Bios",
+                theme::serif(theme::TOKENS.text.title_md),
+                theme::TOKENS.color.ink,
+            );
             let docs_link = Rect::from_min_size(pos2(head.left() + 90.0, head.center().y - 10.0), vec2(34.0, 20.0));
             let response = ui.interact(docs_link, ui.scope_id().with("docs-index"), Sense::click());
-            painter.text(docs_link.left_center(), Align2::LEFT_CENTER, "docs", theme::sans(13.0), theme::MUTED);
+            painter.text(docs_link.left_center(), Align2::LEFT_CENTER, "docs", theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
             if response.clicked() {
                 go = Some(None);
             }
             let back_text = "Back to Bios";
-            let back_w = primitives::text_width(ui, back_text, theme::sans(13.0)) + 26.0;
+            let back_w = primitives::text_width(ui, back_text, theme::sans(theme::TOKENS.text.body)) + 26.0;
             let back = Rect::from_min_size(pos2(head.right() - 24.0 - back_w, head.center().y - 14.0), vec2(back_w, 28.0));
             let response = ui.interact(back, ui.scope_id().with("docs-back"), Sense::click());
-            painter.rect_filled(back, r(theme::RADIUS_PILL), if response.hovered() { theme::CELL } else { theme::FLOAT });
-            painter.rect_stroke(back, r(theme::RADIUS_PILL), Stroke::new(1.0, theme::HAIRLINE_STRONG), egui::StrokeKind::Inside);
-            painter.text(back.center(), Align2::CENTER_CENTER, back_text, theme::sans(13.0), theme::INK);
+            painter.rect_filled(
+                back,
+                r(theme::TOKENS.radius.pill),
+                if response.hovered() { theme::TOKENS.color.cell } else { theme::TOKENS.color.float },
+            );
+            painter.rect_stroke(back, r(theme::TOKENS.radius.pill), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), egui::StrokeKind::Inside);
+            painter.text(back.center(), Align2::CENTER_CENTER, back_text, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.ink);
             if response.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
@@ -314,16 +326,22 @@ impl Docs {
             // The sidebar.
             let mut y = top;
             for (title, pages) in SECTIONS {
-                painter.text(pos2(left, y + 7.0), Align2::LEFT_CENTER, title.to_uppercase(), theme::sans_weight(11.0, Weight::Medium), theme::MUTED);
+                painter.text(
+                    pos2(left, y + 7.0),
+                    Align2::LEFT_CENTER,
+                    title.to_uppercase(),
+                    theme::sans_weight(theme::TOKENS.text.small, Weight::Medium),
+                    theme::TOKENS.color.muted,
+                );
                 y += 22.0;
                 for page in *pages {
                     let row = Rect::from_min_size(pos2(left - 8.0, y), vec2(NAV_W, 26.0));
                     let response = ui.interact(row, ui.scope_id().with(("docs-nav", page.slug)), Sense::click());
                     let current = self.slug.as_deref() == Some(page.slug);
                     if current {
-                        painter.rect_filled(row, r(theme::RADIUS_SM), theme::ROW_ACTIVE);
+                        painter.rect_filled(row, r(theme::TOKENS.radius.sm), theme::TOKENS.color.row_active);
                     } else if response.hovered() {
-                        painter.rect_filled(row, r(theme::RADIUS_SM), theme::ROW_HOVER);
+                        painter.rect_filled(row, r(theme::TOKENS.radius.sm), theme::TOKENS.color.row_hover);
                     }
                     if response.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -332,8 +350,8 @@ impl Docs {
                         pos2(left, row.center().y),
                         Align2::LEFT_CENTER,
                         page.title,
-                        theme::sans(13.0),
-                        if current { theme::INK } else { theme::MUTED },
+                        theme::sans(theme::TOKENS.text.body),
+                        if current { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted },
                     );
                     if response.clicked() {
                         go = Some(Some(page.slug.to_string()));
@@ -359,11 +377,11 @@ impl Docs {
                     let mut y = origin + 36.0;
                     let title = page.map_or("Bios documentation", |p| p.title);
                     let lede = page.map_or("What the words mean, and how to work with them. Start at the top if you are new.", |p| p.blurb);
-                    ui.painter().text(pos2(x, y), Align2::LEFT_TOP, title, theme::serif(40.0), theme::INK);
+                    ui.painter().text(pos2(x, y), Align2::LEFT_TOP, title, theme::serif(theme::TOKENS.text.display_lg), theme::TOKENS.color.ink);
                     y += 44.0 + 10.0;
-                    let g = ui.fonts_mut(|f| f.layout(lede.to_string(), theme::sans(16.0), theme::MUTED, article_w));
+                    let g = ui.fonts_mut(|f| f.layout(lede.to_string(), theme::sans(theme::TOKENS.text.lede), theme::TOKENS.color.muted, article_w));
                     let h = g.size().y;
-                    ui.painter().galley(pos2(x, y), g, theme::MUTED);
+                    ui.painter().galley(pos2(x, y), g, theme::TOKENS.color.muted);
                     y += h + 32.0;
                     match page {
                         Some(page) => {
@@ -374,10 +392,16 @@ impl Docs {
                         None => {
                             for (title, pages) in SECTIONS {
                                 y += 12.0;
-                                ui.painter().text(pos2(x, y), Align2::LEFT_TOP, *title, theme::serif(26.0), theme::INK);
+                                ui.painter().text(
+                                    pos2(x, y),
+                                    Align2::LEFT_TOP,
+                                    *title,
+                                    theme::serif(theme::TOKENS.text.display_sm),
+                                    theme::TOKENS.color.ink,
+                                );
                                 y += 32.0 + 12.0;
                                 for page in *pages {
-                                    let w = primitives::text_width(ui, page.title, theme::sans_weight(15.0, Weight::Medium));
+                                    let w = primitives::text_width(ui, page.title, theme::sans_weight(theme::TOKENS.text.large, Weight::Medium));
                                     let link = Rect::from_min_size(pos2(x, y), vec2(w, 22.0));
                                     let response = ui.interact(link, ui.scope_id().with(("docs-index-link", page.slug)), Sense::click());
                                     if response.hovered() {
@@ -387,10 +411,16 @@ impl Docs {
                                         link.left_center(),
                                         Align2::LEFT_CENTER,
                                         page.title,
-                                        theme::sans_weight(15.0, Weight::Medium),
-                                        theme::INK,
+                                        theme::sans_weight(theme::TOKENS.text.large, Weight::Medium),
+                                        theme::TOKENS.color.ink,
                                     );
-                                    ui.painter().text(pos2(x, y + 22.0 + 10.0), Align2::LEFT_CENTER, page.blurb, theme::sans(14.0), theme::MUTED);
+                                    ui.painter().text(
+                                        pos2(x, y + 22.0 + 10.0),
+                                        Align2::LEFT_CENTER,
+                                        page.blurb,
+                                        theme::sans(theme::TOKENS.text.lead),
+                                        theme::TOKENS.color.muted,
+                                    );
                                     if response.clicked() {
                                         go = Some(Some(page.slug.to_string()));
                                     }
@@ -410,14 +440,20 @@ impl Docs {
             if show_toc && headings.len() >= 2 {
                 let tx = article_left + article_w + 48.0;
                 let mut ty = top;
-                painter.text(pos2(tx, ty + 7.0), Align2::LEFT_CENTER, "ON THIS PAGE", theme::sans_weight(11.0, Weight::Medium), theme::MUTED);
+                painter.text(
+                    pos2(tx, ty + 7.0),
+                    Align2::LEFT_CENTER,
+                    "ON THIS PAGE",
+                    theme::sans_weight(theme::TOKENS.text.small, Weight::Medium),
+                    theme::TOKENS.color.muted,
+                );
                 ty += 24.0;
                 for (i, (level, text, _)) in headings.iter().enumerate() {
-                    let indent = if *level == 3 { 12.0 } else { 0.0 };
-                    let g = ui.fonts_mut(|f| f.layout(text.clone(), theme::sans(12.0), theme::MUTED, TOC_W - indent));
+                    let indent = if *level == 3 { theme::TOKENS.space.lg } else { 0.0 };
+                    let g = ui.fonts_mut(|f| f.layout(text.clone(), theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted, TOC_W - indent));
                     let rect = Rect::from_min_size(pos2(tx + indent, ty), g.size());
                     let response = ui.interact(rect, ui.scope_id().with(("docs-toc", i)), Sense::click());
-                    let color = if response.hovered() { theme::INK } else { theme::MUTED };
+                    let color = if response.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
                     if response.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     }
@@ -452,24 +488,31 @@ impl Docs {
     ) -> f32 {
         match block {
             Block::Heading(level, text) => {
-                let (size, above, below) = if *level == 2 { (26.0, 44.0, 12.0) } else { (19.0, 28.0, 8.0) };
+                let (size, above, below) =
+                    if *level == 2 { (theme::TOKENS.text.display_sm, 44.0, 12.0) } else { (theme::TOKENS.text.title_md, 28.0, 8.0) };
                 let top = y + above - 16.0;
                 headings.push((*level, text.clone(), top));
-                ui.painter().text(pos2(x, top), Align2::LEFT_TOP, text, theme::serif(size), theme::INK);
+                ui.painter().text(pos2(x, top), Align2::LEFT_TOP, text, theme::serif(size), theme::TOKENS.color.ink);
                 top + size * 1.2 + below
             }
-            Block::Para(runs) => self.paragraph(ui, runs, pos2(x, y), width, theme::INK, go) + 16.0 + y,
+            Block::Para(runs) => self.paragraph(ui, runs, pos2(x, y), width, theme::TOKENS.color.ink, go) + 16.0 + y,
             Block::Quote(runs) => {
-                let h = self.paragraph(ui, runs, pos2(x + 16.0, y), width - 16.0, theme::MUTED, go);
-                ui.painter().line_segment([pos2(x + 1.0, y), pos2(x + 1.0, y + h)], Stroke::new(2.0, theme::HAIRLINE_STRONG));
+                let h = self.paragraph(ui, runs, pos2(x + 16.0, y), width - 16.0, theme::TOKENS.color.muted, go);
+                ui.painter().line_segment([pos2(x + 1.0, y), pos2(x + 1.0, y + h)], Stroke::new(2.0, theme::TOKENS.color.hairline_strong));
                 y + h + 20.0
             }
             Block::List { ordered, items } => {
                 let mut y = y;
                 for (i, item) in items.iter().enumerate() {
                     let marker = if *ordered { format!("{}.", i + 1) } else { "\u{2022}".to_string() };
-                    ui.painter().text(pos2(x + 16.0, y + 15.0 * 1.6 / 2.0), Align2::RIGHT_CENTER, marker, theme::sans(15.0), theme::INK);
-                    let h = self.paragraph(ui, item, pos2(x + 22.0, y), width - 22.0, theme::INK, go);
+                    ui.painter().text(
+                        pos2(x + 16.0, y + theme::TOKENS.text.large * 1.6 / 2.0),
+                        Align2::RIGHT_CENTER,
+                        marker,
+                        theme::sans(theme::TOKENS.text.large),
+                        theme::TOKENS.color.ink,
+                    );
+                    let h = self.paragraph(ui, item, pos2(x + 22.0, y), width - 22.0, theme::TOKENS.color.ink, go);
                     y += h + 7.0;
                 }
                 y + 9.0
@@ -479,7 +522,7 @@ impl Docs {
 
     /// Paints a paragraph and makes its links work; gives back its height.
     fn paragraph(&self, ui: &mut egui::Ui, runs: &[Run], at: Pos2, width: f32, color: egui::Color32, go: &mut Option<Option<String>>) -> f32 {
-        let (galley, links) = lay_out(ui, runs, width, 15.0, color);
+        let (galley, links) = lay_out(ui, runs, width, theme::TOKENS.text.large, color);
         let height = galley.size().y;
         ui.painter().galley(at, galley.clone(), color);
         for (n, (from, to, slug)) in links.iter().enumerate() {

@@ -46,21 +46,21 @@ fn corner(radius: f32, rect: Rect) -> CornerRadius {
 /// The glass ground (button.css `.oge-cell .oge-btn, .oge-cell .oge-btn-group`). The backdrop blur
 /// is not drawn: what it hides is the map's ink, which at 62% white is already faint.
 pub fn glass(painter: &Painter, rect: Rect, radius: f32) {
-    glass_over(painter, rect, radius, Color32::from_rgba_unmultiplied(255, 255, 255, 158));
+    glass_over(painter, rect, radius, theme::TOKENS.color.glass);
 }
 
 /// The glass's ring, highlight and lift over `ground`.
 fn glass_over(painter: &Painter, rect: Rect, radius: f32, ground: Color32) {
     let r = corner(radius, rect);
-    shadow(painter, rect, radius.min(rect.height() / 2.0), theme::SHADOW_GLASS);
+    shadow(painter, rect, radius.min(rect.height() / 2.0), theme::TOKENS.shadow.glass);
     painter.rect_filled(rect, r, ground);
-    painter.rect_stroke(rect, r, Stroke::new(1.0, Color32::from_rgba_unmultiplied(255, 255, 255, 179)), StrokeKind::Inside);
+    painter.rect_stroke(rect, r, Stroke::new(1.0, theme::TOKENS.color.glass_edge), StrokeKind::Inside);
     // `inset 0 1px 0 rgb(255 255 255 / 60%)`: a highlight along the inside of the top edge.
     let top = Rect::from_min_max(
         rect.min + vec2(radius.min(rect.height() / 2.0), 1.0),
         pos2(rect.max.x - radius.min(rect.height() / 2.0), rect.min.y + 2.0),
     );
-    painter.rect_filled(top, 0.0, Color32::from_rgba_unmultiplied(255, 255, 255, 153));
+    painter.rect_filled(top, 0.0, theme::TOKENS.color.glass_sheen);
 }
 
 /// What a button shows.
@@ -103,7 +103,7 @@ impl<'a> Button<'a> {
         match self.face {
             Face::Icon(..) => self.height(),
             Face::Label(text) => {
-                let pad = if self.small { 12.0 } else { 15.0 };
+                let pad = if self.small { theme::TOKENS.space.lg } else { theme::TOKENS.space.button_x };
                 text_width(ui, text, self.font()) + 2.0 * pad
             }
         }
@@ -121,7 +121,7 @@ impl<'a> Button<'a> {
         let lit = if self.active { 1.0 } else { hover_amount(ui, response.id, hovered) };
         let painter = ui.painter();
         let radius = rect.height() / 2.0;
-        let mut ink = if self.enabled { theme::MUTED } else { theme::alpha(theme::MUTED, 0.4) };
+        let mut ink = if self.enabled { theme::TOKENS.color.muted } else { theme::alpha(theme::TOKENS.color.muted, 0.4) };
         match (self.tone, self.material) {
             (Tone::Solid, material) => {
                 // A SOLID BUTTON THAT CANNOT BE PRESSED HAS TO LOOK IT. It took its full accent
@@ -129,36 +129,36 @@ impl<'a> Button<'a> {
                 // plasmids & order list" on a job whose every child was refused, both read as
                 // the one thing on the page to press — and pressing did nothing.
                 if !self.enabled {
-                    painter.rect_filled(rect, corner(radius, rect), theme::alpha(theme::ACCENT, 0.35));
-                    ink = theme::alpha(theme::ON_ACCENT, 0.75);
+                    painter.rect_filled(rect, corner(radius, rect), theme::alpha(theme::TOKENS.color.accent, 0.35));
+                    ink = theme::alpha(theme::TOKENS.color.on_accent, 0.75);
                 } else {
                     if material == Material::Glass {
-                        shadow(painter, rect, radius, theme::SHADOW_1);
+                        shadow(painter, rect, radius, theme::TOKENS.shadow.one);
                     }
-                    painter.rect_filled(rect, corner(radius, rect), theme::mix(theme::ACCENT_HOVER, theme::ACCENT, lit));
-                    ink = theme::ON_ACCENT;
+                    painter.rect_filled(rect, corner(radius, rect), theme::mix(theme::TOKENS.color.accent_hover, theme::TOKENS.color.accent, lit));
+                    ink = theme::TOKENS.color.on_accent;
                 }
             }
             (Tone::Ghost, Material::Ghost) => {
                 if lit > 0.0 {
-                    painter.rect_filled(rect, corner(radius, rect), theme::alpha(theme::CELL, lit));
+                    painter.rect_filled(rect, corner(radius, rect), theme::alpha(theme::TOKENS.color.cell, lit));
                 }
-                painter.rect_stroke(rect, corner(radius, rect), Stroke::new(1.0, theme::HAIRLINE_STRONG), StrokeKind::Inside);
+                painter.rect_stroke(rect, corner(radius, rect), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), StrokeKind::Inside);
                 if self.enabled {
-                    ink = theme::mix(theme::INK, theme::MUTED, lit);
+                    ink = theme::mix(theme::TOKENS.color.ink, theme::TOKENS.color.muted, lit);
                 }
             }
             (Tone::Ghost, Material::Glass | Material::Float) => {
                 if self.active {
-                    shadow(painter, rect, radius, theme::SHADOW_1);
-                    painter.rect_filled(rect, corner(radius, rect), theme::FLOAT);
+                    shadow(painter, rect, radius, theme::TOKENS.shadow.one);
+                    painter.rect_filled(rect, corner(radius, rect), theme::TOKENS.color.float);
                 } else if self.material == Material::Float {
-                    glass_over(painter, rect, radius, theme::FLOAT);
+                    glass_over(painter, rect, radius, theme::TOKENS.color.float);
                 } else {
                     glass(painter, rect, radius);
                 }
                 if self.enabled {
-                    ink = theme::mix(theme::INK, theme::MUTED, lit);
+                    ink = theme::mix(theme::TOKENS.color.ink, theme::TOKENS.color.muted, lit);
                 }
             }
         }
@@ -296,6 +296,15 @@ pub fn group(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material, sq
     group_sized(ui, at, segments, material, square, STANDARD, None)
 }
 
+/// Where the `index`th segment of a [`group`] at `at` sits, for a popover that has to tell the
+/// press that opened it from a press anywhere else.
+pub fn group_segment(ui: &Ui, at: Pos2, segments: &[Segment], square: bool, index: usize) -> Rect {
+    let sizes = STANDARD;
+    let x = at.x + 1.0 + 2.0 + segments.iter().take(index).map(|s| segment_width(ui, s.face, square, sizes) + sizes.gap).sum::<f32>();
+    let w = segments.get(index).map_or(0.0, |s| segment_width(ui, s.face, square, sizes));
+    Rect::from_min_size(pos2(x, at.y + (sizes.height - sizes.segment) / 2.0), vec2(w, sizes.segment))
+}
+
 /// An `.oge-btn-group-sm` (with `size="sm"` buttons) with its top-left at `at`.
 pub fn group_small(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material) -> Option<usize> {
     group_sized(ui, at, segments, material, false, SMALL, None)
@@ -329,10 +338,10 @@ fn group_sized(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material, 
         let painter = ui.painter();
         match material {
             Material::Ghost => {
-                painter.rect_stroke(rect, corner(radius, rect), Stroke::new(1.0, theme::HAIRLINE_STRONG), StrokeKind::Inside);
+                painter.rect_stroke(rect, corner(radius, rect), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), StrokeKind::Inside);
             }
             Material::Glass => glass(painter, rect, radius),
-            Material::Float => glass_over(painter, rect, radius, theme::FLOAT),
+            Material::Float => glass_over(painter, rect, radius, theme::TOKENS.color.float),
         }
     }
     let mut clicked = None;
@@ -357,19 +366,19 @@ fn group_sized(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material, 
             // opaque white group over the map was no chip at all. So: white where the group is
             // transparent or translucent, a tint where the group itself is white, and the lift
             // under both, which is what tells a chip from a patch of ground.
-            let fill = if material == Material::Float { theme::CELL_ACTIVE } else { theme::FLOAT };
-            shadow(painter, r, chip, theme::SHADOW_1);
+            let fill = if material == Material::Float { theme::TOKENS.color.cell_active } else { theme::TOKENS.color.float };
+            shadow(painter, r, chip, theme::TOKENS.shadow.one);
             painter.rect_filled(r, corner(chip, r), fill);
             if material == Material::Ghost {
-                painter.rect_stroke(r, corner(chip, r), Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
+                painter.rect_stroke(r, corner(chip, r), Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
             }
         }
         let ink = if !segment.enabled {
-            theme::alpha(theme::MUTED, 0.4)
+            theme::alpha(theme::TOKENS.color.muted, 0.4)
         } else if segment.active {
-            theme::INK
+            theme::TOKENS.color.ink
         } else {
-            theme::mix(theme::INK, theme::MUTED, hover_amount(ui, response.id, hovered))
+            theme::mix(theme::TOKENS.color.ink, theme::TOKENS.color.muted, hover_amount(ui, response.id, hovered))
         };
         face(painter, r, segment.face, theme::sans_weight(sizes.font, Weight::Book), ink);
         let response = if segment.tip.is_empty() { response } else { response.on_hover_text(segment.tip) };
@@ -385,20 +394,20 @@ fn group_sized(ui: &mut Ui, at: Pos2, segments: &[Segment], material: Material, 
 /// when it is the open one, at `--radius-sm`.
 pub fn row_ground(painter: &Painter, rect: Rect, hovered: bool, active: bool) {
     let fill = if active {
-        theme::ROW_ACTIVE
+        theme::TOKENS.color.row_active
     } else if hovered {
-        theme::ROW_HOVER
+        theme::TOKENS.color.row_hover
     } else {
         return;
     };
-    painter.rect_filled(rect, CornerRadius::same(theme::RADIUS_SM as u8), fill);
+    painter.rect_filled(rect, CornerRadius::same(theme::TOKENS.radius.sm as u8), fill);
 }
 
 /// The focus ring every `:focus-visible` rule draws: `outline: 2px solid var(--focus)`, offset
 /// `offset` (1 on fields, -2 inset on rail rows).
 pub fn focus_ring(painter: &Painter, rect: Rect, radius: f32, offset: f32) {
     let r = rect.expand(offset);
-    painter.rect_stroke(r, CornerRadius::same((radius + offset).max(0.0) as u8), Stroke::new(2.0, theme::FOCUS), StrokeKind::Outside);
+    painter.rect_stroke(r, CornerRadius::same((radius + offset).max(0.0) as u8), Stroke::new(2.0, theme::TOKENS.color.focus), StrokeKind::Outside);
 }
 
 #[cfg(test)]

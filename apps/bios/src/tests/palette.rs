@@ -66,3 +66,27 @@ fn go_to_plasmid_opens_the_one_typed_in_edit() {
     assert!(entries[hit].name.starts_with("pUC"));
     assert_eq!(app.opened.as_ref().map(|o| o.construct.name.clone()), Some(entries[hit].name.clone()));
 }
+
+/// A project that has run a build lists the same few children once per order, and the build-into
+/// palette showed those first and the plasmid anyone would build on below the fold. The children
+/// an order made now come last when the palette asks what to build into.
+#[test]
+fn the_build_into_palette_lists_the_children_of_orders_last() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(None, Duration::ZERO);
+    app.answered(Then::NewProject, Answer::Paths(vec![dir.path().join("Lab")]));
+    app.answered(Then::Import, Answer::Paths(vec![fixture("pUC19.gb"), fixture("gfp.fasta")]));
+    let session = app.session.as_ref().expect("a project");
+    session.execute("move_plasmid", &serde_json::json!({ "plasmid": "pGFP_demo", "folder": "A build/orders/1 Dec order 1/plasmids" })).unwrap();
+    app.refresh();
+    app.folder_kinds.push(("A build".into(), "job".into()));
+
+    let entries = app.palette_entries();
+    let child = entries.iter().position(|e| e.name == "pGFP_demo").unwrap();
+    assert!(entries[child].from_order);
+    assert!(!entries.iter().find(|e| e.name == "pUC19").unwrap().from_order);
+    let listed = bios_ui::quick_open::rank_for(bios_ui::quick_open::Purpose::BuildFrom, &entries, "");
+    assert_eq!(listed.last(), Some(&child), "the order's child comes last");
+    // Going somewhere lists them as it always did.
+    assert_eq!(bios_ui::quick_open::rank_for(bios_ui::quick_open::Purpose::Open, &entries, ""), rank(&entries, ""));
+}

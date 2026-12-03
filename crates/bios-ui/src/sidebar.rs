@@ -1,11 +1,11 @@
 //! The sidebar's frame and head: one column from the window's left edge, in the rail's ground, with
-//! the window's traffic lights and the panel toggle in its first row, then "← Projects", the
-//! project's name on its own line, then its quick actions as rows (glyph and words). The place's
-//! own list (the project's folders and plasmids, or Verify's verifications) fills the rest.
+//! the window's traffic lights, the panel toggle and the places in its first row, then the
+//! project's name, then its actions as rows (glyph and words). The place's own list (the
+//! project's folders and plasmids, or Verify's verifications) fills the rest.
 //!
-//! The places themselves are not rows here: they are one small group of icons on a line of their
-//! own under the window's buttons, over the way out ([`head`]) — and, while the sidebar is away
-//! and there is no such line, at the head band's left end, right of the toggle ([`places`]).
+//! The places are not rows here: they are one small group of icons at the first row's right end
+//! ([`head`]) — and, while the sidebar is away, at the head band's left end, right of the toggle
+//! ([`places`]).
 //!
 //! A deliberate departure from the web app (Max, 2026-11-22 and 23), modelled on the Claude desktop
 //! app's sidebar: the web's separate places strip (`layout/PlaceStrip.tsx`, `layout/placeStrip.css`)
@@ -43,9 +43,9 @@ impl Place {
     /// `--place-edit` / `--place-build` / `--place-verify`.
     pub fn color(self) -> Color32 {
         match self {
-            Place::Edit => theme::PLACE_EDIT,
-            Place::Build => theme::PLACE_BUILD,
-            Place::Verify => theme::PLACE_VERIFY,
+            Place::Edit => theme::TOKENS.color.place_edit,
+            Place::Build => theme::TOKENS.color.place_build,
+            Place::Verify => theme::TOKENS.color.place_verify,
         }
     }
 
@@ -68,26 +68,42 @@ impl Place {
     }
 }
 
+/// One of the head's actions: a glyph, what it does, and whether it is what the list shows now
+/// (Recently deleted, while the deleted plasmids fill the list).
+#[derive(Clone, Copy, Debug)]
+pub struct Act<'a> {
+    pub glyph: &'a [Node],
+    pub label: &'a str,
+    pub active: bool,
+}
+
 /// What the head shows.
 pub struct Head<'a> {
     pub project: &'a str,
-    /// Which place the window is in, for the group on the line under the window's buttons.
+    /// Which place the window is in, for the group in the first row.
     pub place: Place,
-    /// The quick actions under the project's name, top to bottom: a glyph and what it does.
-    pub acts: &'a [(&'a [Node], &'a str)],
+    /// The actions under the project's name, top to bottom.
+    pub acts: &'a [Act<'a>],
+}
+
+/// What the head keeps between frames: the project's name while it is being retyped.
+#[derive(Default)]
+pub struct HeadState {
+    naming: Option<(String, bool)>,
 }
 
 /// What was pressed in the head.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Pressed {
     /// The toggle in the first row: put the panel away (View > Hide Panel).
     TogglePanel,
-    /// "← Projects": leave for all projects.
-    AllProjects,
-    /// One of the places on the line under the window's buttons: go there.
+    /// One of the places in the first row: go there.
     Go(Place),
-    /// The quick action at this index of `Head::acts`.
-    Act(usize),
+    /// The action at this index of `Head::acts`, and the row it was pressed in, for a menu to
+    /// open under.
+    Act(usize, Rect),
+    /// The project's name was retyped to this.
+    Rename(String),
 }
 
 /// Where the toggle's centre sits from the window's left edge: just after the traffic lights,
@@ -97,130 +113,163 @@ pub enum Pressed {
 /// it, so there is nothing to clear there and the 100pt would be an empty gutter down the left of
 /// every window.
 const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 100.0 } else { 16.0 };
-/// The places' own line, under the first row: the group and the air around it.
+/// The places' own line, under the first row, for a sidebar dragged too narrow to hold them
+/// beside the toggle.
 const PLACES_H: f32 = 40.0;
-/// Where that group starts in the sidebar, so its first icon stands over the glyphs of the rows
-/// under it (a row insets 4, then 10 to its glyph's left edge, and a segment 3 to the icon's box).
-const PILL_X: f32 = 7.0;
-/// The "← Projects" row under the first row, a little apart from the name under it.
-const BACK_H: f32 = theme::SIDE_ROW + 4.0;
 /// The project's name line.
-const NAME_H: f32 = 34.0;
+const NAME_H: f32 = 36.0;
 /// A row's slot, the row and its 1px margin above and below, as a plasmid row.
-const ROW: f32 = theme::SIDE_ROW;
+const ROW: f32 = theme::TOKENS.sidebar.row;
 /// How far right the toggle reaches, from the window's left edge, so what follows it in the head
 /// can start clear of it.
 pub const TOGGLE_END: f32 = TOGGLE_X + 12.0;
 
 fn radius() -> CornerRadius {
-    CornerRadius::same(theme::RADIUS_SM as u8)
+    CornerRadius::same(theme::TOKENS.radius.sm as u8)
 }
 
 /// Draws the sidebar's ground in `rect`, before anything else in it.
 pub fn ground(ui: &egui::Ui, rect: Rect) {
-    ui.painter().with_clip_rect(rect).rect_filled(rect, 0.0, theme::RAIL_GROUND);
+    ui.painter().with_clip_rect(rect).rect_filled(rect, 0.0, theme::TOKENS.color.rail_ground);
 }
 
 /// The panel toggle, centred in the head band whose top is `top`, measured from the window's left
 /// edge `left`. `hidden` picks the glyph: open while the panel is away, close while it is shown.
 pub fn toggle(ui: &mut egui::Ui, left: f32, top: f32, hidden: bool) -> bool {
-    let at = Pos2::new(left + TOGGLE_X, top + theme::HEAD_H / 2.0);
+    let at = Pos2::new(left + TOGGLE_X, top + theme::TOKENS.size.head_h / 2.0);
     let r = Rect::from_center_size(at, vec2(24.0, 24.0));
     let response = ui.interact(r, ui.scope_id().with("sidebar-toggle"), Sense::click());
     let hovered = response.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        ui.painter().rect_filled(r, radius(), theme::alpha(theme::INK, 0.06));
+        ui.painter().rect_filled(r, radius(), theme::alpha(theme::TOKENS.color.ink, 0.06));
     }
     let glyph = if hidden { lucide::PANEL_LEFT_OPEN } else { lucide::PANEL_LEFT_CLOSE };
-    icon::paint(ui.painter(), at, 16.0, glyph, if hovered { theme::INK } else { theme::MUTED });
+    icon::paint(ui.painter(), at, 16.0, glyph, if hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
     let tip = if hidden { "Show panel (⌘⇧\\)" } else { "Hide panel (⌘⇧\\)" };
     response.on_hover_text(tip).clicked()
 }
 
-/// Draws the head in the top of the sidebar `rect`: the first row with the toggle, the project's
-/// name, its actions, the places. Says where the place's own list starts, and what was pressed.
-pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>) -> (f32, Option<Pressed>) {
+/// Draws the head in the top of the sidebar `rect` and says where the place's own list starts,
+/// and what was pressed.
+///
+/// THE CLAUDE APP'S SIDEBAR, READ FOR BIOS (Max, 2026-12-02: "look how simple this is"): the
+/// first row holds the window's buttons, the toggle and the places; then the project's name, the
+/// one title in the column, which a click retypes; then the actions as plain rows of a glyph and
+/// words (New, Search, All projects, Recently deleted in Edit). "← Projects" was a row of its own
+/// over the name and the places a line of their own; the way out is one of the actions now, and
+/// the places stand in the first row whenever the sidebar is wide enough to hold them there.
+pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>, state: &mut HeadState) -> (f32, Option<Pressed>) {
     let painter = ui.painter().with_clip_rect(rect);
     let mut pressed = None;
-    // The first row: the traffic lights, then the toggle; the rest of it moves the window.
     if toggle(ui, rect.left(), rect.top(), false) {
         pressed = Some(Pressed::TogglePanel);
     }
 
-    // THE PLACES ON A LINE OF THEIR OWN (Max, 2026-11-29: "put the build edit verification on a
-    // separate line below, above projects"). Level with the traffic lights they had only the
-    // gap between the toggle and the sidebar's edge to stand in: on any ordinary width they
-    // reached past it into the tab strip, which pushed the first tab along and left the patch of
-    // band they hung over belonging to neither column.
-    let places_row = Rect::from_min_size(pos2(rect.left(), rect.top() + theme::HEAD_H), vec2(rect.width(), PLACES_H));
-    let pill_at = pos2(rect.left() + PILL_X, places_row.center().y - SMALL_GROUP_H / 2.0);
+    // The places at the first row's right end, clear of the toggle; on a sidebar dragged too
+    // narrow for that, on a line of their own under it, where they stood before.
+    let segments = place_segments(head.place);
+    let width = primitives::group_small_square_width(ui, &segments);
+    let band = theme::TOKENS.size.head_h;
+    let in_band = rect.right() - theme::TOKENS.space.md - width >= rect.left() + TOGGLE_END + theme::TOKENS.space.md;
+    let (pill_at, mut top) = if in_band {
+        (pos2(rect.right() - theme::TOKENS.space.md - width, rect.top() + (band - SMALL_GROUP_H) / 2.0), rect.top() + band)
+    } else {
+        (pos2(rect.left() + theme::TOKENS.space.md, rect.top() + band + (PLACES_H - SMALL_GROUP_H) / 2.0), rect.top() + band + PLACES_H)
+    };
     if let Some(place) = pill(ui, pill_at, head.place) {
         pressed = Some(Pressed::Go(place));
     }
 
-    // The way out, a row like the rest: an arrow and "Projects" (Max, 2026-11-23).
-    let back_row = Rect::from_min_size(pos2(rect.left(), places_row.bottom()), vec2(rect.width(), BACK_H));
-    let back = Rect::from_min_size(pos2(rect.left() + 4.0, back_row.top() + 1.0), vec2(rect.width() - 8.0, ROW - 2.0));
-    let response = ui.interact(back, ui.scope_id().with("sidebar-project"), Sense::click());
-    let hovered = response.hovered();
-    if hovered {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        painter.rect_filled(back, radius(), theme::alpha(theme::INK, 0.05));
-    }
-    icon::paint(
-        &painter,
-        pos2(back.left() + 10.0 + 8.0, back.center().y),
-        theme::SIDE_ICON,
-        lucide::ARROW_LEFT,
-        if hovered { theme::INK } else { theme::SIDE_GLYPH },
+    // The project's name, in the place's words' column. A click retypes it, as a plasmid's name
+    // is retyped in its row; Enter or clicking away keeps it, Escape lets it go.
+    let name_row = Rect::from_min_size(pos2(rect.left(), top + theme::TOKENS.space.xs), vec2(rect.width(), NAME_H));
+    top = name_row.bottom();
+    let slot = Rect::from_min_max(
+        pos2(rect.left() + theme::TOKENS.space.xs, name_row.top() + theme::TOKENS.space.xxs),
+        pos2(rect.right() - theme::TOKENS.space.xs, name_row.bottom() - theme::TOKENS.space.xxs),
     );
-    painter.text(pos2(back.left() + 10.0 + 16.0 + 10.0, back.center().y), Align2::LEFT_CENTER, "Projects", theme::sans(theme::SIDE_TEXT), theme::INK);
-    if response.clicked() {
-        pressed = Some(Pressed::AllProjects);
-    }
-
-    // The project's name, on a line of its own; the whole name shows on hover when it is clipped.
-    let name_row = Rect::from_min_size(pos2(rect.left(), back_row.bottom()), vec2(rect.width(), NAME_H));
-    let name_font = theme::sans_weight(15.0, Weight::Semibold);
-    let name_left = rect.left() + 14.0;
-    let room = (rect.right() - 10.0 - name_left).max(0.0);
-    let (shown, font, ink) = if head.project.is_empty() {
-        ("Untitled project".to_string(), theme::sans(15.0), theme::MUTED)
+    let name_left = slot.left() + theme::TOKENS.sidebar.glyph_x;
+    let name_font = theme::sans_weight(theme::TOKENS.sidebar.title, Weight::Semibold);
+    if let Some((text, focused)) = state.naming.as_mut() {
+        painter.rect_filled(slot, radius(), theme::TOKENS.color.cell);
+        painter.rect_stroke(slot, radius(), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), egui::StrokeKind::Inside);
+        let field = Rect::from_min_max(pos2(name_left, slot.center().y - 11.0), pos2(slot.right() - theme::TOKENS.space.md, slot.center().y + 11.0));
+        let edit = egui::TextEdit::singleline(text)
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .font(name_font.clone())
+            .text_color(theme::TOKENS.color.ink)
+            .desired_width(field.width());
+        let response = ui.put(field, edit);
+        if !*focused {
+            response.request_focus();
+            *focused = true;
+        }
+        let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape)) && (response.has_focus() || response.lost_focus());
+        if escaped {
+            state.naming = None;
+        } else if response.lost_focus() {
+            let typed = text.trim().to_string();
+            state.naming = None;
+            if !typed.is_empty() && typed != head.project {
+                pressed = Some(Pressed::Rename(typed));
+            }
+        }
     } else {
-        (clip(ui, head.project, &name_font, room), name_font, theme::INK)
-    };
-    if shown != head.project && !head.project.is_empty() {
-        let name_rect = Rect::from_min_max(pos2(name_left, name_row.top()), pos2(rect.right() - 10.0, name_row.bottom()));
-        ui.interact(name_rect, ui.scope_id().with("sidebar-name"), Sense::hover()).on_hover_text(head.project);
+        let response = ui.interact(slot, ui.scope_id().with("sidebar-name"), Sense::click());
+        let named = !head.project.is_empty();
+        if response.hovered() && named {
+            ui.ctx().set_cursor_icon(CursorIcon::Text);
+            painter.rect_filled(slot, radius(), theme::TOKENS.color.row_hover);
+        }
+        let room = (slot.right() - theme::TOKENS.space.md - name_left).max(0.0);
+        let (shown, font, ink) = if named {
+            (clip(ui, head.project, &name_font, room), name_font, theme::TOKENS.color.ink)
+        } else {
+            ("Untitled project".to_string(), theme::sans(theme::TOKENS.sidebar.title), theme::TOKENS.color.muted)
+        };
+        painter.text(pos2(name_left, slot.center().y), Align2::LEFT_CENTER, shown, font, ink);
+        if named && response.on_hover_text(format!("{} · click to rename", head.project)).clicked() {
+            state.naming = Some((head.project.to_string(), false));
+        }
     }
-    painter.text(pos2(name_left, name_row.center().y), Align2::LEFT_CENTER, shown, font, ink);
 
-    // The quick actions, a row each: the glyph and what it does.
-    let mut top = name_row.bottom();
-    for (i, (glyph, label)) in head.acts.iter().enumerate() {
-        let row = Rect::from_min_size(pos2(rect.left() + 4.0, top + 1.0), vec2(rect.width() - 8.0, ROW - 2.0));
+    // The actions, a row each: the glyph and what it does.
+    top += theme::TOKENS.space.xs;
+    for (i, act) in head.acts.iter().enumerate() {
+        let row = Rect::from_min_size(pos2(rect.left() + theme::TOKENS.space.xs, top + 1.0), vec2(rect.width() - 8.0, ROW - 2.0));
         top += ROW;
         let response = ui.interact(row, ui.scope_id().with(("sidebar-act", i)), Sense::click());
         let hovered = response.hovered();
+        if act.active {
+            painter.rect_filled(row, radius(), theme::TOKENS.color.row_active);
+        } else if hovered {
+            painter.rect_filled(row, radius(), theme::TOKENS.color.row_hover);
+        }
         if hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-            painter.rect_filled(row, radius(), theme::alpha(theme::INK, 0.05));
         }
         icon::paint(
             &painter,
-            pos2(row.left() + 10.0 + 8.0, row.center().y),
-            theme::SIDE_ICON,
-            glyph,
-            if hovered { theme::INK } else { theme::SIDE_GLYPH },
+            pos2(row.left() + theme::TOKENS.sidebar.glyph_x + theme::TOKENS.sidebar.icon / 2.0, row.center().y),
+            theme::TOKENS.sidebar.icon,
+            act.glyph,
+            if hovered || act.active { theme::TOKENS.color.ink } else { theme::TOKENS.color.glyph },
         );
-        painter.text(pos2(row.left() + 10.0 + 16.0 + 10.0, row.center().y), Align2::LEFT_CENTER, *label, theme::sans(theme::SIDE_TEXT), theme::INK);
+        painter.text(
+            pos2(row.left() + theme::TOKENS.sidebar.words_x, row.center().y),
+            Align2::LEFT_CENTER,
+            act.label,
+            theme::sans(theme::TOKENS.sidebar.text),
+            theme::TOKENS.color.ink,
+        );
         if response.clicked() {
-            pressed = Some(Pressed::Act(i));
+            pressed = Some(Pressed::Act(i, row));
         }
     }
 
-    (top + 8.0, pressed)
+    (top + theme::TOKENS.space.md, pressed)
 }
 
 /// The places as one small group of icons, top-left at `at`: icons alone, as the Claude app's
@@ -246,22 +295,27 @@ fn pill(ui: &mut egui::Ui, at: Pos2, current: Place) -> Option<Place> {
 pub fn places(ui: &mut egui::Ui, left: f32, top: f32, nav_right: Option<f32>, current: Place) -> Option<Place> {
     let segments = place_segments(current);
     let width = primitives::group_small_square_width(ui, &segments);
-    let at = pos2(left + PLACES_X, top + (theme::HEAD_H - SMALL_GROUP_H) / 2.0);
+    let at = pos2(left + PLACES_X, top + (theme::TOKENS.size.head_h - SMALL_GROUP_H) / 2.0);
     // The ground behind it, so nothing drawn in the band earlier — the sidebar's divider when the
     // group reaches past a narrow sidebar — runs through the pill: the rail's ground as far as the
     // sidebar goes, the work column's beyond it.
-    let behind = Rect::from_min_max(pos2(at.x - PLACES_GAP, top), pos2(at.x + width + PLACES_GAP, top + theme::HEAD_H));
+    let behind = Rect::from_min_max(pos2(at.x - PLACES_GAP, top), pos2(at.x + width + PLACES_GAP, top + theme::TOKENS.size.head_h));
     let edge = nav_right.unwrap_or(behind.left()).clamp(behind.left(), behind.right());
     let painter = ui.painter();
-    painter.rect_filled(Rect::from_min_max(behind.min, pos2(edge, behind.bottom())), 0.0, theme::RAIL_GROUND);
-    painter.rect_filled(Rect::from_min_max(pos2(edge, behind.top()), behind.max), 0.0, theme::CANVAS);
+    painter.rect_filled(Rect::from_min_max(behind.min, pos2(edge, behind.bottom())), 0.0, theme::TOKENS.color.rail_ground);
+    painter.rect_filled(Rect::from_min_max(pos2(edge, behind.top()), behind.max), 0.0, theme::TOKENS.color.canvas);
     pill(ui, at, current)
 }
 
 fn place_segments(current: Place) -> Vec<Segment<'static>> {
     Place::ALL
         .iter()
-        .map(|place| Segment { face: Face::Icon(place.icon(), theme::SIDE_ICON), active: *place == current, enabled: true, tip: place.tip() })
+        .map(|place| Segment {
+            face: Face::Icon(place.icon(), theme::TOKENS.sidebar.icon),
+            active: *place == current,
+            enabled: true,
+            tip: place.tip(),
+        })
         .collect()
 }
 
@@ -275,7 +329,7 @@ pub fn places_end(ui: &egui::Ui) -> f32 {
 /// traffic lights.
 const PLACES_X: f32 = TOGGLE_END + 8.0;
 /// The air each side of the places, which their ground takes in.
-const PLACES_GAP: f32 = 6.0;
+const PLACES_GAP: f32 = theme::TOKENS.space.sm;
 /// A small button group's height (`.oge-btn-group-sm`), to centre it in the band.
 const SMALL_GROUP_H: f32 = 28.0;
 
@@ -285,16 +339,16 @@ const SMALL_GROUP_H: f32 = 28.0;
 pub fn edge(ui: &mut egui::Ui, rect: Rect) -> Option<(f32, bool)> {
     let painter = ui.painter().with_clip_rect(rect);
     let edge = rect.right() - 0.5;
-    painter.line_segment([pos2(edge, rect.top()), pos2(edge, rect.bottom())], Stroke::new(1.0, theme::HAIRLINE_STRONG));
+    painter.line_segment([pos2(edge, rect.top()), pos2(edge, rect.bottom())], Stroke::new(1.0, theme::TOKENS.color.hairline_strong));
     // Clear of the head band, which moves the window.
-    let grip = Rect::from_min_max(pos2(rect.right() - 9.0, rect.top() + theme::HEAD_H), rect.max);
+    let grip = Rect::from_min_max(pos2(rect.right() - 9.0, rect.top() + theme::TOKENS.size.head_h), rect.max);
     let response = ui.interact(grip, ui.scope_id().with("rail-resizer"), Sense::click_and_drag());
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeColumn);
-        painter.line_segment([pos2(edge, rect.top()), pos2(edge, rect.bottom())], Stroke::new(1.0, theme::ACCENT));
+        painter.line_segment([pos2(edge, rect.top()), pos2(edge, rect.bottom())], Stroke::new(1.0, theme::TOKENS.color.accent));
     }
     let width = if response.double_clicked() {
-        Some((theme::NAV_FULL_W, true))
+        Some((theme::TOKENS.sidebar.width, true))
     } else {
         response
             .interact_pointer_pos()
@@ -309,59 +363,80 @@ pub fn edge(ui: &mut egui::Ui, rect: Rect) -> Option<(f32, bool)> {
 mod tests {
     use egui::{Event, PointerButton, Pos2, Rect, pos2, vec2};
 
-    use super::{Head, PILL_X, PLACES_X, Place, Pressed, TOGGLE_X, head, places};
+    use super::{Act, Head, HeadState, PLACES_X, Place, Pressed, TOGGLE_X, head, places};
 
-    /// Clicks at `at` over a few frames of the head in a 200-wide sidebar, and says what was pressed.
-    fn click(at: Pos2) -> Vec<Pressed> {
+    /// Clicks at `at` over a few frames of the head in a sidebar `width` wide, and says what was
+    /// pressed and where the list starts.
+    fn click_in(width: f32, at: Pos2) -> (Vec<Pressed>, f32) {
         let ctx = egui::Context::default();
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(200.0, 900.0));
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0));
         let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         let mut out = Vec::new();
+        let mut state = HeadState::default();
+        let mut list_top = 0.0;
         for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)], vec![]] {
             let input = egui::RawInput { events, screen_rect: Some(rect), ..egui::RawInput::default() };
             ctx.run_ui(input, |ui| {
-                let acts: [(&[crate::icon::Node], &str); 1] = [(crate::lucide::PLUS, "New")];
-                let (top, pressed) = head(ui, rect, &Head { project: "Reporter plasmids", place: Place::Edit, acts: &acts });
-                assert!(top > 38.0 + 40.0 + 38.0 + 34.0 + 34.0, "the list starts under the quick actions");
+                let acts = [
+                    Act { glyph: crate::lucide::PLUS, label: "New", active: false },
+                    Act { glyph: crate::lucide::ARROW_LEFT, label: "All projects", active: false },
+                ];
+                let (top, pressed) = head(ui, rect, &Head { project: "Reporter plasmids", place: Place::Edit, acts: &acts }, &mut state);
+                list_top = top;
                 out.extend(pressed);
             })
             .drop_without_applying_deltas();
         }
-        out
+        (out, list_top)
     }
+
+    fn click(at: Pos2) -> Vec<Pressed> {
+        click_in(232.0, at).0
+    }
+
+    /// Where the name's line and the first action's row are, in a sidebar wide enough to hold
+    /// the places in the first row: the band, 4 of air, the 36 of the name, 4 more.
+    const NAME_Y: f32 = 38.0 + 4.0 + 18.0;
+    const FIRST_ACT_Y: f32 = 38.0 + 4.0 + 36.0 + 4.0 + 17.0;
 
     #[test]
     fn the_first_row_holds_the_toggle_clear_of_the_window_s_own_buttons() {
         assert_eq!(click(pos2(TOGGLE_X, 19.0)), [Pressed::TogglePanel]);
-        // On a Mac the traffic lights sit to the toggle's left, and nothing of the sidebar's
-        // takes a click there. Windows draws its buttons in a title bar of its own, above the
-        // head, so the toggle starts at the edge and there is no gutter to keep clear.
         if cfg!(target_os = "macos") {
             assert!(click(pos2(45.0, 19.0)).is_empty());
         }
     }
 
+    /// THE NAME COMES FIRST AND THE ACTIONS ARE ROWS UNDER IT (Max, 2026-12-02): there is no
+    /// "← Projects" row over the name any more; "All projects" is one of the actions.
     #[test]
-    fn projects_leads_out_the_name_stands_alone_and_an_action_is_a_row() {
-        assert_eq!(click(pos2(150.0, 38.0 + 40.0 + 17.0)), [Pressed::AllProjects]);
-        assert!(click(pos2(30.0, 38.0 + 40.0 + 38.0 + 17.0)).is_empty());
-        assert_eq!(click(pos2(150.0, 38.0 + 40.0 + 38.0 + 34.0 + 17.0)), [Pressed::Act(0)]);
+    fn the_name_stands_over_the_actions_and_an_action_is_a_row() {
+        // A click on the name starts retyping it, which presses nothing yet.
+        assert!(click(pos2(60.0, NAME_Y)).is_empty());
+        assert!(matches!(click(pos2(150.0, FIRST_ACT_Y)).as_slice(), [Pressed::Act(0, _)]));
+        assert!(matches!(click(pos2(150.0, FIRST_ACT_Y + 34.0)).as_slice(), [Pressed::Act(1, _)]));
+        let (_, top) = click_in(232.0, pos2(0.0, 899.0));
+        assert!(top >= FIRST_ACT_Y + 17.0 + 34.0, "the list starts under the actions");
     }
 
-    /// THE PLACES HAVE A LINE OF THEIR OWN, under the window's buttons and over the way out, and
-    /// what is under them has moved down by it. In the first row they stood in the gap between
-    /// the toggle and the sidebar's edge, which on any ordinary width is not wide enough for
-    /// them: they reached over the divider into the tabs.
+    /// THE PLACES STAND IN THE FIRST ROW at its right end, and on a sidebar dragged too narrow
+    /// for that, on a line of their own under it, with everything under them moved down.
     #[test]
-    fn the_places_stand_on_their_own_line_under_the_window_s_buttons() {
-        // The second and third segments of the group, which starts PILL_X in and runs 24-wide
-        // segments 2 apart after 1 of border and 2 of padding, in the middle of the 40 high line.
-        let segment = |which: f32| pos2(PILL_X + 3.0 + which * 26.0 + 12.0, 38.0 + 20.0);
+    fn the_places_stand_at_the_first_row_s_right_end_or_under_it_when_narrow() {
+        let ctx = egui::Context::default();
+        let mut width = 0.0;
+        ctx.run_ui(egui::RawInput::default(), |ui| width = super::primitives::group_small_square_width(ui, &super::place_segments(Place::Edit)))
+            .drop_without_applying_deltas();
+        let left = 232.0 - 8.0 - width;
+        let segment = |which: f32| pos2(left + 3.0 + which * 26.0 + 12.0, 19.0);
         assert_eq!(click(segment(1.0)), [Pressed::Go(Place::Build)]);
         assert_eq!(click(segment(2.0)), [Pressed::Go(Place::Verify)]);
-        // The place you are in does nothing, and the line is not the way out.
-        assert!(click(segment(0.0)).is_empty());
-        assert!(click(pos2(150.0, 38.0 + 20.0)).is_empty());
+        assert!(click(segment(0.0)).is_empty(), "the place you are in does nothing");
+
+        let narrow = 170.0;
+        let under = |which: f32| pos2(8.0 + 3.0 + which * 26.0 + 12.0, 38.0 + 20.0);
+        assert_eq!(click_in(narrow, under(1.0)).0, [Pressed::Go(Place::Build)]);
+        assert!(click_in(narrow, pos2(150.0, FIRST_ACT_Y + 40.0)).0.iter().any(|p| matches!(p, Pressed::Act(0, _))));
     }
 
     /// Presses at `at` over a few frames of the places in a head band 600 wide, and says where it

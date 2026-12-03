@@ -28,19 +28,19 @@ use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Key, Pos2, Rect, S
 
 use crate::primitives::text_width;
 use crate::theme::{self, Weight};
-use crate::{icon, kind_icons, lucide, rail_menu};
+use crate::{icon, lucide, rail_menu};
 
 /// Below this many plasmids a project is short enough to read, so there is no search field
 /// (`SEARCH_AT`).
 pub const SEARCH_AT: usize = 8;
 /// A row's slot: 30 for `.rail-file`, and its 1px margin above and below.
-const ROW: f32 = theme::SIDE_ROW;
+const ROW: f32 = theme::TOKENS.sidebar.row;
 /// `.rail-file-row`'s indent per level (`--depth * 13px`).
-const INDENT: f32 = 13.0;
+const INDENT: f32 = theme::TOKENS.space.tree_indent;
 /// A section header's slot.
 const HEADER: f32 = 28.0;
 /// The space above every section but the first.
-const SECTION_GAP: f32 = 6.0;
+const SECTION_GAP: f32 = theme::TOKENS.space.sm;
 /// The key "No folder" is remembered under; no folder can have an empty path.
 const LOOSE: &str = "";
 /// The key of the Recently deleted section, which is no folder and takes no drop.
@@ -318,6 +318,17 @@ fn by_name(kept: &mut (u64, Vec<usize>), listing: &[Listed]) -> Vec<usize> {
     kept.1.clone()
 }
 
+/// How many plasmids a folder holds, in it and in the folders inside it.
+fn plasmids_in(children: &[Node<'_>]) -> usize {
+    children
+        .iter()
+        .map(|node| match node {
+            Node::Plasmid(_) => 1,
+            Node::Folder { children, .. } => plasmids_in(children),
+        })
+        .sum()
+}
+
 /// Every folder in the tree, for Move to.
 fn folders_in(nodes: &[Node<'_>], out: &mut Vec<String>) {
     for node in nodes {
@@ -374,11 +385,11 @@ pub fn clip(ui: &Ui, text: &str, font: &FontId, width: f32) -> String {
 
 /// `color-mix(in srgb, var(--ink) <amount>, transparent)`.
 fn ink_wash(amount: f32) -> Color32 {
-    theme::alpha(theme::INK, amount)
+    theme::alpha(theme::TOKENS.color.ink, amount)
 }
 
 fn radius() -> CornerRadius {
-    CornerRadius::same(theme::RADIUS_SM as u8)
+    CornerRadius::same(theme::TOKENS.radius.sm as u8)
 }
 
 /// A name box, as `.rail-file-rename` draws one: no frame, 13px, in the row it names.
@@ -386,13 +397,15 @@ fn name_box(ui: &mut Ui, rect: Rect, typing: &mut Typing, hint: &str) -> Option<
     let edit = egui::TextEdit::singleline(&mut typing.text)
         .frame(egui::Frame::NONE)
         .margin(egui::Margin::ZERO)
-        .font(theme::sans(13.0))
-        .text_color(theme::INK)
-        .hint_text(egui::RichText::new(hint).color(theme::MUTED))
+        .font(theme::sans(theme::TOKENS.text.body))
+        .text_color(theme::TOKENS.color.ink)
+        .hint_text(egui::RichText::new(hint).color(theme::TOKENS.color.muted))
         .desired_width(rect.width());
     let response = ui.put(rect, edit);
     if !typing.focused {
         response.request_focus();
+        // A box opened off screen looks like a button that did nothing.
+        response.scroll_to_me(None);
         typing.focused = true;
     }
     // Enter commits, and so does clicking away: a name you just typed means you meant it.
@@ -409,9 +422,25 @@ impl Nav {
         *self = Nav { shut: shut_folders.into_iter().collect(), ..Nav::default() };
     }
 
-    /// Starts naming a new folder at the top of the project (the head's new-folder action).
+    /// Starts naming a new folder at the top of the project.
     pub fn start_new_folder(&mut self) {
         self.naming = Some((String::new(), Typing { text: String::new(), focused: false }));
+    }
+
+    /// Opens the ways to add something, under the head's New row `row`: a plasmid, a folder,
+    /// files from disk.
+    pub fn open_new_menu(&mut self, row: Rect) {
+        self.open_menu(Some(pos2(row.left() + theme::TOKENS.space.md, row.bottom() + theme::TOKENS.space.xxs)), Nav::blank_menu());
+    }
+
+    /// Recently deleted, the head's action: the list shows what was deleted instead of the
+    /// project, until it is pressed again or a plasmid is brought back.
+    pub fn toggle_deleted(&mut self) {
+        self.deleted_open = !self.deleted_open;
+    }
+
+    pub fn showing_deleted(&self) -> bool {
+        self.deleted_open
     }
 
     /// The sections the plasmid in front sits in, which open when it comes to the front.
@@ -481,9 +510,9 @@ impl Nav {
 
     fn blank_menu() -> Vec<Vec<Item>> {
         vec![vec![
-            Item::new("Import files…", Does::Choose(Chosen::Import)),
             Item::new("New plasmid", Does::Choose(Chosen::NewPlasmid)),
             Item::new("New folder", Does::NewFolderIn(String::new())),
+            Item::new("Import files…", Does::Choose(Chosen::Import)),
         ]]
     }
 
@@ -540,16 +569,16 @@ impl Nav {
         }
         if count >= SEARCH_AT || !query.is_empty() || self.search_open {
             let field = Rect::from_min_size(pos2(rect.left() + 4.0, top), vec2(rect.width() - 8.0, 30.0));
-            painter.rect_filled(field, radius(), theme::CELL);
-            icon::paint(&painter, pos2(field.left() + 9.0 + 7.0, field.center().y), 14.0, lucide::SEARCH, theme::MUTED);
+            painter.rect_filled(field, radius(), theme::TOKENS.color.cell);
+            icon::paint(&painter, pos2(field.left() + 9.0 + 7.0, field.center().y), 14.0, lucide::SEARCH, theme::TOKENS.color.muted);
             let input =
                 Rect::from_min_max(pos2(field.left() + 9.0 + 14.0 + 7.0, field.center().y - 9.0), pos2(field.right() - 9.0, field.center().y + 9.0));
             let edit = egui::TextEdit::singleline(query)
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
-                .font(theme::sans(13.0))
-                .text_color(theme::INK)
-                .hint_text(egui::RichText::new("Search this project").color(theme::MUTED))
+                .font(theme::sans(theme::TOKENS.text.body))
+                .text_color(theme::TOKENS.color.ink)
+                .hint_text(egui::RichText::new("Search this project").color(theme::TOKENS.color.muted))
                 .desired_width(input.width());
             let response = ui.put(input, edit);
             if model.focus_search {
@@ -576,17 +605,16 @@ impl Nav {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let mut ctx =
                     Rows { model, folders: &folder_paths, out: &mut out, folder_rows: &mut folder_rows, menu: &mut row_menu, started: false };
-                if searching {
+                if self.deleted_open && !searching {
+                    self.deleted_rows(ui, model, &mut ctx);
+                } else if searching {
                     self.hits(ui, model, query, ctx.out);
                 } else if nodes.is_empty() && self.naming.is_none() {
                     hint(ui, if model.building { "No builds yet." } else { "Nothing here yet." });
                 } else {
                     self.sections(ui, &nodes, &mut ctx);
                 }
-                if !searching && !model.deleted.is_empty() {
-                    self.deleted_rows(ui, model, &mut ctx);
-                }
-                ui.add_space(2.0);
+                ui.add_space(theme::TOKENS.space.xxs);
                 // The rest of the column: right-click here offers the ways to add something.
                 let rest = ui.available_rect_before_wrap();
                 let rest = Rect::from_min_max(rest.min, pos2(rest.max.x, rest.max.y.max(body.bottom())));
@@ -614,10 +642,15 @@ impl Nav {
         out
     }
 
-    /// The top of the list: a section for each folder, a new folder being named, and the plasmids
+    /// The top of the list: a new folder being named, a section for each folder, and the plasmids
     /// in no folder, under "No folder" when there are folders to tell them from.
     fn sections(&mut self, ui: &mut Ui, nodes: &[Node<'_>], ctx: &mut Rows<'_, '_>) {
         let loose: Vec<&Listed> = nodes.iter().filter_map(|n| if let Node::Plasmid(l) = n { Some(*l) } else { None }).collect();
+        // First, under the New folder that asked for it: after every folder it was forty rows
+        // down and off screen.
+        if self.naming.as_ref().is_some_and(|(parent, _)| parent.is_empty()) {
+            self.new_folder_row(ui, 0, ctx.out);
+        }
         let mut any_folder = false;
         for node in nodes {
             if let Node::Folder { path, name, children } = node {
@@ -625,15 +658,12 @@ impl Nav {
                 self.section(ui, path, name, children, 0, ctx);
             }
         }
-        if self.naming.as_ref().is_some_and(|(parent, _)| parent.is_empty()) {
-            self.new_folder_row(ui, 0, ctx.out);
-        }
         if loose.is_empty() {
             return;
         }
         if any_folder {
             let open = !self.shut.contains(LOOSE);
-            let pressed = self.header(ui, LOOSE, "No folder", None, open, 0, false, ctx);
+            let pressed = self.header(ui, LOOSE, "No folder", None, open, 0, false, loose.len(), ctx);
             if pressed.toggle {
                 self.set_open(LOOSE, !open, ctx.out);
             }
@@ -656,10 +686,10 @@ impl Nav {
         let glyph = match ctx.model.folder_kinds.iter().find(|(f, _)| f == path).map(|(_, kind)| kind.as_str()) {
             // Build borrows BUILD's own icon and colour, so the section and the place that filled
             // it read as one thing. Verification does the same with Verify's.
-            Some("build") => Some((lucide::BLOCKS, theme::PLACE_BUILD)),
+            Some("build") => Some((lucide::BLOCKS, theme::TOKENS.color.place_build)),
             // A job is a table of combinations, and its mark says so: rows, in Build's colour.
-            Some("job") => Some((lucide::ROWS_2, theme::PLACE_BUILD)),
-            Some("verification") => Some((lucide::CIRCLE_CHECK, theme::PLACE_VERIFY)),
+            Some("job") => Some((lucide::ROWS_2, theme::TOKENS.color.place_build)),
+            Some("verification") => Some((lucide::CIRCLE_CHECK, theme::TOKENS.color.place_verify)),
             _ => None,
         };
         if let Some((Target::Folder(p), typing)) = self.renaming.as_mut().filter(|(t, _)| *t == Target::Folder(path.to_string())) {
@@ -668,9 +698,10 @@ impl Nav {
             }
             ctx.started = true;
             let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
-            let row = slot.shrink2(vec2(4.0, 1.0));
+            let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
             let left = row.left() + depth as f32 * INDENT;
-            let field = Rect::from_min_max(pos2(left + 10.0, row.center().y - 9.0), pos2(row.right() - 10.0, row.center().y + 9.0));
+            let field =
+                Rect::from_min_max(pos2(left + theme::TOKENS.sidebar.glyph_x, row.center().y - 9.0), pos2(row.right() - 10.0, row.center().y + 9.0));
             let from = p.clone();
             if let Some(commit) = name_box(ui, field, typing, "") {
                 let typed = typing.text.trim().to_string();
@@ -682,7 +713,7 @@ impl Nav {
                 }
             }
         } else {
-            let pressed = self.header(ui, path, name, glyph, open, depth, true, ctx);
+            let pressed = self.header(ui, path, name, glyph, open, depth, true, plasmids_in(children), ctx);
             if pressed.add {
                 ctx.out.push(Chosen::NewPlasmidIn(path.to_string()));
             } else if pressed.toggle {
@@ -699,6 +730,11 @@ impl Nav {
             return;
         }
         let mut empty = true;
+        // Right under the header it was asked from, not after everything the folder holds.
+        if self.naming.as_ref().is_some_and(|(parent, _)| parent == path) {
+            empty = false;
+            self.new_folder_row(ui, depth + 1, ctx.out);
+        }
         for node in children {
             if let Node::Plasmid(listed) = node {
                 empty = false;
@@ -712,14 +748,12 @@ impl Nav {
                 self.section(ui, path, name, children, depth + 1, ctx);
             }
         }
-        if self.naming.as_ref().is_some_and(|(parent, _)| parent == path) {
-            empty = false;
-            self.new_folder_row(ui, depth + 1, ctx.out);
-        }
         if empty {
-            let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
-            let x = slot.left() + 4.0 + depth as f32 * INDENT + 10.0;
-            ui.painter().text(pos2(x, slot.center().y), Align2::LEFT_CENTER, "Empty", theme::sans(12.0), theme::MUTED);
+            // Where the folder's plasmids would be, so it reads as what the folder holds and not as
+            // one more header.
+            let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+            let x = slot.left() + theme::TOKENS.space.xs + depth as f32 * INDENT + theme::TOKENS.sidebar.glyph_x;
+            ui.painter().text(pos2(x, slot.center().y), Align2::LEFT_CENTER, "Empty", theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
         }
     }
 
@@ -735,6 +769,7 @@ impl Nav {
         open: bool,
         depth: usize,
         add: bool,
+        count: usize,
         ctx: &mut Rows<'_, '_>,
     ) -> HeaderPress {
         if ctx.started {
@@ -742,7 +777,7 @@ impl Nav {
         }
         ctx.started = true;
         let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::click());
-        let row = slot.shrink2(vec2(4.0, 1.0));
+        let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
         ctx.folder_rows.push((row, key.to_string()));
         if !ui.is_rect_visible(slot) {
             return HeaderPress { toggle: false, add: false, menu: false };
@@ -752,29 +787,40 @@ impl Nav {
         let hovered = response.contains_pointer();
         let dropping = self.dragging.is_some() && self.drop_on.as_deref() == Some(key);
         if dropping {
-            ui.painter().rect_filled(row, radius(), theme::ROW_HOVER);
-            ui.painter().rect_stroke(row, radius(), Stroke::new(1.0, theme::ACCENT), StrokeKind::Inside);
+            ui.painter().rect_filled(row, radius(), theme::TOKENS.color.row_hover);
+            ui.painter().rect_stroke(row, radius(), Stroke::new(1.0, theme::TOKENS.color.accent), StrokeKind::Inside);
         }
         let p = ui.painter().with_clip_rect(row);
-        let ink = if hovered { theme::INK } else { theme::MUTED };
-        let chevron_at = pos2(row.right() - 10.0 - 6.0, row.center().y);
-        icon::paint(&p, chevron_at, 12.0, if open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT }, ink);
-        let mut x = left + 10.0;
+        let ink = if hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+        // THE CLAUDE APP'S GROUPS (Max, 2026-12-02): the folder's name in the rows' words' column,
+        // muted, with its chevron right after it; when shut, how many plasmids it holds at the
+        // right end, so what is folded away is not forgotten.
+        let mut x = left + theme::TOKENS.sidebar.glyph_x;
         if let Some((glyph, tint)) = glyph {
             icon::paint(&p, pos2(x + 6.0, row.center().y), 12.0, glyph, tint);
             x += 12.0 + 6.0;
         }
-        let plus = Rect::from_center_size(pos2(chevron_at.x - 6.0 - 4.0 - 10.0, row.center().y), vec2(20.0, 20.0));
-        let font = theme::sans_weight(12.5, Weight::Medium);
-        let right = if add && hovered { plus.left() - 4.0 } else { chevron_at.x - 6.0 - 6.0 };
-        p.text(pos2(x, row.center().y), Align2::LEFT_CENTER, fit_name(ui, name, &font, (right - x).max(0.0)), font, ink);
+        let plus = Rect::from_center_size(pos2(row.right() - 10.0 - 6.0, row.center().y), vec2(20.0, 20.0));
+        let font = theme::sans_weight(theme::TOKENS.text.body, Weight::Medium);
+        let count_text = (!open && count > 0).then(|| count.to_string());
+        let count_w = count_text.as_ref().map_or(0.0, |c| text_width(ui, c, theme::sans(theme::TOKENS.text.ui)) + theme::TOKENS.space.md);
+        let right =
+            (if add && hovered { plus.left() - 4.0 } else { row.right() - 10.0 - count_w }) - theme::TOKENS.sidebar.chevron - theme::TOKENS.space.sm;
+        let shown = fit_name(ui, name, &font, (right - x).max(0.0));
+        let name_w = text_width(ui, &shown, font.clone());
+        p.text(pos2(x, row.center().y), Align2::LEFT_CENTER, shown, font, ink);
+        let chevron_at = pos2(x + name_w + theme::TOKENS.space.xs + theme::TOKENS.sidebar.chevron / 2.0, row.center().y + 0.5);
+        icon::paint(&p, chevron_at, theme::TOKENS.sidebar.chevron - 1.0, if open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT }, ink);
+        if let Some(c) = count_text.filter(|_| !(add && hovered)) {
+            p.text(pos2(row.right() - 10.0, row.center().y), Align2::RIGHT_CENTER, c, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
+        }
         let mut added = false;
         if add && hovered {
             let r = ui.interact(plus, ui.scope_id().with(("section-add", key)), Sense::click());
             if r.hovered() {
                 p.rect_filled(plus, radius(), ink_wash(0.06));
             }
-            icon::paint(&p, plus.center(), 13.0, lucide::PLUS, if r.hovered() { theme::INK } else { theme::MUTED });
+            icon::paint(&p, plus.center(), 13.0, lucide::PLUS, if r.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
             added = r.on_hover_text(format!("New plasmid in {name}")).clicked();
         }
         if hovered {
@@ -792,13 +838,14 @@ impl Nav {
 
     fn plasmid_row(&mut self, ui: &mut Ui, listed: &Listed, depth: usize, ctx: &mut Rows<'_, '_>) {
         let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click_and_drag());
-        let row = slot.shrink2(vec2(4.0, 1.0));
+        let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
         let left = row.left() + depth as f32 * INDENT;
         if let Some((_, typing)) = self.renaming.as_mut().filter(|(t, _)| *t == Target::Plasmid(listed.id.clone())) {
             if typing.text.is_empty() && !typing.focused {
                 typing.text = listed.name.clone();
             }
-            let field = Rect::from_min_max(pos2(left + 4.0 + 10.0, row.center().y - 9.0), pos2(row.right() - 10.0, row.center().y + 9.0));
+            let field =
+                Rect::from_min_max(pos2(left + theme::TOKENS.sidebar.glyph_x, row.center().y - 9.0), pos2(row.right() - 10.0, row.center().y + 9.0));
             if let Some(commit) = name_box(ui, field, typing, "") {
                 let typed = typing.text.trim().to_string();
                 self.renaming = None;
@@ -817,26 +864,35 @@ impl Nav {
         let hovered = response.hovered();
         let dragged = self.dragging.as_ref() == Some(&listed.id);
         if open {
-            ui.painter().rect_filled(row, radius(), theme::ROW_ACTIVE);
+            ui.painter().rect_filled(row, radius(), theme::TOKENS.color.row_active);
         } else if hovered {
-            ui.painter().rect_filled(row, radius(), theme::ROW_HOVER);
+            ui.painter().rect_filled(row, radius(), theme::TOKENS.color.row_hover);
         }
         // The row being dragged goes quiet rather than disappearing (`.is-dragging`, opacity .4).
         let fade = |c: Color32| if dragged { theme::alpha(c, 0.4) } else { c };
         let confirming = self.confirming.as_ref() == Some(&listed.id);
         let name_right = if confirming { row.center().x } else { row.right() - 10.0 };
         let p = ui.painter().with_clip_rect(row);
-        let mark_at = pos2(left + 10.0 + 8.0, row.center().y);
-        let mark_ink = fade(if open || hovered { theme::INK } else { theme::SIDE_GLYPH });
-        match (listed.circular, open) {
-            (true, true) => kind_icons::paint_plasmid_filled(&p, mark_at, theme::SIDE_ICON, mark_ink),
-            (true, false) => kind_icons::paint(&p, mark_at, theme::SIDE_ICON, kind_icons::PLASMID, mark_ink),
-            (false, _) => kind_icons::paint(&p, mark_at, theme::SIDE_ICON, kind_icons::LINEAR, mark_ink),
+        // THE NAME ALONE (Max, 2026-12-02, after the Claude app's list): no glyph before it, so
+        // the names start where the folders' do and a long one has the room to show whole. A
+        // linear sequence says so at the row's end, in words, as the one fact a ring would have
+        // told; hovering puts the row's own menu there instead.
+        let more = Rect::from_center_size(pos2(row.right() - theme::TOKENS.space.xs - 12.0, row.center().y), vec2(24.0, 24.0));
+        let tag_font = theme::sans(theme::TOKENS.text.small);
+        let tail = if hovered && !confirming {
+            more.left() - theme::TOKENS.space.xs
+        } else if !listed.circular && !confirming {
+            name_right - text_width(ui, "linear", tag_font.clone()) - theme::TOKENS.space.md
+        } else {
+            name_right
+        };
+        let font = theme::sans_weight(theme::TOKENS.sidebar.text, if open { Weight::Book } else { Weight::Regular });
+        let x = left + theme::TOKENS.sidebar.glyph_x;
+        let shown = fit_name(ui, &listed.name, &font, (tail - x).max(0.0));
+        p.text(pos2(x, row.center().y), Align2::LEFT_CENTER, shown, font, fade(theme::TOKENS.color.ink));
+        if !listed.circular && !hovered && !confirming {
+            p.text(pos2(name_right, row.center().y), Align2::RIGHT_CENTER, "linear", tag_font, fade(theme::TOKENS.color.muted));
         }
-        let font = theme::sans_weight(theme::SIDE_TEXT, if open { Weight::Book } else { Weight::Regular });
-        let x = left + 10.0 + 16.0 + 10.0;
-        let shown = fit_name(ui, &listed.name, &font, (name_right - x).max(0.0));
-        p.text(pos2(x, row.center().y), Align2::LEFT_CENTER, shown, font, fade(theme::INK));
         if confirming {
             // The confirm takes the row: the destructive word is the one that has to be read.
             let half = Rect::from_min_max(pos2(row.center().x + 6.0, row.top()), pos2(row.right() - 6.0, row.bottom()));
@@ -852,8 +908,20 @@ impl Nav {
             }
             return;
         }
+        let mut more_clicked = false;
+        if hovered && self.dragging.is_none() {
+            let r = ui.interact(more, ui.scope_id().with(("row-more", listed.id.as_str())), Sense::click());
+            if r.hovered() {
+                p.rect_filled(more, radius(), ink_wash(0.06));
+            }
+            icon::paint(&p, more.center(), theme::TOKENS.sidebar.icon, lucide::MORE_HORIZONTAL, theme::TOKENS.color.glyph);
+            more_clicked = r.on_hover_text("More").clicked();
+        }
         if hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        if more_clicked {
+            *ctx.menu = Some(Nav::plasmid_menu(listed, ctx.folders, ctx.model.build_into.filter(|_| ctx.model.open != Some(&listed.id))));
         }
         if response.drag_started() && self.dragging.is_none() {
             self.dragging = Some(listed.id.clone());
@@ -868,12 +936,13 @@ impl Nav {
 
     fn new_folder_row(&mut self, ui: &mut Ui, depth: usize, out: &mut Vec<Chosen>) {
         let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-        let row = slot.shrink2(vec2(4.0, 1.0));
+        let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
         let left = row.left() + depth as f32 * INDENT;
         let Some((parent, typing)) = self.naming.as_mut() else {
             return;
         };
-        let field = Rect::from_min_max(pos2(left + 4.0 + 10.0, row.center().y - 9.0), pos2(row.right() - 10.0, row.center().y + 9.0));
+        let field =
+            Rect::from_min_max(pos2(left + theme::TOKENS.sidebar.glyph_x, row.center().y - 9.0), pos2(row.right() - 10.0, row.center().y + 9.0));
         if let Some(commit) = name_box(ui, field, typing, "Folder name") {
             let typed = typing.text.trim().to_string();
             let path = if parent.is_empty() { typed.clone() } else { format!("{parent}/{typed}") };
@@ -912,17 +981,29 @@ impl Nav {
         }
         for hit in deeper {
             let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW + 12.0), Sense::click());
-            let row = slot.shrink2(vec2(4.0, 1.0));
+            let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
             if response.hovered() {
-                ui.painter().rect_filled(row, radius(), theme::ROW_HOVER);
+                ui.painter().rect_filled(row, radius(), theme::TOKENS.color.row_hover);
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
             let p = ui.painter().with_clip_rect(row);
             let x = row.left() + 10.0 + 15.0 + 9.0;
-            icon::paint(&p, pos2(row.left() + 10.0 + 7.5, row.top() + 15.0), 13.0, lucide::SEARCH, theme::MUTED);
+            icon::paint(&p, pos2(row.left() + 10.0 + 7.5, row.top() + 15.0), 13.0, lucide::SEARCH, theme::TOKENS.color.muted);
             let width = row.right() - 10.0 - x;
-            p.text(pos2(x, row.top() + 15.0), Align2::LEFT_CENTER, clip(ui, &hit.title, &theme::sans(13.0), width), theme::sans(13.0), theme::INK);
-            p.text(pos2(x, row.top() + 30.0), Align2::LEFT_CENTER, clip(ui, &hit.detail, &theme::sans(11.0), width), theme::sans(11.0), theme::MUTED);
+            p.text(
+                pos2(x, row.top() + 15.0),
+                Align2::LEFT_CENTER,
+                clip(ui, &hit.title, &theme::sans(theme::TOKENS.text.body), width),
+                theme::sans(theme::TOKENS.text.body),
+                theme::TOKENS.color.ink,
+            );
+            p.text(
+                pos2(x, row.top() + 30.0),
+                Align2::LEFT_CENTER,
+                clip(ui, &hit.detail, &theme::sans(theme::TOKENS.text.small), width),
+                theme::sans(theme::TOKENS.text.small),
+                theme::TOKENS.color.muted,
+            );
             if response.clicked() {
                 out.push(Chosen::Open { id: hit.id.clone(), span: hit.span });
             }
@@ -932,39 +1013,32 @@ impl Nav {
     /// The native section with no web counterpart: what was deleted, within reach, so deleting is
     /// never the end of something. A section of its own at the end, shut until opened.
     fn deleted_rows(&mut self, ui: &mut Ui, model: &Model<'_>, ctx: &mut Rows<'_, '_>) {
-        let open = self.deleted_open;
-        let pressed = self.header(ui, DELETED, "Recently deleted", Some((lucide::TRASH_2, theme::MUTED)), open, 0, false, ctx);
-        // Nothing can be dropped into what was deleted.
-        ctx.folder_rows.pop();
-        if pressed.toggle {
-            self.deleted_open = !open;
-        }
-        if !self.deleted_open {
+        if model.deleted.is_empty() {
+            hint(ui, "Nothing was deleted.");
             return;
         }
         let out = &mut *ctx.out;
         for gone in model.deleted.iter().rev() {
             let (slot, response) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
-            let row = slot.shrink2(vec2(4.0, 1.0));
+            let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
             if response.hovered() {
-                ui.painter().rect_filled(row, radius(), theme::ROW_HOVER);
+                ui.painter().rect_filled(row, radius(), theme::TOKENS.color.row_hover);
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
             let p = ui.painter().with_clip_rect(row);
-            let left = row.left();
-            kind_icons::paint(&p, pos2(left + 10.0 + 7.5, row.center().y), 15.0, kind_icons::PLASMID, theme::MUTED);
-            let x = left + 10.0 + 15.0 + 9.0;
-            let font = theme::sans(13.0);
+            let x = row.left() + theme::TOKENS.sidebar.glyph_x;
+            let font = theme::sans(theme::TOKENS.sidebar.text);
             p.text(
                 pos2(x, row.center().y),
                 Align2::LEFT_CENTER,
                 fit_name(ui, &gone.name, &font, (row.right() - 10.0 - x).max(0.0)),
                 font,
-                theme::MUTED,
+                theme::TOKENS.color.muted,
             );
             let folder = gone.path.parent().filter(|p| !p.as_os_str().is_empty()).map(slash);
             let tip = folder.map_or_else(|| "Click to bring it back".to_string(), |folder| format!("Click to bring it back to {folder}"));
             if response.on_hover_text(tip).clicked() {
+                self.deleted_open = false;
                 out.push(Chosen::Restore(gone.id.clone()));
             }
         }
@@ -1011,20 +1085,26 @@ struct HeaderPress {
 /// `.rail-hint`: 12px, muted, padded 10 16 14.
 fn hint(ui: &mut Ui, text: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0 + 18.0 + 14.0), Sense::hover());
-    ui.painter().text(pos2(rect.left() + 16.0, rect.top() + 10.0 + 9.0), Align2::LEFT_CENTER, text, theme::sans(12.0), theme::MUTED);
+    ui.painter().text(
+        pos2(rect.left() + 16.0, rect.top() + 10.0 + 9.0),
+        Align2::LEFT_CENTER,
+        text,
+        theme::sans(theme::TOKENS.text.ui),
+        theme::TOKENS.color.muted,
+    );
 }
 
 /// `.rail-file-confirm-yes` / `-no`.
 fn confirm_button(ui: &mut Ui, rect: Rect, text: &str, danger: bool) -> bool {
     let response = ui.interact(rect, ui.scope_id().with(("rail-confirm", text)), Sense::click());
     let (fill, edge, ink) = if danger {
-        (theme::DANGER_BG, theme::DANGER_BORDER, theme::DANGER_TEXT)
+        (theme::TOKENS.color.danger_bg, theme::TOKENS.color.danger_border, theme::TOKENS.color.danger_text)
     } else {
-        (Color32::TRANSPARENT, theme::HAIRLINE_STRONG, theme::INK)
+        (Color32::TRANSPARENT, theme::TOKENS.color.hairline_strong, theme::TOKENS.color.ink)
     };
     ui.painter().rect_filled(rect, radius(), fill);
     ui.painter().rect_stroke(rect, radius(), Stroke::new(1.0, edge), StrokeKind::Inside);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::sans(11.0), ink);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::sans(theme::TOKENS.text.small), ink);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
@@ -1037,7 +1117,7 @@ mod tests {
 
     use bios_project::{ConstructId, Listed};
 
-    use super::{Model, Node, by_name, natural, split_name, tree};
+    use super::{Does, Model, Nav, Node, by_name, natural, split_name, tree};
 
     fn listed(name: &str, path: &str) -> Listed {
         Listed {
@@ -1118,5 +1198,43 @@ mod tests {
         assert_eq!(top(&nodes), ["a job/"]);
         let Some(Node::Folder { children, .. }) = nodes.first() else { panic!("no job") };
         assert_eq!(top(children), ["orders/", "parents/"]);
+    }
+
+    /// New folder put its name box after every folder of the project, forty rows down and off
+    /// screen, and in a folder after everything the folder holds: the button looked dead.
+    #[test]
+    fn a_new_folder_s_name_box_opens_where_it_was_asked_for_and_in_view() {
+        let listing: Vec<Listed> = (0..40).map(|i| listed(&format!("p{i:02}"), &format!("f{i:02}/p{i:02}.gb"))).collect();
+        let folders: Vec<PathBuf> = (0..40).map(|i| PathBuf::from(format!("f{i:02}"))).collect();
+        let model = model(&listing, &folders, &[], false);
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(232.0, 600.0));
+        let ctx = egui::Context::default();
+        let mut nav = Nav::default();
+        // A second apart, so the scroll that brings a box into view has finished. Says where the
+        // empty box's "Folder name" was drawn last.
+        let mut time = 0.0;
+        let mut frames = |nav: &mut Nav| {
+            let mut drawn = None;
+            for _ in 0..3 {
+                time += 1.0;
+                let input = egui::RawInput { screen_rect: Some(screen), time: Some(time), ..egui::RawInput::default() };
+                let output = ctx.run_ui(input, |ui| drop(nav.show(ui, screen, &model, &mut String::new())));
+                drawn = output.shapes.iter().find_map(|clipped| match &clipped.shape {
+                    egui::Shape::Text(text) if text.galley.text() == "Folder name" => Some(text.galley.rect.translate(text.pos.to_vec2())),
+                    _ => None,
+                });
+                output.drop_without_applying_deltas();
+            }
+            drawn.unwrap_or(egui::Rect::NOTHING)
+        };
+        frames(&mut nav);
+        nav.start_new_folder();
+        let at_top = frames(&mut nav);
+        assert!(screen.contains_rect(at_top) && at_top.top() < 100.0, "the project's new folder is named at the top: {at_top:?}");
+        // Inside a folder far down the list: under that folder's header, brought into view.
+        nav.naming = None;
+        nav.act(Does::NewFolderIn("f30".into()), &mut Vec::new());
+        let inside = frames(&mut nav);
+        assert!(screen.contains_rect(inside), "a folder's new folder is brought into view: {inside:?}");
     }
 }

@@ -314,7 +314,7 @@ fn added(without: &[Shape], with: &[Shape]) -> Vec<Shape> {
 fn the_ring_draws_the_selection_as_a_band_on_the_axis_and_the_caret_as_a_mark_across_it() {
     let mut window = Window::new(true);
     let plain = window.drawn(MapCursor::default());
-    let blue = theme::alpha(theme::SANA_BLUE, 0.28);
+    let blue = theme::alpha(theme::TOKENS.color.sana_blue, 0.28);
 
     // One arc for a selection in one piece, 26 wide, from its first base to past its last.
     let selected = window.drawn(MapCursor { caret: None, selection: Some((300, 599)) });
@@ -359,8 +359,8 @@ fn the_ring_draws_the_selection_as_a_band_on_the_axis_and_the_caret_as_a_mark_ac
     let last_arc = with_caret.iter().rposition(|s| matches!(s, Shape::Path(p) if p.stroke.width == 14.0));
     let first_flag = with_caret.iter().position(|s| matches!(s, Shape::Rect(_)));
     assert!(last_arc.is_some() && last_arc < at && at < first_flag, "{last_arc:?} {at:?} {first_flag:?}");
-    assert_eq!((stroke.width, stroke.color), (2.0, theme::INK));
-    assert_eq!((dot.center, dot.radius, dot.fill), (ring_at(300.0, AXIS_R + 7.0), 2.4, theme::INK));
+    assert_eq!((stroke.width, stroke.color), (2.0, theme::TOKENS.color.ink));
+    assert_eq!((dot.center, dot.radius, dot.fill), (ring_at(300.0, AXIS_R + 7.0), 2.4, theme::TOKENS.color.ink));
 
     // A selection off the end of the molecule is not drawn, and nothing fails.
     assert_eq!(added(&plain, &window.drawn(MapCursor { caret: None, selection: Some((300, 5000)) })), Vec::new());
@@ -375,7 +375,7 @@ fn the_line_draws_the_selection_as_a_block_on_the_axis_and_the_caret_as_a_mark_t
     // 11 either side of the axis: half a lane and 4.
     let one = added(&plain, &window.drawn(MapCursor { caret: None, selection: Some((300, 599)) }));
     let [Shape::Rect(block)] = one.as_slice() else { panic!("{one:?}") };
-    assert_eq!(block.fill, theme::alpha(theme::SANA_BLUE, 0.22));
+    assert_eq!(block.fill, theme::alpha(theme::TOKENS.color.sana_blue, 0.22));
     let want = Rect::from_min_max(pos2(line_at(300.0).x, AXIS_Y - 11.0), pos2(line_at(600.0).x, AXIS_Y + 11.0));
     assert!(block.rect.min.distance(want.min) < 0.01 && block.rect.max.distance(want.max) < 0.01, "{:?}", block.rect);
 
@@ -385,8 +385,8 @@ fn the_line_draws_the_selection_as_a_block_on_the_axis_and_the_caret_as_a_mark_t
         let [Shape::LineSegment { points, stroke }, Shape::Circle(dot)] = caret.as_slice() else { panic!("{caret:?}") };
         let top = line_at(gap) - vec2(0.0, 16.0);
         assert!(points[0].distance(line_at(gap) + vec2(0.0, 16.0)) < 0.01 && points[1].distance(top) < 0.01, "{points:?}");
-        assert_eq!((stroke.width, stroke.color), (2.0, theme::INK));
+        assert_eq!((stroke.width, stroke.color), (2.0, theme::TOKENS.color.ink));
         assert!(dot.center.distance(top) < 0.01);
-        assert_eq!((dot.radius, dot.fill), (2.4, theme::INK));
+        assert_eq!((dot.radius, dot.fill), (2.4, theme::TOKENS.color.ink));
     }
 }

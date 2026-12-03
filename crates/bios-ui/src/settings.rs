@@ -4,7 +4,7 @@
 //! check and demo switch belong to its desktop wrapper and its Run preview, neither of which
 //! Bios native has.
 
-use egui::{Align2, Color32, CornerRadius, CursorIcon, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
+use egui::{Align2, CornerRadius, CursorIcon, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 
 use crate::theme::{self, Weight};
 use crate::{icon, lucide, primitives};
@@ -132,7 +132,7 @@ impl Settings {
             ui.ctx(),
             |ui| {
                 let backdrop = ui.interact(screen, ui.scope_id().with("settings-backdrop"), Sense::click());
-                ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(80));
+                ui.painter().rect_filled(screen, 0.0, theme::TOKENS.color.scrim);
                 let modal = Rect::from_center_size(screen.center(), vec2(W.min(screen.width() - 32.0), H.min(screen.height() - 32.0)));
                 // The modal swallows presses so only the dim around it closes.
                 let inside = ui.interact(modal, ui.scope_id().with("settings-inside"), Sense::click());
@@ -140,15 +140,24 @@ impl Settings {
                 if backdrop.clicked() {
                     out.push(Outcome::Close);
                 }
-                primitives::shadow(ui.painter(), modal, theme::RADIUS, theme::SHADOW_GLASS);
-                ui.painter().rect_filled(modal, r(theme::RADIUS), theme::CANVAS);
+                primitives::shadow(ui.painter(), modal, theme::TOKENS.radius.card, theme::TOKENS.shadow.glass);
+                ui.painter().rect_filled(modal, r(theme::TOKENS.radius.card), theme::TOKENS.color.canvas);
                 let nav = Rect::from_min_size(modal.min, vec2(NAV_W, modal.height()));
-                let left_round = CornerRadius { nw: r(theme::RADIUS).nw, sw: r(theme::RADIUS).sw, ne: 0, se: 0 };
-                ui.painter().rect_filled(nav, left_round, theme::CELL);
-                ui.painter().line_segment([nav.right_top(), nav.right_bottom()], Stroke::new(1.0, theme::HAIRLINE));
-                ui.painter().rect_stroke(modal, r(theme::RADIUS), Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
-                ui.painter().text(pos2(nav.left() + 23.0, nav.top() + 34.0), Align2::LEFT_CENTER, "Settings", theme::serif(17.0), theme::INK);
-                let mut y = nav.top() + 58.0;
+                let left_round = CornerRadius { nw: r(theme::TOKENS.radius.card).nw, sw: r(theme::TOKENS.radius.card).sw, ne: 0, se: 0 };
+                ui.painter().rect_filled(nav, left_round, theme::TOKENS.color.cell);
+                ui.painter().line_segment([nav.right_top(), nav.right_bottom()], Stroke::new(1.0, theme::TOKENS.color.hairline));
+                ui.painter().rect_stroke(modal, r(theme::TOKENS.radius.card), Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
+                // One line through the head: the sheet's name, the section's title and the close.
+                let head = theme::TOKENS.size.sheet_head;
+                let head_mid = modal.top() + head / 2.0;
+                ui.painter().text(
+                    pos2(nav.left() + 23.0, head_mid),
+                    Align2::LEFT_CENTER,
+                    "Settings",
+                    theme::serif(theme::TOKENS.text.title_xs),
+                    theme::TOKENS.color.ink,
+                );
+                let mut y = nav.top() + head;
                 for (section, label, glyph) in [
                     (Section::Appearance, "Appearance", lucide::PALETTE),
                     (Section::Keyboard, "Keyboard", lucide::KEYBOARD),
@@ -158,35 +167,41 @@ impl Settings {
                     let response = ui.interact(row, ui.scope_id().with(("settings-nav", label)), Sense::click());
                     let on = self.section == section;
                     if on {
-                        ui.painter().rect_filled(row, r(theme::RADIUS_SM), theme::FLOAT);
+                        ui.painter().rect_filled(row, r(theme::TOKENS.radius.sm), theme::TOKENS.color.float);
                     } else if response.hovered() {
-                        ui.painter().rect_filled(row, r(theme::RADIUS_SM), theme::alpha(theme::INK, 0.04));
+                        ui.painter().rect_filled(row, r(theme::TOKENS.radius.sm), theme::alpha(theme::TOKENS.color.ink, 0.04));
                     }
                     if response.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     }
-                    let ink = if on { theme::INK } else { theme::MUTED };
+                    let ink = if on { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
                     icon::paint(ui.painter(), pos2(row.left() + 8.0 + 7.5, row.center().y), 15.0, glyph, ink);
-                    ui.painter().text(pos2(row.left() + 31.0, row.center().y), Align2::LEFT_CENTER, label, theme::sans(13.0), ink);
+                    ui.painter().text(pos2(row.left() + 31.0, row.center().y), Align2::LEFT_CENTER, label, theme::sans(theme::TOKENS.text.body), ink);
                     if response.clicked() {
                         self.section = section;
                         self.recording = None;
                     }
                     y += 32.0;
                 }
-                let x = Rect::from_center_size(pos2(modal.right() - 27.0, modal.top() + 27.0), vec2(26.0, 26.0));
+                let x = Rect::from_center_size(pos2(modal.right() - 27.0, head_mid), vec2(26.0, 26.0));
                 let close = ui.interact(x, ui.scope_id().with("settings-x"), Sense::click());
                 if close.hovered() {
-                    ui.painter().rect_filled(x, r(theme::RADIUS_SM), theme::alpha(theme::INK, 0.06));
+                    ui.painter().rect_filled(x, r(theme::TOKENS.radius.sm), theme::alpha(theme::TOKENS.color.ink, 0.06));
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
-                icon::paint(ui.painter(), x.center(), 16.0, lucide::X, theme::MUTED);
+                icon::paint(ui.painter(), x.center(), 16.0, lucide::X, theme::TOKENS.color.muted);
                 if close.clicked() {
                     out.push(Outcome::Close);
                 }
-                let body = Rect::from_min_max(pos2(nav.right() + 34.0, modal.top() + 40.0), pos2(modal.right() - 34.0, modal.bottom()));
-                ui.painter().text(body.left_top() + vec2(0.0, 16.0), Align2::LEFT_CENTER, self.title(), theme::serif(20.0), theme::INK);
-                let content = Rect::from_min_max(pos2(body.left(), body.top() + 40.0), body.max);
+                let body = Rect::from_min_max(pos2(nav.right() + 34.0, modal.top() + head), pos2(modal.right() - 34.0, modal.bottom()));
+                ui.painter().text(
+                    pos2(body.left(), head_mid),
+                    Align2::LEFT_CENTER,
+                    self.title(),
+                    theme::serif(theme::TOKENS.text.title),
+                    theme::TOKENS.color.ink,
+                );
+                let content = body;
                 ui.scope_builder(UiBuilder::new().max_rect(content), |ui| {
                     ui.set_clip_rect(content.intersect(ui.clip_rect()));
                     match self.section {
@@ -217,9 +232,9 @@ impl Settings {
             let top = ui.min_rect().top();
             let (left, right) = (content.left(), content.right());
             let painter = ui.painter().clone();
-            painter.text(pos2(left, top + 8.0), Align2::LEFT_CENTER, note, theme::sans(13.0), theme::MUTED);
+            painter.text(pos2(left, top + 8.0), Align2::LEFT_CENTER, note, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
             let mut y = top + 29.0;
-            painter.line_segment([pos2(left, y), pos2(right, y)], Stroke::new(1.0, theme::HAIRLINE));
+            painter.line_segment([pos2(left, y), pos2(right, y)], Stroke::new(1.0, theme::TOKENS.color.hairline));
             y += 1.0;
             for group in model.groups {
                 let rows: Vec<&KeyRow> = model.rows.iter().filter(|row| row.group == *group).collect();
@@ -227,32 +242,50 @@ impl Settings {
                     continue;
                 }
                 y += 22.0;
-                painter.text(pos2(left, y + 7.0), Align2::LEFT_CENTER, group.to_uppercase(), theme::sans_weight(11.0, Weight::Medium), theme::MUTED);
+                painter.text(
+                    pos2(left, y + 7.0),
+                    Align2::LEFT_CENTER,
+                    group.to_uppercase(),
+                    theme::sans_weight(theme::TOKENS.text.small, Weight::Medium),
+                    theme::TOKENS.color.muted,
+                );
                 y += 14.0 + 4.0;
                 for row in rows {
                     let line = Rect::from_min_max(pos2(left, y), pos2(right, y + ROW_H));
                     let mut label = row.label.to_string();
-                    let label_w = primitives::text_width(ui, &label, theme::sans(13.0));
-                    painter.text(pos2(left, line.center().y), Align2::LEFT_CENTER, &label, theme::sans(13.0), theme::INK);
+                    let label_w = primitives::text_width(ui, &label, theme::sans(theme::TOKENS.text.body));
+                    painter.text(
+                        pos2(left, line.center().y),
+                        Align2::LEFT_CENTER,
+                        &label,
+                        theme::sans(theme::TOKENS.text.body),
+                        theme::TOKENS.color.ink,
+                    );
                     if row.needs_selection {
                         label = " \u{b7} needs a selection".into();
-                        painter.text(pos2(left + label_w, line.center().y), Align2::LEFT_CENTER, &label, theme::sans(13.0), theme::MUTED);
+                        painter.text(
+                            pos2(left + label_w, line.center().y),
+                            Align2::LEFT_CENTER,
+                            &label,
+                            theme::sans(theme::TOKENS.text.body),
+                            theme::TOKENS.color.muted,
+                        );
                     }
                     let chip = Rect::from_min_size(pos2(right - 92.0, line.center().y - 17.0), vec2(92.0, 34.0));
                     let listening = self.recording == Some(row.command);
                     let response =
                         ui.interact(chip, ui.scope_id().with(("keymap-row", row.command)), if row.fixed { Sense::hover() } else { Sense::click() });
-                    let fill = if listening || (response.hovered() && !row.fixed) { theme::CELL } else { theme::FLOAT };
-                    painter.rect_filled(chip, r(theme::RADIUS_SM), fill);
-                    let edge = if listening { theme::INK } else { theme::HAIRLINE_STRONG };
-                    painter.rect_stroke(chip, r(theme::RADIUS_SM), Stroke::new(1.0, edge), StrokeKind::Inside);
+                    let fill = if listening || (response.hovered() && !row.fixed) { theme::TOKENS.color.cell } else { theme::TOKENS.color.float };
+                    painter.rect_filled(chip, r(theme::TOKENS.radius.sm), fill);
+                    let edge = if listening { theme::TOKENS.color.ink } else { theme::TOKENS.color.hairline_strong };
+                    painter.rect_stroke(chip, r(theme::TOKENS.radius.sm), Stroke::new(1.0, edge), StrokeKind::Inside);
                     let text = if listening {
                         if self.held.is_empty() { "Press keys\u{2026}".to_string() } else { self.held.clone() }
                     } else {
                         row.chord.clone().unwrap_or_else(|| "Not set".into())
                     };
-                    let ink = if row.chord.is_some() || listening { theme::INK } else { theme::MUTED };
-                    painter.text(chip.center(), Align2::CENTER_CENTER, text, theme::mono(12.0), ink);
+                    let ink = if row.chord.is_some() || listening { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+                    painter.text(chip.center(), Align2::CENTER_CENTER, text, theme::mono(theme::TOKENS.text.ui), ink);
                     if !row.fixed && response.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     }
@@ -262,39 +295,45 @@ impl Settings {
                         self.held.clear();
                     }
                     if !row.is_default && !row.fixed {
-                        let w = primitives::text_width(ui, "Reset", theme::sans(12.0)) + 12.0;
+                        let w = primitives::text_width(ui, "Reset", theme::sans(theme::TOKENS.text.ui)) + 12.0;
                         let reset = Rect::from_min_size(pos2(chip.left() - 8.0 - w, line.center().y - 12.0), vec2(w, 24.0));
                         let response = ui.interact(reset, ui.scope_id().with(("keymap-reset", row.command)), Sense::click());
                         if response.hovered() {
                             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                         }
-                        let ink = if response.hovered() { theme::INK } else { theme::MUTED };
-                        painter.text(reset.center(), Align2::CENTER_CENTER, "Reset", theme::sans(12.0), ink);
+                        let ink = if response.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+                        painter.text(reset.center(), Align2::CENTER_CENTER, "Reset", theme::sans(theme::TOKENS.text.ui), ink);
                         if response.on_hover_text("Back to the keymap's default").clicked() {
                             out.push(Outcome::Reset(row.command));
                         }
                     }
                     y += ROW_H;
                     if let Some(clash) = &row.clash {
-                        painter.text(pos2(left, y + 9.0), Align2::LEFT_CENTER, clash, theme::sans(12.5), theme::DANGER_TEXT);
+                        painter.text(
+                            pos2(left, y + 9.0),
+                            Align2::LEFT_CENTER,
+                            clash,
+                            theme::sans(theme::TOKENS.text.item),
+                            theme::TOKENS.color.danger_text,
+                        );
                         y += 22.0;
                     }
-                    painter.line_segment([pos2(left, y - 0.5), pos2(right, y - 0.5)], Stroke::new(1.0, theme::HAIRLINE));
+                    painter.line_segment([pos2(left, y - 0.5), pos2(right, y - 0.5)], Stroke::new(1.0, theme::TOKENS.color.hairline));
                 }
             }
             if model.changed > 0 {
                 let line = Rect::from_min_max(pos2(left, y + 8.0), pos2(right, y + 8.0 + ROW_H));
                 let said = format!("{} shortcut{} changed from the default", model.changed, if model.changed == 1 { "" } else { "s" });
-                painter.text(pos2(left, line.center().y), Align2::LEFT_CENTER, said, theme::sans(13.0), theme::MUTED);
-                let w = primitives::text_width(ui, "Reset all", theme::sans(13.0)) + 20.0;
+                painter.text(pos2(left, line.center().y), Align2::LEFT_CENTER, said, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
+                let w = primitives::text_width(ui, "Reset all", theme::sans(theme::TOKENS.text.body)) + 20.0;
                 let button = Rect::from_min_size(pos2(right - w, line.center().y - 14.0), vec2(w, 28.0));
                 let response = ui.interact(button, ui.scope_id().with("keymap-reset-all"), Sense::click());
-                painter.rect_stroke(button, r(theme::RADIUS_SM), Stroke::new(1.0, theme::HAIRLINE_STRONG), StrokeKind::Inside);
+                painter.rect_stroke(button, r(theme::TOKENS.radius.sm), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), StrokeKind::Inside);
                 if response.hovered() {
-                    painter.rect_filled(button, r(theme::RADIUS_SM), theme::alpha(theme::INK, 0.04));
+                    painter.rect_filled(button, r(theme::TOKENS.radius.sm), theme::alpha(theme::TOKENS.color.ink, 0.04));
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
-                painter.text(button.center(), Align2::CENTER_CENTER, "Reset all", theme::sans(13.0), theme::INK);
+                painter.text(button.center(), Align2::CENTER_CENTER, "Reset all", theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.ink);
                 if response.clicked() {
                     out.push(Outcome::ResetAll);
                 }
@@ -308,14 +347,14 @@ impl Settings {
 /// `.settings-row`: a label on the left, a value on the right, a hairline under.
 fn settings_row(ui: &egui::Ui, left: f32, right: f32, y: f32, label: &str, value: &str) -> f32 {
     let mid = y + 22.0;
-    ui.painter().text(pos2(left, mid), Align2::LEFT_CENTER, label, theme::sans(13.0), theme::INK);
-    ui.painter().text(pos2(right, mid), Align2::RIGHT_CENTER, value, theme::sans(13.0), theme::MUTED);
-    ui.painter().line_segment([pos2(left, y + 44.5), pos2(right, y + 44.5)], Stroke::new(1.0, theme::HAIRLINE));
+    ui.painter().text(pos2(left, mid), Align2::LEFT_CENTER, label, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.ink);
+    ui.painter().text(pos2(right, mid), Align2::RIGHT_CENTER, value, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
+    ui.painter().line_segment([pos2(left, y + 44.5), pos2(right, y + 44.5)], Stroke::new(1.0, theme::TOKENS.color.hairline));
     y + 45.0
 }
 
 fn note(ui: &egui::Ui, left: f32, y: f32, text: &str) -> f32 {
-    ui.painter().text(pos2(left, y + 18.0), Align2::LEFT_CENTER, text, theme::sans(13.0), theme::MUTED);
+    ui.painter().text(pos2(left, y + 18.0), Align2::LEFT_CENTER, text, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
     y + 32.0
 }
 

@@ -65,7 +65,7 @@ fn the_bases_print_in_the_case_the_construct_holds_them() {
 #[test]
 fn every_other_row_sits_on_a_faint_band_margin_to_margin() {
     let p = paint(&construct(&"ACGT".repeat(150)), rows::Options::default());
-    let band = bios_ui::theme::alpha(bios_ui::theme::INK, 0.035);
+    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
     let bands: Vec<Rect> = p.rects.iter().filter(|(_, fill)| *fill == band).map(|(r, _)| *r).collect();
     assert!(bands.len() >= 2, "{bands:?}");
     assert!(bands.iter().all(|r| r.width() >= SIZE.x - 20.0), "margin to margin: {bands:?}");
@@ -73,14 +73,16 @@ fn every_other_row_sits_on_a_faint_band_margin_to_margin() {
 }
 
 #[test]
-fn the_first_row_starts_at_the_top_of_the_rows_with_no_air_above_it() {
+fn the_first_row_has_half_a_gap_of_air_above_it_so_its_numbers_read() {
     let c = construct(&"ACGT".repeat(150));
     let p = paint(&c, rows::Options::default());
-    let band = bios_ui::theme::alpha(bios_ui::theme::INK, 0.035);
+    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
     let second_row_band = p.rects.iter().find(|(_, fill)| *fill == band).map(|(r, _)| *r).expect("no band");
-    // A bare row is its fixed tracks and its gap; the second row's band starts half a gap above it.
+    // A bare row is its fixed tracks and its gap; the second row's band starts half a gap above it,
+    // and the whole sheet starts half a gap down, where the first row's numbers stand.
     let bare = layout::row_height(layout::Lanes::default(), layout::Tracks::default());
-    assert_eq!(second_row_band.top(), (bare - layout::track::ROW_GAP / 2.0) as f32);
+    let air = layout::track::ROW_GAP / 2.0;
+    assert_eq!(second_row_band.top(), (air + bare - layout::track::ROW_GAP / 2.0) as f32);
 }
 
 fn color_of(p: &Painted, base: &str) -> Color32 {
@@ -89,17 +91,20 @@ fn color_of(p: &Painted, base: &str) -> Color32 {
 
 #[test]
 fn the_base_colour_follows_the_style_chosen_and_calm_greys_every_letter() {
-    use bios_ui::theme::{INK, MUTED, hex};
+    use bios_ui::theme::{TOKENS, hex};
     use bios_ui::view_tab::{BaseStyle, Layers};
     let c = construct(&"ACGTN".repeat(12));
     let style = |base_style| paint(&c, rows::Options { layers: Layers { base_style, ..Layers::default() }, ..rows::Options::default() });
     let calm = paint(&c, rows::Options::default());
-    assert!(["A", "C", "G", "T", "N"].iter().all(|b| color_of(&calm, b) == MUTED), "calm is the default");
+    assert!(["A", "C", "G", "T", "N"].iter().all(|b| color_of(&calm, b) == TOKENS.color.muted), "calm is the default");
     let vivid = style(BaseStyle::Vivid);
-    assert_eq!(["A", "T", "C", "G", "N"].map(|b| color_of(&vivid, b)), [hex(0xe07a00), hex(0xda1f22), hex(0x045afa), hex(0x00934e), INK]);
+    assert_eq!(
+        ["A", "T", "C", "G", "N"].map(|b| color_of(&vivid, b)),
+        [hex(0xe07a00), hex(0xda1f22), hex(0x045afa), hex(0x00934e), TOKENS.color.ink]
+    );
     let gc = style(BaseStyle::GcAt);
     assert_eq!(["A", "T", "C", "G"].map(|b| color_of(&gc, b)), [hex(0xb3a795), hex(0xb3a795), hex(0x0e7c86), hex(0x0e7c86)]);
-    assert_eq!(color_of(&style(BaseStyle::Black), "A"), INK);
+    assert_eq!(color_of(&style(BaseStyle::Black), "A"), TOKENS.color.ink);
     assert_eq!(color_of(&style(BaseStyle::Muted), "G"), hex(0x3f8158));
 }
 
@@ -108,7 +113,7 @@ fn switching_the_enzyme_names_off_hides_them_and_gives_their_lane_back() {
     use bios_ui::view_tab::Layers;
     let c = construct(&format!("{}GAATTC{}", "ACGT".repeat(5), "ACGT".repeat(40)));
     let band_top = |p: &Painted| {
-        let band = bios_ui::theme::alpha(bios_ui::theme::INK, 0.035);
+        let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
         p.rects.iter().find(|(_, fill)| *fill == band).map(|(r, _)| r.top()).expect("no band")
     };
     let on = paint(&c, rows::Options::default());
@@ -128,7 +133,7 @@ fn the_reverse_strand_and_the_ruler_switch_off_from_the_layers() {
     assert!(both.texts.iter().any(|(t, _, _)| t == "100"), "a fiftieth carries its number");
     let single = with(Layers { reverse_strand: false, ..Layers::default() });
     assert!(!letters(&single).contains(&"T"));
-    let band = bios_ui::theme::alpha(bios_ui::theme::INK, 0.035);
+    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
     let top = |p: &Painted| p.rects.iter().find(|(_, fill)| *fill == band).map(|(r, _)| r.top()).expect("no band");
     let weld_and_strand = (layout::track::RUNGS + layout::track::REVERSE_SEQUENCE) as f32;
     assert_eq!(top(&both) - top(&single), weld_and_strand, "the weld closes with the strand");

@@ -62,6 +62,8 @@ const LETTER_PX: f32 = 14.0;
 const MIN_FLY: f64 = 40.0;
 const LANE_H: f32 = 20.0;
 const DEPTH_H: f32 = 36.0;
+/// The bar under the reads that holds the change being looked at and the buttons that judge it.
+const CALL_BAR_H: f32 = 44.0;
 
 struct PileCache {
     key: String,
@@ -107,11 +109,11 @@ impl AlignView {
         }
 
         let painter = ui.painter().with_clip_rect(work);
-        painter.rect_filled(work, 0.0, theme::CANVAS);
+        painter.rect_filled(work, 0.0, theme::TOKENS.color.canvas);
         crate::verify_board::band(ui, work, "");
         let left = work.left() + 24.0;
         let right = work.right() - 24.0;
-        let mut y = work.top() + theme::HEAD_H + 12.0;
+        let mut y = work.top() + theme::TOKENS.size.head_h + 12.0;
 
         // The head row.
         y = self.head(ui, m, left, right, y, &mut out);
@@ -121,7 +123,7 @@ impl AlignView {
             y = help_panel(ui, m.reading, left, right, y);
         }
         if let Some(e) = m.error.map(str::to_string).or(m.mismatch.clone()) {
-            painter.text(pos2(left, y + 8.0), Align2::LEFT_CENTER, e, theme::sans(12.0), theme::DANGER_TEXT);
+            painter.text(pos2(left, y + 8.0), Align2::LEFT_CENTER, e, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.danger_text);
             y += 20.0;
         }
 
@@ -138,16 +140,16 @@ impl AlignView {
         }
         y = map_rect.bottom();
 
-        // The strip at the foot, then the reads in between.
+        // The strip at the foot, the bar where a change is judged above it, then the reads.
         let strip = Rect::from_min_max(pos2(wl, work.bottom() - (DEPTH_H + 7.0 + 26.0)), pos2(wr, work.bottom()));
-        let reads = Rect::from_min_max(pos2(wl, y), pos2(wr, strip.top()));
+        let bar = Rect::from_min_max(pos2(wl, strip.top() - CALL_BAR_H), pos2(wr, strip.top()));
+        let reads = Rect::from_min_max(pos2(wl, y), pos2(wr, bar.top()));
         window = self.reads(ui, reads, m, window, n);
         window = self.strip(ui, strip, m, walk, window, n);
 
-        // The floating bar over the reads: look on the left, judge on the right.
-        // Over the reads, clear of the controls line under them.
-        let bar_bottom = reads.bottom() - 26.0 - 12.0;
-        if let Some(column) = self.tools(ui, m, walk, reads.center().x, bar_bottom, &mut out) {
+        // Look on the left, judge on the right, in a bar of their own under the reads. Floated
+        // over them, the change and the buttons sat on the very column being judged.
+        if let Some(column) = self.tools(ui, m, walk, bar, &mut out) {
             window = fly(window, n, column, width);
         }
         if let Some(column) = self.keys(ui, walk, &mut out) {
@@ -201,7 +203,7 @@ impl AlignView {
         );
         let mut x = chip_rect.right() + 12.0;
         let against = format!("against {}", m.map_name);
-        let g = painter.text(pos2(x, mid), Align2::LEFT_CENTER, &against, theme::sans(13.0), theme::MUTED);
+        let g = painter.text(pos2(x, mid), Align2::LEFT_CENTER, &against, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
         x = g.right() + 12.0;
 
         // The buttons, from the right: Overview, Run again, ?, the files on this map.
@@ -251,27 +253,27 @@ impl AlignView {
         }
 
         // The numbers and the words, between the chip and the buttons.
-        let mut terms: Vec<(String, Color32)> = mapper::header_numbers(m.reading).into_iter().map(|t| (t, theme::INK)).collect();
+        let mut terms: Vec<(String, Color32)> = mapper::header_numbers(m.reading).into_iter().map(|t| (t, theme::TOKENS.color.ink)).collect();
         for t in mapper::header_words(m.reading) {
             let c = match t.tone {
-                Some("differ") => theme::SANA_SCARLET,
-                Some("thin") => theme::CUT_SITE,
-                Some("quiet") => theme::MUTED,
-                _ => theme::INK,
+                Some("differ") => theme::TOKENS.color.sana_scarlet,
+                Some("thin") => theme::TOKENS.color.cut_site,
+                Some("quiet") => theme::TOKENS.color.muted,
+                _ => theme::TOKENS.color.ink,
             };
             terms.push((t.text, c));
         }
         let room = bx - 12.0;
         for (i, (text, color)) in terms.iter().enumerate() {
             if i > 0 {
-                let g = painter.text(pos2(x, mid), Align2::LEFT_CENTER, "·", theme::sans(13.0), theme::MUTED);
+                let g = painter.text(pos2(x, mid), Align2::LEFT_CENTER, "·", theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
                 x = g.right() + 6.0;
             }
-            let w = text_width(ui, text, theme::sans(13.0));
+            let w = text_width(ui, text, theme::sans(theme::TOKENS.text.body));
             if x + w > room {
                 break;
             }
-            let g = painter.text(pos2(x, mid), Align2::LEFT_CENTER, text, theme::sans(13.0), *color);
+            let g = painter.text(pos2(x, mid), Align2::LEFT_CENTER, text, theme::sans(theme::TOKENS.text.body), *color);
             x = g.right() + 6.0;
         }
         y + 34.0 + 6.0
@@ -299,7 +301,7 @@ impl AlignView {
         let x_of = |c: usize| canvas.left() + window.x_of(c as f64, width);
         let padded: Vec<char> = m.output.padded_reference.chars().collect();
         let consensus: Vec<char> = m.output.final_consensus.consensus_aligned.chars().collect();
-        let font = theme::mono(12.0);
+        let font = theme::mono(theme::TOKENS.text.ui);
         let step = ((70.0 / px).ceil() as usize).max(1);
         for c in from..end {
             if c % step == 0 {
@@ -308,25 +310,25 @@ impl AlignView {
                     Align2::LEFT_BOTTOM,
                     cache.labels.get(c).map_or("", String::as_str),
                     font.clone(),
-                    theme::MUTED,
+                    theme::TOKENS.color.muted,
                 );
             }
             if px >= 10.0 {
                 let r = padded.get(c).copied().unwrap_or(' ');
                 let k = consensus.get(c).copied().unwrap_or(' ');
-                painter.text(pos2(x_of(c) + 1.0, canvas.top() + 38.0), Align2::LEFT_BOTTOM, r.to_string(), font.clone(), theme::INK);
+                painter.text(pos2(x_of(c) + 1.0, canvas.top() + 38.0), Align2::LEFT_BOTTOM, r.to_string(), font.clone(), theme::TOKENS.color.ink);
                 painter.text(
                     pos2(x_of(c) + 1.0, canvas.top() + 58.0),
                     Align2::LEFT_BOTTOM,
                     k.to_string(),
                     font.clone(),
-                    if k != r { theme::hex(0xbb3e4b) } else { theme::INK },
+                    if k != r { theme::TOKENS.color.read_mismatch_ink } else { theme::TOKENS.color.ink },
                 );
                 if px >= 26.0 {
                     let cov = m.output.final_consensus.coverage.get(c).copied().unwrap_or(0.0);
                     let q = m.output.final_consensus.quality.get(c).copied().unwrap_or(0.0);
-                    painter.text(pos2(x_of(c) + 1.0, canvas.top() + 78.0), Align2::LEFT_BOTTOM, number(cov), font.clone(), theme::INK);
-                    painter.text(pos2(x_of(c) + 1.0, canvas.top() + 98.0), Align2::LEFT_BOTTOM, number(q), font.clone(), theme::INK);
+                    painter.text(pos2(x_of(c) + 1.0, canvas.top() + 78.0), Align2::LEFT_BOTTOM, number(cov), font.clone(), theme::TOKENS.color.ink);
+                    painter.text(pos2(x_of(c) + 1.0, canvas.top() + 98.0), Align2::LEFT_BOTTOM, number(q), font.clone(), theme::TOKENS.color.ink);
                 }
             }
         }
@@ -348,11 +350,11 @@ impl AlignView {
                     let trimmed = off < row.trim_left || off + row.trim_right >= chars.len();
                     let mismatch = Some(base) != padded.get(c).copied();
                     let fill = if mismatch {
-                        theme::hex(0xd98c94)
+                        theme::TOKENS.color.read_mismatch
                     } else if row.reverse {
-                        theme::hex(0xb5c0c4)
+                        theme::TOKENS.color.read_reverse
                     } else {
-                        theme::hex(0xd0d7d9)
+                        theme::TOKENS.color.read_forward
                     };
                     let cell = Rect::from_min_size(pos2(x_of(c), ly + 4.0), vec2(px.max(0.2), 15.0));
                     painter.rect_filled(cell, 0.0, if trimmed { theme::alpha(fill, 0.3) } else { fill });
@@ -362,7 +364,7 @@ impl AlignView {
                             Align2::LEFT_BOTTOM,
                             base.to_string(),
                             font.clone(),
-                            if trimmed { theme::alpha(theme::INK, 0.3) } else { theme::INK },
+                            if trimmed { theme::alpha(theme::TOKENS.color.ink, 0.3) } else { theme::TOKENS.color.ink },
                         );
                     }
                     if pointer.is_some_and(|p| cell.expand2(vec2(0.0, 2.5)).contains(p)) {
@@ -423,15 +425,15 @@ impl AlignView {
             lanes.len(),
             bios_core::verify::grouped(m.output.rows.len() as i64)
         );
-        let g = painter.text(pos2(gx, cy), Align2::LEFT_CENTER, rows, theme::sans(11.0), theme::MUTED);
+        let g = painter.text(pos2(gx, cy), Align2::LEFT_CENTER, rows, theme::sans(theme::TOKENS.text.small), theme::TOKENS.color.muted);
         let words = if self.hover.is_empty() {
             "Hover to inspect a base. Scroll through reads; pinch to zoom; shift-scroll to pan."
         } else {
             self.hover.as_str()
         };
         let room = rect.right() - 8.0 - g.right() - 16.0;
-        let shown = crate::session_nav::clip(ui, words, &theme::mono(11.0), room);
-        painter.text(pos2(g.right() + 16.0, cy), Align2::LEFT_CENTER, shown, theme::mono(11.0), theme::INK);
+        let shown = crate::session_nav::clip(ui, words, &theme::mono(theme::TOKENS.text.small), room);
+        painter.text(pos2(g.right() + 16.0, cy), Align2::LEFT_CENTER, shown, theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.ink);
         window
     }
 
@@ -452,7 +454,7 @@ impl AlignView {
 
     fn strip(&mut self, ui: &mut Ui, rect: Rect, m: &AlignModel, walk: &[Difference], mut window: Window, n: usize) -> Window {
         let painter = ui.painter().with_clip_rect(rect);
-        painter.line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, theme::HAIRLINE));
+        painter.line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, theme::TOKENS.color.hairline));
         let depth = Rect::from_min_size(pos2(rect.left(), rect.top() + 4.0), vec2(rect.width(), DEPTH_H));
         let mut called = vec![false; n];
         for d in walk {
@@ -470,11 +472,11 @@ impl AlignView {
             }
             let r =
                 Rect::from_min_max(pos2(depth.left() + i as f32 * bw, depth.bottom() - h), pos2(depth.left() + (i + 1) as f32 * bw, depth.bottom()));
-            painter.rect_filled(r, 0.0, if *hit { theme::SANA_SCARLET } else { theme::hex(0xc7ccce) });
+            painter.rect_filled(r, 0.0, if *hit { theme::TOKENS.color.sana_scarlet } else { theme::TOKENS.color.depth_bar });
         }
         painter.line_segment(
             [pos2(depth.left(), depth.bottom() - 0.5), pos2(depth.right(), depth.bottom() - 0.5)],
-            Stroke::new(1.0, theme::HAIRLINE_STRONG),
+            Stroke::new(1.0, theme::TOKENS.color.hairline_strong),
         );
         // The map strip under the depth: features, pins and the window you are in.
         let nav = Rect::from_min_max(pos2(rect.left(), depth.bottom() + 3.0), rect.max);
@@ -482,20 +484,26 @@ impl AlignView {
         for f in m.features {
             let (a, b) = if f.end >= f.start { (f.start, f.end) } else { (f.start, n.saturating_sub(1)) };
             let r = Rect::from_min_max(pos2(x_of(a as f64), nav.top() + 6.0), pos2(x_of(b as f64 + 1.0).max(x_of(a as f64) + 1.0), nav.top() + 12.0));
-            painter.rect_filled(r, 2.0, theme::alpha(theme::feature_color(&f.kind), 0.7));
+            painter.rect_filled(r, theme::TOKENS.radius.bar, theme::alpha(theme::feature_color(&f.kind), 0.7));
         }
         for d in walk {
             let x = x_of(d.column as f64 + 0.5);
-            painter.line_segment([pos2(x, nav.top()), pos2(x, nav.bottom())], Stroke::new(1.5, theme::SANA_SCARLET));
+            painter.line_segment([pos2(x, nav.top()), pos2(x, nav.bottom())], Stroke::new(1.5, theme::TOKENS.color.sana_scarlet));
         }
         let wx = Rect::from_min_max(
             pos2(x_of(window.from), rect.top() + 1.0),
             pos2(x_of(window.from + window.bases).max(x_of(window.from) + 3.0), rect.bottom() - 1.0),
         );
-        painter.rect_filled(wx, 3.0, theme::alpha(theme::INK, 0.06));
-        painter.rect_stroke(wx, 3.0, Stroke::new(1.0, theme::alpha(theme::INK, 0.45)), egui::StrokeKind::Inside);
+        painter.rect_filled(wx, theme::TOKENS.radius.tag, theme::alpha(theme::TOKENS.color.ink, 0.06));
+        painter.rect_stroke(wx, theme::TOKENS.radius.tag, Stroke::new(1.0, theme::alpha(theme::TOKENS.color.ink, 0.45)), egui::StrokeKind::Inside);
         let extent = format!("{} bp · {} columns", bios_core::verify::grouped(m.reading.ref_length as i64), bios_core::verify::grouped(n as i64));
-        painter.text(pos2(rect.right() - 6.0, nav.bottom() - 2.0), Align2::RIGHT_BOTTOM, extent, theme::sans(10.5), theme::MUTED);
+        painter.text(
+            pos2(rect.right() - 6.0, nav.bottom() - 2.0),
+            Align2::RIGHT_BOTTOM,
+            extent,
+            theme::sans(theme::TOKENS.text.caption),
+            theme::TOKENS.color.muted,
+        );
         let resp = ui.interact(rect, ui.scope_id().with("align-strip"), Sense::click_and_drag());
         if resp.drag_started() || resp.clicked() {
             self.strip_drag = true;
@@ -516,7 +524,7 @@ impl AlignView {
         window
     }
 
-    fn tools(&mut self, ui: &mut Ui, m: &AlignModel, walk: &[Difference], center: f32, bottom: f32, out: &mut Vec<AlignAction>) -> Option<usize> {
+    fn tools(&mut self, ui: &mut Ui, m: &AlignModel, walk: &[Difference], bar: Rect, out: &mut Vec<AlignAction>) -> Option<usize> {
         let mut fly = None;
         let count = match self.step {
             Some(s) => format!("{} / {}", s + 1, walk.len()),
@@ -540,8 +548,10 @@ impl AlignView {
         ];
         let sw = if walk.is_empty() { 0.0 } else { primitives::group_width(ui, &steps, false) + 24.0 };
         let cw = primitives::group_width(ui, &calls, false);
-        let x0 = center - (sw + cw) / 2.0;
-        let top = bottom - 34.0;
+        // The buttons stay centred whatever the change is called, so stepping through changes
+        // never moves the arrow out from under the pointer.
+        let x0 = bar.center().x - (sw + cw) / 2.0;
+        let top = bar.bottom() - 5.0 - 34.0;
         if !walk.is_empty() {
             let words = match self.step.and_then(|s| walk.get(s)) {
                 Some(d) => {
@@ -552,17 +562,16 @@ impl AlignView {
                 }
                 None => format!("{} change{} · press › or →", walk.len(), if walk.len() == 1 { "" } else { "s" }),
             };
-            let font = theme::sans_weight(12.0, if self.step.is_some() { Weight::Semibold } else { Weight::Regular });
-            let w = text_width(ui, &words, font.clone()) + 20.0;
-            let label = Rect::from_center_size(pos2(center, top - 16.0), vec2(w, 22.0));
-            ui.painter().rect_filled(label, CornerRadius::same(11), theme::FLOAT);
-            ui.painter().rect_stroke(label, CornerRadius::same(11), Stroke::new(1.0, theme::HAIRLINE), egui::StrokeKind::Inside);
+            let font = theme::sans_weight(theme::TOKENS.text.ui, if self.step.is_some() { Weight::Semibold } else { Weight::Regular });
+            // The change is named beside the arrows that walk the changes, in the bar.
+            let room = x0 - 12.0 - (bar.left() + 12.0);
+            let words = crate::session_nav::clip(ui, &words, &font, room);
             ui.painter().text(
-                label.center(),
-                Align2::CENTER_CENTER,
+                pos2(x0 - 12.0, top + 17.0),
+                Align2::RIGHT_CENTER,
                 words,
                 font,
-                if self.step.is_some() { theme::SANA_SCARLET } else { theme::MUTED },
+                if self.step.is_some() { theme::TOKENS.color.sana_scarlet } else { theme::TOKENS.color.muted },
             );
             match primitives::group(ui, pos2(x0, top), &steps, Material::Float, false) {
                 Some(0) => fly = self.step_by(walk, -1),
@@ -659,7 +668,7 @@ fn draw_map(ui: &mut Ui, rect: Rect, m: &AlignModel, lanes: &[(usize, usize)], w
     let width = rect.width();
     let x_of = |c: f64| rect.left() + window.x_of(c, width);
     let axis = rect.bottom() - 4.0;
-    painter.line_segment([pos2(rect.left(), axis), pos2(rect.right(), axis)], Stroke::new(1.0, theme::HAIRLINE_STRONG));
+    painter.line_segment([pos2(rect.left(), axis), pos2(rect.right(), axis)], Stroke::new(1.0, theme::TOKENS.color.hairline_strong));
     for &(i, lane) in lanes {
         let Some(f) = m.features.get(i) else { continue };
         let end = if f.end >= f.start { f.end } else { n.saturating_sub(1) };
@@ -670,10 +679,10 @@ fn draw_map(ui: &mut Ui, rect: Rect, m: &AlignModel, lanes: &[(usize, usize)], w
         let y = axis - 8.0 - (lane as f32 + 1.0) * 18.0 + 4.0;
         let bar = Rect::from_min_max(pos2(a, y), pos2(b.max(a + 1.0), y + 12.0));
         let color = theme::feature_color(&f.kind);
-        painter.rect_filled(bar, 3.0, color);
+        painter.rect_filled(bar, theme::TOKENS.radius.tag, color);
         let visible = Rect::from_min_max(pos2(bar.left().max(rect.left()), bar.top()), pos2(bar.right().min(rect.right()), bar.bottom()));
-        if text_width(ui, &f.name, theme::sans(10.5)) + 6.0 < visible.width() {
-            painter.text(visible.center(), Align2::CENTER_CENTER, &f.name, theme::sans(10.5), theme::label_color(color));
+        if text_width(ui, &f.name, theme::sans(theme::TOKENS.text.caption)) + 6.0 < visible.width() {
+            painter.text(visible.center(), Align2::CENTER_CENTER, &f.name, theme::sans(theme::TOKENS.text.caption), theme::label_color(color));
         }
     }
     let mut clicked = None;
@@ -682,8 +691,8 @@ fn draw_map(ui: &mut Ui, rect: Rect, m: &AlignModel, lanes: &[(usize, usize)], w
         if x < rect.left() - 4.0 || x > rect.right() + 4.0 {
             continue;
         }
-        painter.line_segment([pos2(x, rect.top() + 2.0), pos2(x, axis + 4.0)], Stroke::new(1.5, theme::SANA_SCARLET));
-        painter.circle_filled(pos2(x, rect.top() + 4.0), 3.0, theme::SANA_SCARLET);
+        painter.line_segment([pos2(x, rect.top() + 2.0), pos2(x, axis + 4.0)], Stroke::new(1.5, theme::TOKENS.color.sana_scarlet));
+        painter.circle_filled(pos2(x, rect.top() + 4.0), 3.0, theme::TOKENS.color.sana_scarlet);
         let hit = Rect::from_center_size(pos2(x, rect.center().y), vec2(8.0, rect.height()));
         let features: Vec<ChipFeature> =
             m.output.reference.features.iter().map(|f| ChipFeature { name: f.name.clone(), start: f.start, end: f.end }).collect();
@@ -733,18 +742,23 @@ fn help_panel(ui: &mut Ui, reading: &Reading, left: f32, right: f32, y: f32) -> 
     let mut galleys = Vec::new();
     let mut h = 12.0;
     for p in paragraphs {
-        let g = ui.fonts_mut(|f| f.layout(p, theme::sans(12.0), theme::INK, width - 24.0));
+        let g = ui.fonts_mut(|f| f.layout(p, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.ink, width - 24.0));
         h += g.size().y + 8.0;
         galleys.push(g);
     }
     let panel = Rect::from_min_size(pos2(left, y), vec2(width, h + 4.0));
     let painter = ui.painter().clone();
-    painter.rect_filled(panel, CornerRadius::same(theme::RADIUS_SM as u8), theme::FLOAT);
-    painter.rect_stroke(panel, CornerRadius::same(theme::RADIUS_SM as u8), Stroke::new(1.0, theme::HAIRLINE), egui::StrokeKind::Inside);
+    painter.rect_filled(panel, CornerRadius::same(theme::TOKENS.radius.sm as u8), theme::TOKENS.color.float);
+    painter.rect_stroke(
+        panel,
+        CornerRadius::same(theme::TOKENS.radius.sm as u8),
+        Stroke::new(1.0, theme::TOKENS.color.hairline),
+        egui::StrokeKind::Inside,
+    );
     let mut gy = panel.top() + 12.0;
     for g in galleys {
         let gh = g.size().y;
-        painter.galley(pos2(panel.left() + 12.0, gy), g, theme::INK);
+        painter.galley(pos2(panel.left() + 12.0, gy), g, theme::TOKENS.color.ink);
         gy += gh + 8.0;
     }
     panel.bottom() + 10.0

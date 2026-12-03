@@ -157,7 +157,7 @@ const WIDTH: f32 = 260.0;
 const TITLE_H: f32 = 8.0 + 13.0 + 4.0;
 const ROW_H: f32 = 8.0 + 16.0 + 8.0;
 const PILL_H: f32 = 29.0;
-const GAP: f32 = 6.0;
+const GAP: f32 = theme::TOKENS.space.sm;
 
 fn seg_h(items: usize) -> f32 {
     let rows = items.div_ceil(2) as f32;
@@ -217,14 +217,23 @@ fn laid(ui: &mut Ui, trigger: Rect, layers: Layers, splice_hits: usize, open: Op
     Area::new(Id::unique("view-tab")).order(Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ui.ctx(), |ui| {
         ui.set_min_size(rect.size());
         let painter = ui.painter().clone();
-        shadow(&painter, rect, theme::RADIUS, theme::SHADOW_CELL);
-        painter.rect_filled(rect, CornerRadius::same(theme::RADIUS as u8), theme::CELL);
-        painter.rect_stroke(rect, CornerRadius::same(theme::RADIUS as u8), Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Outside);
+        shadow(&painter, rect, theme::TOKENS.radius.card, theme::TOKENS.shadow.cell);
+        painter.rect_filled(rect, CornerRadius::same(theme::TOKENS.radius.card as u8), theme::TOKENS.color.cell);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(theme::TOKENS.radius.card as u8),
+            Stroke::new(1.0, theme::TOKENS.color.hairline),
+            StrokeKind::Outside,
+        );
         ui.allocate_rect(rect, Sense::click());
         let mut y = rect.top() + 6.0;
         let title = |y: f32, text: &str| {
-            let galley = painter.layout_no_wrap(text.to_uppercase(), theme::sans_weight(11.0, Weight::Semibold), theme::MUTED);
-            painter.galley(pos2(rect.left() + 14.0, y + 8.0), galley, theme::MUTED);
+            let galley = painter.layout_no_wrap(
+                text.to_uppercase(),
+                theme::sans_weight(theme::TOKENS.text.small, Weight::Semibold),
+                theme::TOKENS.color.muted,
+            );
+            painter.galley(pos2(rect.left() + 14.0, y + 8.0), galley, theme::TOKENS.color.muted);
         };
         title(y, "Show on map");
         y += TITLE_H;
@@ -236,18 +245,18 @@ fn laid(ui: &mut Ui, trigger: Rect, layers: Layers, splice_hits: usize, open: Op
             let response = ui.allocate_rect(row, if honoured { Sense::click() } else { Sense::hover() });
             let response = if honoured { response } else { response.on_hover_text(NOT_YET) };
             if honoured && response.hovered() {
-                painter.rect_filled(row, 0.0, theme::CELL_HOVER);
+                painter.rect_filled(row, 0.0, theme::TOKENS.color.cell_hover);
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
-            let ink = if honoured { theme::INK } else { theme::MUTED };
-            painter.text(pos2(row.left() + 14.0, row.center().y), Align2::LEFT_CENTER, label, theme::sans(13.0), ink);
+            let ink = if honoured { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+            painter.text(pos2(row.left() + 14.0, row.center().y), Align2::LEFT_CENTER, label, theme::sans(theme::TOKENS.text.body), ink);
             let switch = Rect::from_min_size(pos2(row.right() - 14.0 - 34.0, row.center().y - 9.0), vec2(34.0, 18.0));
             let fade = if honoured { 1.0 } else { 0.5 };
-            let track = if checked { theme::ACCENT } else { theme::HAIRLINE_STRONG };
-            painter.rect_filled(switch, CornerRadius::same(9), theme::alpha(track, fade));
+            let track = if checked { theme::TOKENS.color.accent } else { theme::TOKENS.color.hairline_strong };
+            painter.rect_filled(switch, CornerRadius::from(theme::TOKENS.radius.switch), theme::alpha(track, fade));
             let thumb = pos2(switch.left() + if checked { 18.0 } else { 2.0 } + 7.0, switch.center().y);
-            shadow(&painter, Rect::from_center_size(thumb, vec2(14.0, 14.0)), 7.0, theme::SHADOW_1);
-            painter.circle_filled(thumb, 7.0, theme::alpha(theme::FLOAT, fade));
+            shadow(&painter, Rect::from_center_size(thumb, vec2(14.0, 14.0)), 7.0, theme::TOKENS.shadow.one);
+            painter.circle_filled(thumb, 7.0, theme::alpha(theme::TOKENS.color.float, fade));
             if honoured && response.clicked() {
                 outcome = Some(Outcome::Changed(layers.flipped(label)));
             }
@@ -264,23 +273,28 @@ fn laid(ui: &mut Ui, trigger: Rect, layers: Layers, splice_hits: usize, open: Op
                 let is_on = on == Some(i);
                 let hovered = enabled && response.hovered();
                 let ground = if is_on {
-                    theme::FLOAT
+                    theme::TOKENS.color.float
                 } else if hovered {
-                    theme::CELL_ACTIVE
+                    theme::TOKENS.color.cell_active
                 } else {
-                    theme::CELL_HOVER
+                    theme::TOKENS.color.cell_hover
                 };
-                painter.rect_filled(r, CornerRadius::same(8), ground);
+                painter.rect_filled(r, CornerRadius::from(theme::TOKENS.radius.sm), ground);
                 if is_on {
-                    painter.rect_stroke(r, CornerRadius::same(8), Stroke::new(1.0, theme::HAIRLINE_STRONG), StrokeKind::Inside);
+                    painter.rect_stroke(
+                        r,
+                        CornerRadius::from(theme::TOKENS.radius.sm),
+                        Stroke::new(1.0, theme::TOKENS.color.hairline_strong),
+                        StrokeKind::Inside,
+                    );
                 }
-                let ink = if is_on || hovered { theme::INK } else { theme::MUTED };
+                let ink = if is_on || hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
                 let weight = if is_on { Weight::Semibold } else { Weight::Medium };
                 painter.text(
                     r.center(),
                     Align2::CENTER_CENTER,
                     *label,
-                    theme::sans_weight(12.5, weight),
+                    theme::sans_weight(theme::TOKENS.text.item, weight),
                     if enabled { ink } else { theme::alpha(ink, 0.6) },
                 );
                 if response.clicked() {
@@ -314,17 +328,27 @@ fn laid(ui: &mut Ui, trigger: Rect, layers: Layers, splice_hits: usize, open: Op
             let row = Rect::from_min_size(pos2(rect.left(), y), vec2(WIDTH, ROW_H));
             let response = ui.allocate_rect(row, Sense::click()).on_hover_text("Algorithmic splice-motif scan results, off by default");
             if response.hovered() {
-                painter.rect_filled(row, 0.0, theme::CELL_HOVER);
+                painter.rect_filled(row, 0.0, theme::TOKENS.color.cell_hover);
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
             let label = format!("Splice-map hits ({splice_hits})");
-            painter.text(pos2(row.left() + 14.0, row.center().y), Align2::LEFT_CENTER, label, theme::sans(13.0), theme::INK);
+            painter.text(
+                pos2(row.left() + 14.0, row.center().y),
+                Align2::LEFT_CENTER,
+                label,
+                theme::sans(theme::TOKENS.text.body),
+                theme::TOKENS.color.ink,
+            );
             let checked = layers.splice_scan;
             let switch = Rect::from_min_size(pos2(row.right() - 14.0 - 34.0, row.center().y - 9.0), vec2(34.0, 18.0));
-            painter.rect_filled(switch, CornerRadius::same(9), if checked { theme::ACCENT } else { theme::HAIRLINE_STRONG });
+            painter.rect_filled(
+                switch,
+                CornerRadius::from(theme::TOKENS.radius.switch),
+                if checked { theme::TOKENS.color.accent } else { theme::TOKENS.color.hairline_strong },
+            );
             let thumb = pos2(switch.left() + if checked { 18.0 } else { 2.0 } + 7.0, switch.center().y);
-            shadow(&painter, Rect::from_center_size(thumb, vec2(14.0, 14.0)), 7.0, theme::SHADOW_1);
-            painter.circle_filled(thumb, 7.0, theme::FLOAT);
+            shadow(&painter, Rect::from_center_size(thumb, vec2(14.0, 14.0)), 7.0, theme::TOKENS.shadow.one);
+            painter.circle_filled(thumb, 7.0, theme::TOKENS.color.float);
             if response.clicked() {
                 outcome = Some(Outcome::Changed(Layers { splice_scan: !checked, ..layers }));
             }

@@ -5,6 +5,7 @@
 //! check the rules rather than a recorded picture.
 
 use bios_layout::overview::line_map::layout_line;
+use bios_layout::overview::projection::Point;
 use bios_layout::overview::ring_map::{Anchor, layout_ring, ring_margin, ring_margin_for_cuts};
 use bios_layout::overview::scene::{Frame, MapScene};
 
@@ -45,7 +46,7 @@ fn the_ring_hashes_every_cut_and_sets_names_away_from_it() {
     let map = layout_ring(&scene(true), Frame::ring(1000.0, 600.0), measure);
     assert_eq!(map.cuts.len(), 3);
     for cut in &map.cuts {
-        let r = |p: bios_layout::overview::projection::Point| ((p.x - map.geom.cx).powi(2) + (p.y - map.geom.cyc).powi(2)).sqrt();
+        let r = |p: Point| ((p.x - map.geom.cx).powi(2) + (p.y - map.geom.cyc).powi(2)).sqrt();
         assert!((r(cut.tin) - (map.axis_r - 6.0)).abs() < 1e-6 && (r(cut.tout) - (map.axis_r + 6.0)).abs() < 1e-6);
         if let Some(label) = &cut.label {
             // A name on the right is set flush right toward the frame edge, on the left flush left.
@@ -102,4 +103,56 @@ fn the_line_centres_what_it_draws_and_keeps_its_numbers_in_a_short_frame() {
     // Shorter than the drawing: the axis and numbers stay; the names above give way.
     let map = layout_line(&scene(false), Frame::line(1000.0, 40.0), measure);
     assert!((map.extent().1 - (40.0 - NAV_RESERVE)).abs() < 1e-6);
+}
+
+/// The room a line of text takes on the map, set from `x` as `anchor` says and centred on `y`.
+fn text_box(x: f64, y: f64, anchor: Anchor, w: f64, font: f64) -> (f64, f64, f64, f64) {
+    let x0 = match anchor {
+        Anchor::Start => x,
+        Anchor::Middle => x - w / 2.0,
+        Anchor::End => x - w,
+    };
+    (x0, x0 + w, y - font / 2.0, y + font / 2.0)
+}
+
+/// Whether a segment passes through a box, checked by walking along it a pixel at a time.
+fn walks_through(a: Point, b: Point, (x0, x1, y0, y1): (f64, f64, f64, f64)) -> bool {
+    let steps = (a.x - b.x).hypot(a.y - b.y).ceil().max(1.0) as usize;
+    (0..=steps).any(|k| {
+        let t = k as f64 / steps as f64;
+        let (x, y) = (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+        x > x0 && x < x1 && y > y0 && y < y1
+    })
+}
+
+#[test]
+fn a_number_on_the_ring_gives_way_to_an_enzyme_name_and_its_leader() {
+    use bios_layout::overview::scene::{CUT_FONT, SCALE_FONT};
+    // A cut at a round coordinate puts its name level with that coordinate's number, just outside
+    // it, as BsaI was written through 5,000. A crowd of them fans out, and the leaders cross the
+    // numbers beside them.
+    let alone = MapScene::new(&[], 6000, true).with_cuts(vec![(5000, "BsaI".into())]);
+    let crowd = MapScene::new(&[], 6000, true).with_cuts((0..12).map(|k| (930 + k * 15, format!("Enz{k}"))).collect());
+    let mut gave_way = Vec::new();
+    for (scene, center) in [(&alone, 0.0), (&crowd, 0.0), (&crowd, 0.4), (&crowd, 0.7)] {
+        let frame = Frame { center, ..Frame::ring(1000.0, 600.0) };
+        let map = layout_ring(scene, frame, measure);
+        let names: Vec<_> = map.cuts.iter().filter_map(|c| c.label.as_ref()).collect();
+        let bare = layout_ring(scene, Frame { cut_names: false, ..frame }, measure);
+        assert_eq!(bare.ticks.iter().filter(|t| t.number.is_some()).count(), bare.ticks.iter().filter(|t| t.major).count());
+        for (tick, plain) in map.ticks.iter().zip(&bare.ticks) {
+            let Some(n) = &plain.number else { continue };
+            let at = text_box(n.at.x, n.at.y, n.anchor, measure(&n.text, SCALE_FONT), SCALE_FONT);
+            let hit = names.iter().any(|l| {
+                let (x0, x1, y0, y1) = text_box(l.x, l.y, l.anchor, measure(&l.text, CUT_FONT), CUT_FONT);
+                (x0 < at.1 && at.0 < x1 && y0 < at.3 && at.2 < y1) || walks_through(l.leader.0, l.leader.1, at)
+            });
+            assert_eq!(tick.number.is_none(), hit, "turned {center}: {} {}", n.text, if hit { "is written through" } else { "is clear" });
+            if hit {
+                gave_way.push(n.text.clone());
+            }
+        }
+    }
+    assert!(gave_way.contains(&"5,000".to_owned()), "{gave_way:?}");
+    assert!(gave_way.len() > 1, "a crowd's leaders take numbers too: {gave_way:?}");
 }

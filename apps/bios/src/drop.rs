@@ -92,17 +92,17 @@ impl App {
             return;
         }
         let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("shell-drop")));
-        painter.rect_filled(full, 0.0, theme::alpha(theme::CANVAS, 0.72));
+        painter.rect_filled(full, 0.0, theme::alpha(theme::TOKENS.color.canvas, 0.72));
         let said = if self.session.is_some() { "Drop to add it to this project" } else { "Drop to open it" };
-        let galley = painter.layout_no_wrap(said.to_string(), theme::sans(14.0), theme::INK);
+        let galley = painter.layout_no_wrap(said.to_string(), theme::sans(theme::TOKENS.text.lead), theme::TOKENS.color.ink);
         let size = vec2(22.0 + 18.0 + 9.0 + galley.size().x + 22.0, 16.0 + galley.size().y.max(18.0) + 16.0);
         let card = Rect::from_center_size(full.center(), size);
-        bios_ui::primitives::shadow(&painter, card, theme::RADIUS, theme::SHADOW_2);
-        painter.rect_filled(card, CornerRadius::same(theme::RADIUS as u8), theme::CELL);
+        bios_ui::primitives::shadow(&painter, card, theme::TOKENS.radius.card, theme::TOKENS.shadow.two);
+        painter.rect_filled(card, CornerRadius::same(theme::TOKENS.radius.card as u8), theme::TOKENS.color.cell);
         let dashes = [card.left_top(), card.right_top(), card.right_bottom(), card.left_bottom(), card.left_top()];
-        painter.extend(egui::Shape::dashed_line(&dashes, Stroke::new(1.0, theme::INK), 4.0, 3.0));
-        icon::paint(&painter, pos2(card.left() + 22.0 + 9.0, card.center().y), 18.0, lucide::UPLOAD, theme::INK);
-        painter.galley(pos2(card.left() + 22.0 + 18.0 + 9.0, card.center().y - galley.size().y / 2.0), galley, theme::INK);
+        painter.extend(egui::Shape::dashed_line(&dashes, Stroke::new(1.0, theme::TOKENS.color.ink), 4.0, 3.0));
+        icon::paint(&painter, pos2(card.left() + 22.0 + 9.0, card.center().y), 18.0, lucide::UPLOAD, theme::TOKENS.color.ink);
+        painter.galley(pos2(card.left() + 22.0 + 18.0 + 9.0, card.center().y - galley.size().y / 2.0), galley, theme::TOKENS.color.ink);
     }
 }
 

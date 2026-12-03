@@ -281,7 +281,13 @@ fn one_opening_three_variants_and_the_oligos_are_bought_once() {
     for child in children {
         assert_eq!(child["planned"], true, "{child:#}");
         assert_eq!(child["checked"], true, "every child rebuilds into the plasmid it claims");
-        assert_eq!(child["oligos"], 2);
+        assert_eq!(child["oligo_count"], 2);
+        // And each one says where it sits on what it primes, which is what lets a drawing put
+        // the primers on the parent rather than go looking for them in the bases.
+        let oligos = child["oligos"].as_array().expect("the oligos themselves");
+        assert_eq!(oligos.len(), 2, "{child:#}");
+        assert!(oligos.iter().all(|o| o["from"].as_i64().is_some_and(|f| f >= 1)), "1-based, as every position Bios reports is: {child:#}");
+        assert!(oligos.iter().any(|o| o["forward"] == true) && oligos.iter().any(|o| o["forward"] == false), "one each way: {child:#}");
         assert_eq!(child["pieces"], 1);
     }
 
@@ -355,7 +361,8 @@ fn bases_written_into_the_table_need_no_file_of_their_own() {
     );
     let out = plan_job(&s);
     assert_eq!(out["children"][0]["planned"], true, "{out:#}");
-    assert_eq!(out["children"][0]["oligos"], 2);
+    assert_eq!(out["children"][0]["oligo_count"], 2);
+    assert_eq!(out["children"][0]["oligos"].as_array().map(Vec::len), Some(2), "{out:#}");
     assert_eq!(out["children"][0]["pieces"], 0, "a change this small is bought as two oligos and nothing else");
     assert_eq!(out["to_order"].as_array().unwrap().len(), 2);
 }
@@ -453,6 +460,55 @@ fn a_child_says_where_its_parents_piece_sat_on_the_parent() {
     let cut = &out["children"][1];
     assert_eq!(cut["from_parent"]["from"], cut["keeps"][0]["from"], "{cut:#}");
     assert_eq!(cut["from_parent"]["to"], cut["keeps"][0]["to"], "{cut:#}");
+}
+
+/// WHAT THE OPENING TAKES OUT, WHICHEVER WAY THE METHOD OPENS IT.
+///
+/// `keeps` answers only for a piece that was CUT, so a parent opened at a stretch and amplified
+/// said nothing about its own opening — and a window asking what to wash was told nothing and
+/// drew nothing. The opening is worked out from the pieces the method actually made, so it is
+/// true of a cut, of an amplification, and of a method nobody has written yet.
+#[test]
+fn a_child_says_what_its_opening_takes_out_however_it_opens() {
+    let (_dir, s) = session();
+    s.execute("create_plasmid", &json!({ "name": "cuttable", "sequence": cuttable(5712, 7), "circular": true, "folder": "parents" })).unwrap();
+    write_table(
+        &s,
+        "name,parent,where,insert,method\n\
+         span,parents/cuttable,1201..1509,inserts/long,gibson\n\
+         point,parents/cuttable,1200|1201,inserts/long,gibson\n\
+         cut,parents/cuttable,EcoRI..HindIII,inserts/middling,restriction\n",
+    );
+    let out = plan_job(&s);
+
+    // A STRETCH THAT LEAVES, on a backbone nobody cut. This is the case that reported nothing.
+    let span = &out["children"][0]["opening"];
+    assert_eq!(span["said"], "1201..1509", "the cell as the person wrote it: {span:#}");
+    assert_eq!(span["kind"], "span");
+    assert_eq!(span["on"], "cuttable");
+    assert_eq!(span["parent_length"], json!(5712));
+    assert_eq!(span["removes"], json!([{ "from": 1201, "to": 1509, "bp": 309 }]), "{span:#}");
+    assert_eq!(span["keeps"], json!([{ "from": 1510, "to": 1200, "bp": 5403 }]), "{span:#}");
+
+    // A POINT TAKES NOTHING OUT, and that is an answer, not a gap: a backbone amplified outward
+    // from a point loses nothing, so a map that washed anything for it would be lying.
+    let point = &out["children"][1]["opening"];
+    assert_eq!(point["kind"], "point");
+    assert_eq!(point["removes"], json!([]), "a point removes nothing: {point:#}");
+    assert_eq!(point["keeps"].as_array().unwrap().len(), 1, "{point:#}");
+
+    // TWO ENZYMES, where the arc that leaves is the method's own decision — it picks by the order
+    // of the recognition sites and insets both ends to keep them. So the opening is read from the
+    // pieces, never from the cell, and it agrees with what the cut piece says it keeps.
+    let cut = &out["children"][2];
+    assert_eq!(cut["opening"]["said"], "EcoRI..HindIII");
+    assert_eq!(cut["opening"]["kind"], "enzymes");
+    assert_eq!(cut["opening"]["enzymes"], json!(["EcoRI", "HindIII"]), "{:#}", cut["opening"]);
+    assert_eq!(cut["opening"]["keeps"][0]["from"], cut["keeps"][0]["from"], "{cut:#}");
+    assert_eq!(cut["opening"]["keeps"][0]["to"], cut["keeps"][0]["to"], "{cut:#}");
+    let gone = &cut["opening"]["removes"][0];
+    assert_eq!(gone["from"].as_i64().unwrap(), cut["keeps"][0]["to"].as_i64().unwrap() + 1, "it starts where the kept stretch ends: {cut:#}");
+    assert!(gone["bp"].as_i64().unwrap() > 0, "an enzyme opening takes something out: {cut:#}");
 }
 
 /// STATION 6, the believe line (Max, 2026-11-28): "they need to click and see the assembly to
@@ -1069,9 +1125,11 @@ fn a_swap_of_a_few_bases_is_written_into_the_table_as_those_bases() {
     // the one thing about a point mutation worth seeing, and the length is on the row anyway.
     let page = s.execute("read_job", &json!({ "job": "swaps" })).unwrap();
     let insert = |name: &str| page["makes"].as_array().unwrap().iter().find(|m| m["name"] == name).unwrap()["inserts"][0].clone();
-    assert_eq!(insert("1000A"), json!({ "name": "A", "length": 1 }));
-    assert_eq!(insert("2000GGT"), json!({ "name": "GGT", "length": 3 }));
-    assert_eq!(insert("3000CA"), json!({ "name": "CA", "length": 2 }));
+    // The bases ride along, because an insert written into a cell is the only copy of itself:
+    // there is no plasmid in the project to go and read it from.
+    assert_eq!(insert("1000A"), json!({ "name": "A", "length": 1, "bases": "A" }));
+    assert_eq!(insert("2000GGT"), json!({ "name": "GGT", "length": 3, "bases": "GGT" }));
+    assert_eq!(insert("3000CA"), json!({ "name": "CA", "length": 2, "bases": "CA" }));
 
     // AND A NAME THAT IS NOT DNA IS STILL A MISSING INSERT, not silently taken for bases.
     let refused = s
@@ -1108,4 +1166,65 @@ fn a_frozen_child_carries_the_overlaps_it_was_joined_by() {
 
     // AND THEY GO OUT THROUGH GENBANK, so the next tool to open the file sees them too.
     assert!(read["genbank"].as_str().unwrap().contains("overlap"), "{}", read["genbank"]);
+}
+
+/// WHICH OF THE TWO ARCS LEAVES, SAID IN THE TABLE.
+///
+/// Two cuts on a circle define two stretches and the pair says nothing about which was meant.
+/// Until now the method always took the one between the sites, and a table had no way to ask for
+/// the other — so `find_openings`, which offers both, was offering a choice that could not be
+/// taken, which is worse than offering none.
+///
+/// On this parent EcoRI cuts at 700 and HindIII at 1500: the stretch between them is about 800
+/// bases and the way round through the origin is about 4900.
+#[test]
+fn a_where_cell_can_say_which_arc_leaves() {
+    let (_dir, s) = session();
+    s.execute("create_plasmid", &json!({ "name": "cuttable", "sequence": cuttable(5712, 7), "circular": true, "folder": "parents" })).unwrap();
+    write_table(
+        &s,
+        "name,parent,where,insert,method\n\
+         between,parents/cuttable,EcoRI..HindIII,inserts/short,gibson\n\
+         round,parents/cuttable,EcoRI..HindIII origin,inserts/short,gibson\n",
+    );
+    let out = plan_job(&s);
+
+    for (i, name) in [(0, "between"), (1, "round")] {
+        assert_eq!(out["children"][i]["planned"], json!(true), "{name} should plan: {:#}", out["children"][i]);
+    }
+    let removed = |i: usize| out["children"][i]["opening"]["removes"][0]["bp"].as_i64().unwrap_or(0);
+    let (between, origin) = (removed(0), removed(1));
+    assert!(between > 700 && between < 900, "the stretch between the sites: {between}");
+    assert!(origin > 4800, "the long way round, through the origin: {origin}");
+    // The two arcs are the whole plasmid between them, bar the sites both openings keep.
+    assert!((between + origin - 5712).abs() < 30, "the two make up the plasmid: {between} + {origin}");
+
+    // And the cell reads back as it was written, so the table still says what was asked for.
+    assert_eq!(out["children"][1]["opening"]["said"], "EcoRI..HindIII origin");
+    assert_eq!(out["children"][1]["opening"]["enzymes"], json!(["EcoRI", "HindIII"]));
+}
+
+/// A PIECE SAYS WHAT KIND OF THING IT IS, rather than being known by where it sits.
+///
+/// The ring begins at the piece holding the parent's origin, so every reader found the backbone
+/// by taking the first one. That is true of every method written so far, which is exactly what
+/// makes it dangerous: a method that ordered its ring differently would not break the readers,
+/// it would quietly make them draw an insert as the backbone.
+#[test]
+fn every_piece_says_what_kind_of_thing_it_is() {
+    let (_dir, s) = session();
+    s.execute("create_plasmid", &json!({ "name": "cuttable", "sequence": cuttable(5712, 7), "circular": true, "folder": "parents" })).unwrap();
+    write_table(&s, "name,parent,where,insert,method\nonly,parents/cuttable,1201..1509,inserts/long,gibson\n");
+    let out = plan_job(&s);
+
+    let pieces = out["children"][0]["assembly"].as_array().expect("an assembly");
+    let kinds: Vec<&str> = pieces.iter().filter_map(|p| p["kind"].as_str()).collect();
+    assert_eq!(kinds.len(), pieces.len(), "every piece says: {:#}", out["children"][0]);
+    assert_eq!(kinds.iter().filter(|k| **k == "parent").count(), 1, "exactly one is the parent's own: {kinds:?}");
+
+    // And it agrees with what the piece is: the parent's own piece is not bought, and the thing
+    // going in is.
+    let parent = pieces.iter().find(|p| p["kind"] == "parent").expect("the parent's piece");
+    assert_eq!(parent["bought"], json!(false), "a backbone you amplify is not bought: {parent}");
+    assert!(pieces.iter().any(|p| p["kind"] == "bought"), "the insert is bought: {kinds:?}");
 }

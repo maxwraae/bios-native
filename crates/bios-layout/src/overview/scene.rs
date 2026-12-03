@@ -172,6 +172,10 @@ pub fn lane_depth(lane: usize, sp: LabelSpacing) -> f64 {
 /// Enzyme names are one size on both projections: they name a point, not a shape.
 pub const CUT_FONT: f64 = 10.5;
 
+/// Type size of the numbers on the coordinate scale, on both projections. The layout needs it
+/// as much as the painter does: a number has to be measured to know what it would be written over.
+pub const SCALE_FONT: f64 = 10.0;
+
 /// How far a cut tick reaches either side of the strand: enough to be seen against a lane's band
 /// rather than swallowed by it.
 pub fn cut_overhang(thickness: f64) -> f64 {

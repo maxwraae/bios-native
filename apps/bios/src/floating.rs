@@ -10,12 +10,12 @@ use bios_ui::ask::{self, Ask};
 use bios_ui::binder_card;
 use bios_ui::cut_hover;
 use bios_ui::feature_card::{self, FeatureCard};
-use bios_ui::find_bar::{self, Aligning, FindBar, FindMatch, Mode, find_matches};
+use bios_ui::find_bar::{self, Aligning, FindBar, FindMatch, find_matches};
 use bios_ui::primer_card::{self, PrimerFacts};
 use bios_ui::row_menu::{self, Action, CutHere, Outcome as MenuOutcome, RowMenu, Thing, menu_groups};
 use bios_ui::rows;
 use bios_ui::selection_readout::{self, Outcome, Selected};
-use egui::{Rect, vec2};
+use egui::{Rect, pos2, vec2};
 use serde_json::json;
 
 use crate::{App, menus};
@@ -114,12 +114,14 @@ impl App {
 
     /// Everything that floats over the rows and the map, drawn after both.
     /// `pane` is the editor's whole area, which the read-out keeps inside.
-    pub(crate) fn floating(&mut self, ui: &mut egui::Ui, pane: Rect, rows_rect: Rect) {
+    /// `content` is what the map and the rows were given: the pane less the side panel and Find's
+    /// band, which the Find bar centres on.
+    pub(crate) fn floating(&mut self, ui: &mut egui::Ui, pane: Rect, rows_rect: Rect, tools: Rect, content: Rect) {
         let seen = rows::seen(ui.ctx());
         // The panel first: its Escape gives way to a field of the others that has the keys.
         self.feature_card(ui, rows_rect, &seen);
-        self.readout(ui, pane, &seen);
-        self.find_bar(ui, pane);
+        self.readout(ui, pane, &seen, tools);
+        self.find_bar(ui, Rect::from_x_y_ranges(content.x_range(), pane.y_range()));
         self.row_menu(ui, &seen);
         self.hover_cards(ui.ctx(), &seen);
         self.primer_drag_frame(ui.ctx());
@@ -363,8 +365,9 @@ impl App {
     }
 
     /// Alignment draws on the rows, so asking to see a duplex raises them if only the map is shown.
+    /// A query too short to align is found exactly, which the map draws, so it leaves them be.
     fn show_sequence(&mut self) {
-        if self.ed.find.as_ref().is_some_and(|(bar, ..)| bar.mode == Mode::Alignment) && self.ed.pane.focus == bios_layout::pane::Focus::Map {
+        if self.ed.find.as_ref().is_some_and(|(bar, ..)| bar.aligns()) && self.ed.pane.focus == bios_layout::pane::Focus::Map {
             self.ed.pane.focus = bios_layout::pane::Focus::Split;
         }
     }
@@ -446,7 +449,13 @@ impl App {
             self.find_again();
         }
         match outcome {
-            Some(find_bar::Outcome::Changed) => self.find_again(),
+            Some(find_bar::Outcome::Changed) => {
+                // A query that has just grown long enough to align is asking to see a duplex.
+                if bases.is_none() {
+                    self.show_sequence();
+                }
+                self.find_again();
+            }
             Some(find_bar::Outcome::Mode(mode)) => {
                 if let Some((bar, ..)) = &mut self.ed.find {
                     bar.mode = mode;
@@ -480,7 +489,7 @@ impl App {
 
     /// The selection's pill, or the sheet it turns into for + Feature. It stands down while the
     /// pointer is over a primer, whose own card says the same things (`primerHover.ts`).
-    fn readout(&mut self, ui: &mut egui::Ui, pane: Rect, seen: &rows::Seen) {
+    fn readout(&mut self, ui: &mut egui::Ui, pane: Rect, seen: &rows::Seen, tools: Rect) {
         let Some(opened) = &self.opened else {
             return;
         };
@@ -518,7 +527,11 @@ impl App {
             return;
         }
         let selected = Selected::of(&opened.construct, start, end);
-        match selection_readout::show(ui, &selected, seen.selection, seen.selection_gap, pane, self.ed.primer_ask.as_mut(), true) {
+        // Beside the tool row, out of the way of what is being read; a side panel keeps its strip.
+        let side = if self.ed.pane.side.is_some() { bios_ui::side_panel::WIDTH + 24.0 } else { 0.0 };
+        let room = Rect::from_min_max(pane.min, pos2(pane.right() - side, pane.bottom()));
+        let at = selection_readout::At::Docked { tools, room };
+        match selection_readout::show(ui, &selected, at, pane, self.ed.primer_ask.as_mut(), true) {
             Some(Outcome::Primer) => self.command(menus::NEW_PRIMER),
             Some(Outcome::Feature) => self.command(menus::NEW_FEATURE),
             Some(Outcome::Make { forward, name }) => {

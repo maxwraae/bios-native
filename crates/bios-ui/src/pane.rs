@@ -302,11 +302,15 @@ pub fn band_rect(pane: Rect, band: Band) -> Rect {
 pub fn split_handle(ui: &mut Ui, rect: Rect, pane: Rect, seam_h: f32) -> Option<f64> {
     let response = ui.interact(rect, ui.scope_id().with("split-handle"), Sense::drag()).on_hover_text("Drag to resize");
     let painter = ui.painter();
-    painter.hline(rect.left() + 16.0..=rect.right() - 16.0, rect.center().y, Stroke::new(1.0, theme::HAIRLINE));
+    painter.hline(rect.left() + 16.0..=rect.right() - 16.0, rect.center().y, Stroke::new(1.0, theme::TOKENS.color.hairline));
     let active = response.hovered() || response.dragged();
     if active {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeRow);
-        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(34.0, 4.0)), CornerRadius::same(2), theme::MUTED);
+        painter.rect_filled(
+            Rect::from_center_size(rect.center(), vec2(34.0, 4.0)),
+            CornerRadius::from(theme::TOKENS.radius.bar),
+            theme::TOKENS.color.muted,
+        );
     }
     if !response.dragged() {
         return None;

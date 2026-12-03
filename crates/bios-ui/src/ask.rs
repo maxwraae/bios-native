@@ -49,9 +49,12 @@ pub fn kind_of(category: Option<&str>, genbank_type: &str) -> Option<usize> {
 
 /// A pill that is filled when it is the one picked.
 pub fn chip(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
-    let text = RichText::new(label).font(theme::sans(12.0)).color(if on { theme::CANVAS } else { theme::INK });
-    let button =
-        egui::Button::new(text).fill(if on { theme::INK } else { theme::CELL }).stroke(Stroke::new(1.0, theme::HAIRLINE_STRONG)).corner_radius(10.0);
+    let text =
+        RichText::new(label).font(theme::sans(theme::TOKENS.text.ui)).color(if on { theme::TOKENS.color.canvas } else { theme::TOKENS.color.ink });
+    let button = egui::Button::new(text)
+        .fill(if on { theme::TOKENS.color.ink } else { theme::TOKENS.color.cell })
+        .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline_strong))
+        .corner_radius(theme::TOKENS.radius.tab);
     ui.add(button).clicked()
 }
 
@@ -166,16 +169,21 @@ pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outc
     // never a caret in the bases under it.
     let area = egui::Area::new(egui::Id::unique("ask")).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(corner).fade_in(false);
     area.show(ui.ctx(), |ui| {
-        egui::Frame::new().fill(theme::CANVAS).stroke(Stroke::new(1.0, theme::HAIRLINE_STRONG)).corner_radius(10.0).inner_margin(12.0).show(
-            ui,
-            |ui| {
+        egui::Frame::new()
+            .fill(theme::TOKENS.color.canvas)
+            .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline_strong))
+            .corner_radius(theme::TOKENS.radius.tab)
+            .inner_margin(theme::TOKENS.space.lg)
+            .show(ui, |ui| {
                 ui.set_width(WIDTH - 24.0);
-                ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
+                ui.spacing_mut().item_spacing = vec2(theme::TOKENS.space.sm, theme::TOKENS.space.md);
                 let hint = match ask.what {
                     What::Feature => "Name",
                     What::Primer => "Name this primer",
                 };
-                let field = ui.add(egui::TextEdit::singleline(&mut ask.name).hint_text(hint).desired_width(f32::INFINITY).font(theme::sans(14.0)));
+                let field = ui.add(
+                    egui::TextEdit::singleline(&mut ask.name).hint_text(hint).desired_width(f32::INFINITY).font(theme::sans(theme::TOKENS.text.lead)),
+                );
                 if !ask.focused {
                     field.request_focus();
                     ask.focused = true;
@@ -190,7 +198,7 @@ pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outc
                             .hint_text("Why it's here — e.g. so GFP can be seen on a western")
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
-                            .font(theme::sans(13.0)),
+                            .font(theme::sans(theme::TOKENS.text.body)),
                     );
                 }
                 ui.horizontal(|ui| {
@@ -202,7 +210,7 @@ pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outc
                     }
                 });
                 if ask.what == What::Feature {
-                    ui.label(RichText::new("What it serves").font(theme::sans(11.0)).color(theme::MUTED));
+                    ui.label(RichText::new("What it serves").font(theme::sans(theme::TOKENS.text.small)).color(theme::TOKENS.color.muted));
                     ui.horizontal_wrapped(|ui| {
                         if chip(ui, "the construct", ask.serves == Some(Serves::Construct)) {
                             ask.serves = if ask.serves == Some(Serves::Construct) { None } else { Some(Serves::Construct) };
@@ -222,7 +230,7 @@ pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outc
                             ask.all_targets = true;
                         }
                     });
-                    ui.label(RichText::new("What it is").font(theme::sans(11.0)).color(theme::MUTED));
+                    ui.label(RichText::new("What it is").font(theme::sans(theme::TOKENS.text.small)).color(theme::TOKENS.color.muted));
                     ui.horizontal_wrapped(|ui| {
                         for (i, (label, _, _)) in KINDS.iter().enumerate() {
                             if chip(ui, label, ask.kind == Some(i)) {
@@ -243,8 +251,7 @@ pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outc
                         outcome = Some(Outcome::Cancelled);
                     }
                 });
-            },
-        );
+            });
     });
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         outcome = Some(Outcome::Cancelled);
@@ -280,13 +287,17 @@ pub fn prompt(ui: &mut egui::Ui, corner: egui::Pos2, prompt: &mut Prompt) -> Opt
     let mut outcome = None;
     let area = egui::Area::new(egui::Id::unique("prompt")).order(egui::Order::Foreground).pivot(Align2::LEFT_TOP).fixed_pos(corner).fade_in(false);
     area.show(ui.ctx(), |ui| {
-        egui::Frame::new().fill(theme::CANVAS).stroke(Stroke::new(1.0, theme::HAIRLINE_STRONG)).corner_radius(10.0).inner_margin(12.0).show(
-            ui,
-            |ui| {
+        egui::Frame::new()
+            .fill(theme::TOKENS.color.canvas)
+            .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline_strong))
+            .corner_radius(theme::TOKENS.radius.tab)
+            .inner_margin(theme::TOKENS.space.lg)
+            .show(ui, |ui| {
                 ui.set_width(WIDTH - 120.0);
-                ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
-                ui.label(RichText::new(&prompt.label).font(theme::sans(11.0)).color(theme::MUTED));
-                let field = ui.add(egui::TextEdit::singleline(&mut prompt.text).desired_width(f32::INFINITY).font(theme::sans(14.0)));
+                ui.spacing_mut().item_spacing = vec2(theme::TOKENS.space.sm, theme::TOKENS.space.md);
+                ui.label(RichText::new(&prompt.label).font(theme::sans(theme::TOKENS.text.small)).color(theme::TOKENS.color.muted));
+                let field =
+                    ui.add(egui::TextEdit::singleline(&mut prompt.text).desired_width(f32::INFINITY).font(theme::sans(theme::TOKENS.text.lead)));
                 if !prompt.focused {
                     field.request_focus();
                     prompt.focused = true;
@@ -303,8 +314,7 @@ pub fn prompt(ui: &mut egui::Ui, corner: egui::Pos2, prompt: &mut Prompt) -> Opt
                         outcome = Some(Outcome::Cancelled);
                     }
                 });
-            },
-        );
+            });
     });
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         outcome = Some(Outcome::Cancelled);

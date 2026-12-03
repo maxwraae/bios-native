@@ -115,6 +115,22 @@ pub fn plan(job) {
         if first_after <= last_before {
             return #{ refused: `${lo.enzyme} and ${hi.enzyme} read overlapping DNA in ${parent.name}, so there is no stretch between them to remove` };
         }
+        // WHICH OF THE TWO ARCS LEAVES. By default the stretch between the sites goes, which is
+        // what a cloning site usually means. Asked for the other way round, the two ends swap:
+        // what was kept is removed and what was removed is kept. On most plasmids that is the
+        // difference between losing a polylinker and losing the origin and the marker, so it is
+        // said in the table and never guessed.
+        if at.arc == "origin" {
+            // The two ends simply change places. Both are inclusive — the last base kept before
+            // the gap and the first base kept after it — so keeping the other arc is keeping the
+            // stretch they already bound, read the short way round instead of the long.
+            let swap = last_before;
+            last_before = first_after;
+            first_after = swap;
+            if last_before - first_after < ARM_MAX * 2 {
+                return #{ refused: `taking out the arc through the origin would leave only ${last_before - first_after} bases of ${parent.name}, which is too little to take arms from both ends of` };
+            }
+        }
     } else {
         return #{ refused: `this method cannot open a parent by ${at.kind}; it opens at a point, across a stretch that leaves, or between two enzymes` };
     }

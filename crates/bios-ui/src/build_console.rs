@@ -188,12 +188,12 @@ fn bp(n: usize) -> String {
 /// the list, the bar on it and the fragments drawn on the map are one colour for one design.
 pub fn frag_color(i: usize) -> Color32 {
     const PALETTE: [Color32; 6] = [
-        Color32::from_rgb(0x23, 0xac, 0x00),
-        Color32::from_rgb(0x04, 0x5a, 0xfa),
-        Color32::from_rgb(0x70, 0x01, 0xe1),
-        Color32::from_rgb(0xc8, 0x26, 0x8c),
-        Color32::from_rgb(0xfd, 0xce, 0x0b),
-        Color32::from_rgb(0xf8, 0x76, 0x28),
+        theme::TOKENS.color.sana_green,
+        theme::TOKENS.color.sana_blue,
+        theme::TOKENS.color.sana_indigo,
+        theme::TOKENS.color.sana_magenta,
+        theme::TOKENS.color.sana_amber,
+        theme::TOKENS.color.sana_orange,
     ];
     PALETTE[i % PALETTE.len()]
 }
@@ -318,7 +318,7 @@ const BOTTOM_H: f32 = 92.0;
 
 /// Draws the console in `rect` and says what the person did.
 pub fn console(ui: &mut Ui, rect: Rect, model: &Model, inputs: &mut Inputs) -> Option<Action> {
-    ui.painter().rect_filled(rect, 0.0, theme::CELL);
+    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.cell);
     let mut action = intake(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), model, inputs);
     let list = Rect::from_min_max(pos2(rect.left(), rect.top() + HEAD_H), pos2(rect.right(), rect.bottom() - BOTTOM_H));
     if let Some(from_list) = rows(ui, list, model, inputs) {
@@ -368,15 +368,15 @@ fn intake(ui: &mut Ui, rect: Rect, model: &Model, inputs: &mut Inputs) -> Option
     // and never a button that becomes one.
     let field = Rect::from_min_max(pos2(x, top), pos2(rect.right() - 14.0, top + 34.0));
     primitives::glass(ui.painter(), field, 17.0);
-    icon::paint(ui.painter(), pos2(field.left() + 16.0, field.center().y), 14.0, lucide::CLIPBOARD_PASTE, theme::MUTED);
-    let font = theme::sans(13.0);
+    icon::paint(ui.painter(), pos2(field.left() + 16.0, field.center().y), 14.0, lucide::CLIPBOARD_PASTE, theme::TOKENS.color.muted);
+    let font = theme::sans(theme::TOKENS.text.body);
     let id = Id::unique("build-paste");
     let edit = egui::TextEdit::singleline(&mut inputs.paste)
         .id(id)
         .frame(egui::Frame::NONE.inner_margin(Margin::ZERO))
         .font(font.clone())
-        .text_color(theme::INK)
-        .hint_text(egui::RichText::new("Paste sequences here").font(font).color(theme::MUTED))
+        .text_color(theme::TOKENS.color.ink)
+        .hint_text(egui::RichText::new("Paste sequences here").font(font).color(theme::TOKENS.color.muted))
         .align(Align2::LEFT_CENTER);
     let text = ui.put(Rect::from_min_max(pos2(field.left() + 32.0, field.top() + 7.0), pos2(field.right() - 12.0, field.bottom() - 7.0)), edit);
     // On ⏎, and on leaving the field with something in it, the text becomes rows.
@@ -408,18 +408,30 @@ fn rows(ui: &mut Ui, rect: Rect, model: &Model, inputs: &mut Inputs) -> Option<A
         head,
         Align2::LEFT_TOP,
         if computed { "Designs" } else { "Inserts" },
-        theme::sans_weight(11.0, theme::Weight::Semibold),
-        theme::MUTED,
+        theme::sans_weight(theme::TOKENS.text.small, theme::Weight::Semibold),
+        theme::TOKENS.color.muted,
     );
     if !model.rows.is_empty() {
         let count = format!("{} {}", model.rows.len(), if model.rows.len() == 1 { "sequence" } else { "sequences" });
-        painter.text(pos2(rect.right() - 14.0, rect.top() + 14.0), Align2::RIGHT_TOP, count, theme::sans(11.0), theme::MUTED);
+        painter.text(
+            pos2(rect.right() - 14.0, rect.top() + 14.0),
+            Align2::RIGHT_TOP,
+            count,
+            theme::sans(theme::TOKENS.text.small),
+            theme::TOKENS.color.muted,
+        );
     }
     if model.rows.is_empty() {
         // An empty list is a question, and it says what to do where you are looking.
         let hint =
             "Nothing to put in yet. Paste sequences above, drop files anywhere on this page, or take a construct or a whole folder from the project.";
-        painter.text(pos2(rect.left() + 14.0, rect.top() + 46.0), Align2::LEFT_TOP, hint, theme::sans(13.0), theme::MUTED);
+        painter.text(
+            pos2(rect.left() + 14.0, rect.top() + 46.0),
+            Align2::LEFT_TOP,
+            hint,
+            theme::sans(theme::TOKENS.text.body),
+            theme::TOKENS.color.muted,
+        );
         return None;
     }
 
@@ -473,7 +485,7 @@ fn rows(ui: &mut Ui, rect: Rect, model: &Model, inputs: &mut Inputs) -> Option<A
         let travel = list.height() * (1.0 - share);
         let top = list.top() + travel * (scroll / room);
         let thumb = Rect::from_min_size(pos2(list.right() - 7.0, top), vec2(3.0, list.height() * share));
-        painter.rect_filled(thumb, CornerRadius::same(2), theme::alpha(theme::MUTED, 0.35));
+        painter.rect_filled(thumb, CornerRadius::from(theme::TOKENS.radius.bar), theme::alpha(theme::TOKENS.color.muted, 0.35));
     }
     action
 }
@@ -483,45 +495,59 @@ fn rows(ui: &mut Ui, rect: Rect, model: &Model, inputs: &mut Inputs) -> Option<A
 fn row_face(ui: &Ui, painter: &egui::Painter, r: Rect, which: usize, row: &Row, longest: usize, computed: bool) {
     let mid = if computed { r.top() + 17.0 } else { r.center().y };
     let mut x = r.left() + 10.0;
-    painter.text(pos2(x, mid), Align2::LEFT_CENTER, format!("{}", which + 1), theme::mono(11.0), theme::MUTED);
+    painter.text(pos2(x, mid), Align2::LEFT_CENTER, format!("{}", which + 1), theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.muted);
     x += 26.0;
     let name = if row.name.is_empty() { format!("Insert {}", which + 1) } else { row.name.clone() };
-    painter.text(pos2(x, mid), Align2::LEFT_CENTER, &name, theme::sans(13.0), theme::INK);
+    painter.text(pos2(x, mid), Align2::LEFT_CENTER, &name, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.ink);
     x += 150.0;
-    painter.text(pos2(x, mid), Align2::LEFT_CENTER, bp(row.bases.len()), theme::mono(11.0), theme::MUTED);
+    painter.text(pos2(x, mid), Align2::LEFT_CENTER, bp(row.bases.len()), theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.muted);
     x += 80.0;
 
     // THE BAR SITS WITH THE NUMBER IT DRAWS. Before a design it is the insert's own length against
     // the longest on the list; after one it is one block per piece you will order, proportional,
     // with the backbone arms drawn inside the end pieces because they are part of those pieces.
     let bar = Rect::from_min_size(pos2(x, mid - 5.0), vec2(120.0, 10.0));
-    painter.rect_filled(bar, CornerRadius::same(3), theme::alpha(theme::MUTED, 0.14));
+    painter.rect_filled(bar, CornerRadius::from(theme::TOKENS.radius.tag), theme::alpha(theme::TOKENS.color.muted, 0.14));
     if row.pieces.is_empty() {
         let share = (row.bases.len() as f32 / longest as f32).clamp(0.02, 1.0);
-        painter.rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * share, bar.height())), CornerRadius::same(3), frag_color(which));
+        painter.rect_filled(
+            Rect::from_min_size(bar.min, vec2(bar.width() * share, bar.height())),
+            CornerRadius::from(theme::TOKENS.radius.tag),
+            frag_color(which),
+        );
     } else {
         let total: usize = row.pieces.iter().sum::<usize>().max(1);
         let mut at = bar.left();
         for (i, piece) in row.pieces.iter().enumerate() {
             let w = bar.width() * (*piece as f32 / total as f32);
-            painter.rect_filled(Rect::from_min_size(pos2(at, bar.top()), vec2(w, bar.height())), CornerRadius::same(3), frag_color(which + i));
+            painter.rect_filled(
+                Rect::from_min_size(pos2(at, bar.top()), vec2(w, bar.height())),
+                CornerRadius::from(theme::TOKENS.radius.tag),
+                frag_color(which + i),
+            );
             at += w;
         }
     }
     x += 132.0;
     let seq_right = r.right() - 40.0 - 150.0;
     if seq_right > x {
-        let font = theme::mono(11.0);
+        let font = theme::mono(theme::TOKENS.text.small);
         let shown = crate::session_nav::clip(ui, &row.bases, &font, seq_right - x);
-        painter.text(pos2(x, mid), Align2::LEFT_CENTER, shown, font, theme::alpha(theme::MUTED, 0.8));
+        painter.text(pos2(x, mid), Align2::LEFT_CENTER, shown, font, theme::alpha(theme::TOKENS.color.muted, 0.8));
     }
     if !row.chip.is_empty() {
-        let ink = if row.warn { theme::DANGER_TEXT } else { theme::MUTED };
-        painter.text(pos2(r.right() - 40.0, mid), Align2::RIGHT_CENTER, &row.chip, theme::sans(11.0), ink);
+        let ink = if row.warn { theme::TOKENS.color.danger_text } else { theme::TOKENS.color.muted };
+        painter.text(pos2(r.right() - 40.0, mid), Align2::RIGHT_CENTER, &row.chip, theme::sans(theme::TOKENS.text.small), ink);
     }
     // And what it costs to order, under it, once there is a design to say it of.
     if computed && !row.order_line.is_empty() {
-        painter.text(pos2(r.left() + 36.0, r.top() + 38.0), Align2::LEFT_CENTER, &row.order_line, theme::sans(11.0), theme::MUTED);
+        painter.text(
+            pos2(r.left() + 36.0, r.top() + 38.0),
+            Align2::LEFT_CENTER,
+            &row.order_line,
+            theme::sans(theme::TOKENS.text.small),
+            theme::TOKENS.color.muted,
+        );
     }
 }
 
@@ -531,26 +557,38 @@ fn row_face(ui: &Ui, painter: &egui::Painter, r: Rect, which: usize, row: &Row, 
 fn foot(ui: &mut Ui, rect: Rect, model: &Model, inputs: &mut Inputs) -> Option<Action> {
     let mut action = None;
     let painter = ui.painter().with_clip_rect(rect);
-    painter.line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, theme::HAIRLINE));
+    painter.line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, theme::TOKENS.color.hairline));
     let say = match (&model.note, model.progress) {
         (_, Some((done, total))) => format!("{done} of {total} computed"),
         (Some(note), _) => format!("{} {note}", model.summary),
         _ => model.summary.clone(),
     };
-    let ink = if model.note.is_some() { theme::DANGER_TEXT } else { theme::MUTED };
-    painter.text(pos2(rect.left() + 14.0, rect.top() + 18.0), Align2::LEFT_CENTER, say, theme::sans(12.0), ink);
+    let ink = if model.note.is_some() { theme::TOKENS.color.danger_text } else { theme::TOKENS.color.muted };
+    painter.text(pos2(rect.left() + 14.0, rect.top() + 18.0), Align2::LEFT_CENTER, say, theme::sans(theme::TOKENS.text.ui), ink);
 
     let top = rect.top() + 38.0;
     let mut x = rect.left() + 14.0;
     // Two settings in one pill read as one sentence without a mark between them.
     for (label, value, unit) in [("longest", &mut inputs.max_piece, "bp"), ("overlap", &mut inputs.target_tm, "°C")] {
         let pill = Rect::from_min_size(pos2(x, top), vec2(146.0, 34.0));
-        primitives::glass(&painter, pill, 17.0);
-        painter.text(pos2(pill.left() + 12.0, pill.center().y), Align2::LEFT_CENTER, label, theme::sans(11.0), theme::MUTED);
+        primitives::glass(&painter, pill, theme::TOKENS.radius.glass);
+        painter.text(
+            pos2(pill.left() + 12.0, pill.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            theme::sans(theme::TOKENS.text.small),
+            theme::TOKENS.color.muted,
+        );
         if number_field(ui, pos2(pill.left() + 62.0, top), 56.0, label, "", value) {
             action = Some(Action::Edited);
         }
-        painter.text(pos2(pill.right() - 10.0, pill.center().y), Align2::RIGHT_CENTER, unit, theme::sans(11.0), theme::MUTED);
+        painter.text(
+            pos2(pill.right() - 10.0, pill.center().y),
+            Align2::RIGHT_CENTER,
+            unit,
+            theme::sans(theme::TOKENS.text.small),
+            theme::TOKENS.color.muted,
+        );
         x += 146.0 + 8.0;
     }
 
@@ -581,7 +619,7 @@ fn foot(ui: &mut Ui, rect: Rect, model: &Model, inputs: &mut Inputs) -> Option<A
     // THE NAME FIELD ONLY NAMES SOMETHING WHEN THERE IS ONE THING.
     if model.rows.len() == 1 {
         let pill = Rect::from_min_size(pos2(x, top), vec2(180.0, 34.0));
-        primitives::glass(&painter, pill, 17.0);
+        primitives::glass(&painter, pill, theme::TOKENS.radius.glass);
         if text_field(
             ui,
             Rect::from_min_size(pos2(pill.left() + 12.0, top + 7.0), vec2(156.0, 20.0)),
@@ -623,13 +661,13 @@ fn number_field(ui: &mut Ui, at: egui::Pos2, width: f32, id: &str, hint: &str, v
 }
 
 fn text_field(ui: &mut Ui, rect: Rect, id: &str, hint: &str, value: &mut String) -> bool {
-    let font = theme::sans(12.0);
+    let font = theme::sans(theme::TOKENS.text.ui);
     let edit = egui::TextEdit::singleline(value)
         .id(Id::unique(("build-field", id)))
         .frame(egui::Frame::NONE.inner_margin(Margin::ZERO))
         .font(font.clone())
-        .text_color(theme::INK)
-        .hint_text(egui::RichText::new(hint).font(font).color(theme::MUTED))
+        .text_color(theme::TOKENS.color.ink)
+        .hint_text(egui::RichText::new(hint).font(font).color(theme::TOKENS.color.muted))
         .align(Align2::LEFT_CENTER);
     ui.put(rect, edit).changed()
 }
@@ -637,8 +675,8 @@ fn text_field(ui: &mut Ui, rect: Rect, id: &str, hint: &str, value: &mut String)
 /// The strip of glass the map keeps when the console owns the screen, so the cut stays visible
 /// and changeable without going back up.
 pub fn map_strip(painter: &egui::Painter, rect: Rect) {
-    painter.rect_filled(rect, 0.0, theme::CANVAS);
-    painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::HAIRLINE));
+    painter.rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
+    painter.line_segment([rect.left_bottom(), rect.right_bottom()], Stroke::new(1.0, theme::TOKENS.color.hairline));
 }
 
 /// The picker's list, as the menu draws it: every enzyme that can open this backbone, the count on

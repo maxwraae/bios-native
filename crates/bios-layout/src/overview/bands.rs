@@ -205,21 +205,18 @@ pub fn overlap_fraction(feat_start: i64, feat_end: i64, up: i64, down: i64, l: i
     if l <= 0 {
         return 0.0;
     }
-    let in_opening = |i: i64| {
-        let x = modulo(i, l);
-        if down >= up { x >= up && x < down } else { x >= up || x < down }
-    };
     let feat_len = if feat_end >= feat_start { feat_end - feat_start + 1 } else { l - feat_start + feat_end + 1 };
     if feat_len <= 0 {
         return 0.0;
     }
-    let mut hit: i64 = 0;
-    for k in 0..feat_len {
-        if in_opening(feat_start + k) {
-            hit += 1;
-        }
+    // The opening is half-open `[up, down)` and a feature is inclusive at both ends, so the
+    // opening gives up its last base before the two are measured against each other. An opening
+    // of nothing shares nothing, whatever the feature is.
+    if up.rem_euclid(l) == down.rem_euclid(l) {
+        return 0.0;
     }
-    hit as f64 / feat_len as f64
+    let shared = bios_core::build::span_overlap((feat_start, feat_end), (up, down - 1), l);
+    shared as f64 / feat_len as f64
 }
 
 /// A feature this far inside the opening reads as leaving, and is drawn dim.

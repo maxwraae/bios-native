@@ -1,4 +1,6 @@
-//! Bios's colours and type, from the web app's `design/tokens.css` and `editor/features.ts`.
+//! Bios's colours, type sizes, spacing and corner radii, from the web app's `design/tokens.css` and
+//! `editor/features.ts`: every one of them is a field of [`TOKENS`]. DESIGN.md says which to reach
+//! for; the snapshots (`cargo run -p bios --example snapshot`) show what they look like.
 
 use std::sync::Arc;
 
@@ -9,71 +11,358 @@ pub const fn hex(v: u32) -> Color32 {
     Color32::from_rgb((v >> 16) as u8, (v >> 8) as u8, v as u8)
 }
 
-// The palette (`--sana-*`).
-pub const SANA_AMBER: Color32 = hex(0xfdce0b);
-pub const SANA_ORANGE: Color32 = hex(0xf87628);
-pub const SANA_GREEN: Color32 = hex(0x23ac00);
-/// The one blue (`--sana-blue`). On the map it is the selection, thinned over the ground.
-pub const SANA_BLUE: Color32 = hex(0x045afa);
-pub const SANA_INDIGO: Color32 = hex(0x7001e1);
-pub const SANA_SCARLET: Color32 = hex(0xda1f22);
-pub const SANA_MAGENTA: Color32 = hex(0xc8268c);
+/// Every colour, text size, gap, corner radius and fixed size the interface is drawn with. There is
+/// one of it, [`TOKENS`]: change a value there and everything drawn with it follows. A value that
+/// is not here is a value to move here, not one to copy.
+#[derive(Clone, Copy, Debug)]
+pub struct Tokens {
+    pub color: Colors,
+    pub text: TextSizes,
+    pub space: Spacing,
+    pub radius: Radii,
+    pub size: Sizes,
+    pub sidebar: Sidebar,
+    pub shadow: Shadows,
+    pub ribbon: Ribbons,
+    pub tint: Tints,
+}
 
-// Surfaces.
-pub const CANVAS: Color32 = hex(0xf9f7f3);
-pub const CELL: Color32 = hex(0xf4f3f0);
-pub const CELL_HOVER: Color32 = hex(0xe6e6e9);
-pub const CELL_ACTIVE: Color32 = hex(0xdcdce0);
-/// A list row under the pointer, and the open one (`--row-hover`, `--row-active`): lighter than
-/// the cell steps, which make a selected row read as a solid grey slab (tokens.css §rows).
-pub const ROW_HOVER: Color32 = hex(0xf4f4f6);
-pub const ROW_ACTIVE: Color32 = hex(0xebebee);
-pub const CELL_SUNKEN: Color32 = hex(0xecebe7);
-pub const RAIL_GROUND: Color32 = hex(0xf4f1ea);
-pub const FLOAT: Color32 = hex(0xffffff);
+/// The interface's colours. Emphasis is weight, not colour: the accent is ink.
+#[derive(Clone, Copy, Debug)]
+pub struct Colors {
+    // The palette (`--sana-*`).
+    pub sana_amber: Color32,
+    pub sana_orange: Color32,
+    pub sana_green: Color32,
+    /// The one blue (`--sana-blue`). On the map it is the selection, thinned over the ground.
+    pub sana_blue: Color32,
+    pub sana_indigo: Color32,
+    pub sana_scarlet: Color32,
+    pub sana_magenta: Color32,
 
-// Ink and lines.
-pub const INK: Color32 = hex(0x1d1d1f);
-pub const MUTED: Color32 = hex(0x6e6e73);
-pub const HAIRLINE: Color32 = hex(0xe3e3e6);
-pub const HAIRLINE_STRONG: Color32 = hex(0xd2d2d7);
-/// Emphasis is weight, not colour: the accent is ink (`--accent`).
-pub const ACCENT: Color32 = INK;
-pub const ACCENT_HOVER: Color32 = hex(0x37373b);
-pub const ON_ACCENT: Color32 = hex(0xffffff);
-pub const DIRTY: Color32 = SANA_ORANGE;
-pub const FOCUS: Color32 = INK;
-pub const DANGER_BG: Color32 = hex(0xfdecec);
-pub const DANGER_BORDER: Color32 = hex(0xf3b7b9);
-pub const DANGER_TEXT: Color32 = hex(0xa02329);
-pub const INFO_BG: Color32 = hex(0xeaf1fe);
-pub const INFO_BORDER: Color32 = hex(0xbcd3fa);
-pub const INFO_TEXT: Color32 = hex(0x1c4bb0);
+    // Surfaces.
+    pub canvas: Color32,
+    pub cell: Color32,
+    pub cell_hover: Color32,
+    pub cell_active: Color32,
+    /// A list row under the pointer, and the open one (`--row-hover`, `--row-active`): lighter than
+    /// the cell steps, which make a selected row read as a solid grey slab (tokens.css §rows).
+    pub row_hover: Color32,
+    pub row_active: Color32,
+    pub cell_sunken: Color32,
+    pub rail_ground: Color32,
+    pub float: Color32,
+    /// The ground of the navigator's band, under its features.
+    pub track: Color32,
 
-/// Each place's colour, on its icon, its tab and its folders (`--place-*`).
-pub const PLACE_EDIT: Color32 = SANA_MAGENTA;
-pub const PLACE_BUILD: Color32 = SANA_BLUE;
-pub const PLACE_VERIFY: Color32 = SANA_GREEN;
+    // Ink and lines.
+    pub ink: Color32,
+    pub muted: Color32,
+    /// Near-ink, for a glyph beside words in full ink: the sidebar's icons, the help button's "?".
+    pub glyph: Color32,
+    pub hairline: Color32,
+    pub hairline_strong: Color32,
+    /// Emphasis is weight, not colour: the accent is ink (`--accent`).
+    pub accent: Color32,
+    pub accent_hover: Color32,
+    /// What is drawn on the accent: a switch's knob, a check on an ink button.
+    pub on_accent: Color32,
+    pub dirty: Color32,
+    pub focus: Color32,
 
-// Radii (`--radius*`).
-pub const RADIUS: f32 = 14.0;
-pub const RADIUS_SM: f32 = 8.0;
-pub const RADIUS_PILL: f32 = 999.0;
-pub const RADIUS_TAB: f32 = 10.0;
+    // What something says about itself.
+    pub danger_bg: Color32,
+    pub danger_border: Color32,
+    pub danger_text: Color32,
+    pub info_bg: Color32,
+    pub info_border: Color32,
+    pub info_text: Color32,
+    /// `.sr-verdict.is-warn` and `.primer-card-tag.is-warn`.
+    pub warn_text: Color32,
+    /// The dot beside a warning verdict.
+    pub warn_dot: Color32,
 
-// Sizes (`--gap`, `--head-h`, …).
-pub const GAP: f32 = 6.0;
-pub const HEAD_H: f32 = 38.0;
-pub const NAVIGATOR_H: f32 = 68.0;
-pub const NAV_W: f32 = 88.0;
-pub const NAV_FULL_W: f32 = 232.0;
+    /// Each place's colour, on its icon, its tab and its folders (`--place-*`).
+    pub place_edit: Color32,
+    pub place_build: Color32,
+    pub place_verify: Color32,
 
-// The sidebar's rows, read at a glance as the Claude and Finder sidebars are (Max, 2026-11-23):
-// the words in full ink at 14, the glyphs at 16 in near-ink beside them, a 34-point slot.
-pub const SIDE_TEXT: f32 = 14.0;
-pub const SIDE_ICON: f32 = 16.0;
-pub const SIDE_ROW: f32 = 34.0;
-pub const SIDE_GLYPH: Color32 = hex(0x3a3a3c);
+    // Glass and what dims the window behind something.
+    /// The glass ground (button.css `.oge-cell .oge-btn`): white at 62%.
+    pub glass: Color32,
+    /// The glass's ring, and the ground of a pill standing on glass.
+    pub glass_edge: Color32,
+    /// `inset 0 1px 0 rgb(255 255 255 / 60%)`: the highlight along the inside of the glass's top.
+    pub glass_sheen: Color32,
+    /// The navigator's window on the whole molecule.
+    pub glass_window: Color32,
+    /// Behind Settings.
+    pub scrim: Color32,
+    /// Behind the quick-open palette: lighter, because it is gone again in a moment.
+    pub scrim_light: Color32,
+    /// The ground of a small tag on a card ("you said this", "suggested").
+    pub tag_ground: Color32,
+
+    // A feature's colour, by the role its key plays in the construct, and the darker twin its
+    // name and leader line are written in.
+    pub coding: Color32,
+    pub coding_label: Color32,
+    pub promoter: Color32,
+    pub promoter_label: Color32,
+    pub regulatory: Color32,
+    pub regulatory_label: Color32,
+    pub structural: Color32,
+    pub structural_label: Color32,
+    /// Gene structure that is not coding (an intron).
+    pub sage: Color32,
+    pub sage_label: Color32,
+    /// The scaffolding a construct is built with (an eBlock, an overlap).
+    pub scaffold: Color32,
+    pub scaffold_label: Color32,
+    /// A bare in-frame signal (a stop).
+    pub signal: Color32,
+
+    // The rows' own colours, from `tokens.css`.
+    /// A restriction cut.
+    pub cut_site: Color32,
+    pub cut_site_wash: Color32,
+    /// The primer ribbon's wash, fill, edge and letters, with the deeper shade (and its letters)
+    /// of what does not anneal.
+    pub primer_wash: Color32,
+    pub primer_fill: Color32,
+    pub primer_edge: Color32,
+    pub primer_ink: Color32,
+    pub primer_lift: Color32,
+    pub primer_lift_ink: Color32,
+    /// The primer's violet, spent only on its card's key dot and direction, and a handle under the
+    /// pointer.
+    pub primer_violet: Color32,
+    /// The amino acids' ink (`.seq-aa { fill: #0d5334 }`): a calm extension of the CDS, not a
+    /// rainbow.
+    pub amino_ink: Color32,
+    /// The bases' letters in the styles that colour them (`[data-base-style]` in Bios
+    /// `styles.css`, lines 3317-3332). Calm and Black are the muted ink and the ink.
+    pub bases_muted: BaseInk,
+    pub bases_vivid: BaseInk,
+    pub bases_gc_at: BaseInk,
+
+    /// Build's two colours (`tokens.css`): new DNA going in, and the homology arms, which are
+    /// backbone you already have and are drawn apart from the body for exactly that reason.
+    pub insert: Color32,
+    pub arm: Color32,
+    /// The stretch a build takes out, on the letters. Grey and not red: those bases are not a
+    /// fault, they are simply not going to be in what you make. Unmultiplied, so it DARKENS the
+    /// row's own ground rather than lightening it — a premultiplied grey at this alpha washes the
+    /// cells white and reads as a highlight, which is the opposite of what it means.
+    /// Premultiplied by hand because the unmultiplied constructor is not const: a near-black at
+    /// 11%, which is 0x06 once multiplied through.
+    pub leaving: Color32,
+    /// Struck through as well, in a thin red: grey alone read as one more grey among the row bands
+    /// and the selection (Max, 2026-12-02), and you could not tell what goes from what you picked.
+    pub leaving_hatch: Color32,
+
+    // Verify's reads, in the alignment.
+    /// A read's base that disagrees with the map, and its letter in the consensus.
+    pub read_mismatch: Color32,
+    pub read_mismatch_ink: Color32,
+    /// A read that runs forward, and one that runs in reverse.
+    pub read_forward: Color32,
+    pub read_reverse: Color32,
+    /// A coverage bar where nothing is wrong.
+    pub depth_bar: Color32,
+}
+
+/// Every type size, in points. The interface is set in three of them (DESIGN.md): `small`, `ui` and
+/// `body`. The rest are older sizes measured against the web app, kept where they are; new work
+/// does not add to them.
+#[derive(Clone, Copy, Debug)]
+pub struct TextSizes {
+    /// 11: labels, captions, numbers.
+    pub small: f32,
+    /// 12: controls and secondary text.
+    pub ui: f32,
+    /// 13: lists, fields and body text.
+    pub body: f32,
+
+    // Off the scale.
+    /// A primer's tag on its card.
+    pub micro: f32,
+    /// The rows' ruler numbers, a type IIS tag, the navigator's extent.
+    pub ruler: f32,
+    pub tiny: f32,
+    pub caption: f32,
+    /// A section's label in a card, code in the intro.
+    pub label: f32,
+    /// A name in a side panel's list.
+    pub item: f32,
+    /// A field you type into, a lede.
+    pub lead: f32,
+    /// 15: the project's name at the top of the sidebar, a plasmid's title, a document's paragraphs.
+    pub large: f32,
+    /// A feature card's name.
+    pub card_title: f32,
+    /// A document's lede.
+    pub lede: f32,
+
+    // Titles, in the serif.
+    /// Settings, over its list of sections.
+    pub title_xs: f32,
+    /// Changes, over its column.
+    pub title_sm: f32,
+    /// "Bios" at the top of the projects page and of a document; a document's subheading.
+    pub title_md: f32,
+    /// A page's title: Projects, a build's folder, a settings section.
+    pub title: f32,
+    /// A document's section heading.
+    pub display_sm: f32,
+    /// Verify's front page, the intro.
+    pub display: f32,
+    /// A document's title.
+    pub display_lg: f32,
+    /// The flywheel's turns a minute, in the middle of the map.
+    pub dial: f32,
+}
+
+/// Gaps, padding and insets, in points. The scale is what new work spaces things with (DESIGN.md).
+#[derive(Clone, Copy, Debug)]
+pub struct Spacing {
+    pub xxs: f32,
+    pub xs: f32,
+    /// `--gap`: between the window's cells.
+    pub sm: f32,
+    pub md: f32,
+    pub lg: f32,
+    pub xl: f32,
+    pub xxl: f32,
+
+    // Off the scale, kept where it was measured against the web app.
+    /// A button's padding either side of its label (`.oge-btn`); a small one's is `lg`.
+    pub button_x: f32,
+    /// A level's indent in the sidebar's lists (`--depth * 13px`): Edit's, Build's and Verify's.
+    pub tree_indent: f32,
+    /// A sidebar row's margin above and below it, inside its slot (`.rail-file`'s 1px).
+    pub row_margin_y: f32,
+    /// Between the groups of the editor's floating tool row.
+    pub tool_group_gap: f32,
+    /// Room under a side panel's list, so its last row scrolls clear of the tool row over its foot.
+    pub panel_end: f32,
+    /// Between the parts of the selection readout's pill.
+    pub readout_gap: f32,
+    /// Inside the readout's primer name field, either side of the name.
+    pub readout_field_x: f32,
+    /// Inside the readout's primer name field, above and below the name.
+    pub readout_field_y: f32,
+    /// The feature card's padding either side.
+    pub feature_card_x: f32,
+    /// The feature card's padding under its last line.
+    pub feature_card_bottom: f32,
+    /// Inside the feature card's name field, either side of the name.
+    pub feature_name_x: f32,
+    /// Inside the feature card's name field, above and below the name.
+    pub feature_name_y: f32,
+    /// Between the feature card's rows of controls: its kind and its span, the parts of Acts on's editor.
+    pub feature_row: f32,
+    /// Between the feature card's sections: its span and Acts on, Acts on and Acted on by.
+    pub feature_section: f32,
+    /// Above each of the feature card's labelled fields.
+    pub feature_field: f32,
+    /// Above the feature card's source.
+    pub feature_source: f32,
+    /// The feature card's closest air: under a label, above Acts on's add button, round its pick list and over that list's last row.
+    pub feature_tight: f32,
+    /// Between the verb of a line in Acts on and its chips.
+    pub acts_chip_gap: f32,
+    /// The primer card's padding either side.
+    pub primer_card_x: f32,
+    /// The primer card's padding above and below.
+    pub primer_card_y: f32,
+    /// The binder card's padding either side.
+    pub binder_card_x: f32,
+    /// Between the blocks of a primer's or a binder's card: under its bases, and either side of a rule.
+    pub oligo_card_gap: f32,
+    /// Down each side of a job folder's page in the Build panel.
+    pub job_page_x: f32,
+    /// Between the parts of a chip on Verify's board.
+    pub chip_gap: f32,
+    /// Room under Verify's board, so its last row scrolls clear of the foot's button.
+    pub board_end: f32,
+}
+
+/// Corner radii, in points.
+#[derive(Clone, Copy, Debug)]
+pub struct Radii {
+    /// A hairline mark: a primer's tick, a pointer's edge.
+    pub hair: f32,
+    /// A bar or a swatch: a feature in the rows, a fragment, a scrollbar thumb.
+    pub bar: f32,
+    /// A small tag or chip: a cut's name in the rows, a bar's track.
+    pub tag: f32,
+    /// A chip's fill, the navigator's window.
+    pub chip: f32,
+    pub chip_lg: f32,
+    /// A row in a menu or list, under the pointer.
+    pub row: f32,
+    /// A segment of a segmented control, a small button.
+    pub control: f32,
+    /// `--radius-sm`: a button, a pill, a field.
+    pub sm: f32,
+    /// A switch's track, an input in a card.
+    pub switch: f32,
+    /// `--radius-tab`: a tab, and the sheets an ask opens in.
+    pub tab: f32,
+    /// A popover on Verify's board.
+    pub popover: f32,
+    /// A side panel's close button.
+    pub close: f32,
+    /// `--radius`: a cell, a card, a dialog.
+    pub card: f32,
+    /// The card a cut site shows when hovered.
+    pub hover_card: f32,
+    /// A floating glass pill: the selection readout, the build console's bar.
+    pub glass: f32,
+    /// The find bar.
+    pub find: f32,
+    /// `--radius-pill`: as round as the thing is tall.
+    pub pill: f32,
+}
+
+/// Fixed sizes of the window's parts, in points (`--head-h`, …).
+#[derive(Clone, Copy, Debug)]
+pub struct Sizes {
+    /// The head band: the title bar, the tabs.
+    pub head_h: f32,
+    /// The navigator under the rows.
+    pub navigator_h: f32,
+    /// A sheet's head band (Settings): its titles and its close button share the band's middle,
+    /// and what the sheet holds starts under it.
+    pub sheet_head: f32,
+}
+
+/// The sidebar, read at a glance as the Claude and Finder sidebars are (Max, 2026-11-23): the words
+/// in full ink at 14, the glyphs at 16 in near-ink beside them, a 34-point slot.
+#[derive(Clone, Copy, Debug)]
+pub struct Sidebar {
+    /// Its width when it opens, before it is dragged.
+    pub width: f32,
+    /// How narrow and how wide it may be dragged (`layout/railWidth.ts`, `RAIL`).
+    pub min_width: f32,
+    pub max_width: f32,
+    /// One row's slot.
+    pub row: f32,
+    pub text: f32,
+    pub icon: f32,
+    /// Where a row's glyph starts, from the row's left edge at its depth.
+    pub glyph_x: f32,
+    /// Where a row's words start, from the row's left edge at its depth: past the glyph's 10-point
+    /// inset, the glyph and 10 points of air. Anything that stands in for a row's name (an empty
+    /// folder's note) starts here too.
+    pub words_x: f32,
+    /// A disclosure chevron at a row's right end (a folder's header, a build that opens), standing
+    /// `glyph_x` in from that end as the glyph does from the other.
+    pub chevron: f32,
+    /// The project's name at the top of the sidebar, over its actions: the one title in the column.
+    pub title: f32,
+}
 
 /// A CSS `box-shadow` layer: offset, blur, spread, colour.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,38 +373,31 @@ pub struct Shadow {
     pub color: Color32,
 }
 
-const SHADOW_INK: u32 = 0x1e2328; // rgb(30 35 40)
-
-const fn shadow_ink(a: u8) -> Color32 {
-    Color32::from_rgba_unmultiplied_const((SHADOW_INK >> 16) as u8, (SHADOW_INK >> 8) as u8, SHADOW_INK as u8, a)
+/// The shadows things stand on. The layered ones are drawn by `primitives::shadow`; the rest are
+/// the toolkit's own, for its menus and frames.
+#[derive(Clone, Copy, Debug)]
+pub struct Shadows {
+    /// `--shadow-1`: `0 1px 2px rgba(30,35,40,.06)`.
+    pub one: &'static [Shadow],
+    /// `--shadow-2`: `0 2px 10px rgba(30,35,40,.08)`.
+    pub two: &'static [Shadow],
+    /// `--shadow-cell`: `0 1px 2px …/.05, 0 10px 26px -14px …/.22`.
+    pub cell: &'static [Shadow],
+    /// The glass's lift (button.css): `0 1px 2px …/8%, 0 6px 18px -10px …/25%`.
+    pub glass: &'static [Shadow],
+    /// The card a cut site shows when hovered.
+    pub hover_card: &'static [Shadow],
+    /// `--shadow-2`, for a menu.
+    pub menu: egui::Shadow,
+    /// A feature's card.
+    pub card: egui::Shadow,
+    /// A primer's card: tinted with the primer's violet.
+    pub primer_card: egui::Shadow,
+    /// A held binder's card.
+    pub binder_card: egui::Shadow,
+    /// The quick-open palette.
+    pub palette: egui::Shadow,
 }
-
-/// `--shadow-1`: `0 1px 2px rgba(30,35,40,.06)`.
-pub const SHADOW_1: &[Shadow] = &[Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: shadow_ink(15) }];
-/// `--shadow-2`: `0 2px 10px rgba(30,35,40,.08)`.
-pub const SHADOW_2: &[Shadow] = &[Shadow { y: 2.0, blur: 10.0, spread: 0.0, color: shadow_ink(20) }];
-/// `--shadow-cell`: `0 1px 2px …/.05, 0 10px 26px -14px …/.22`.
-pub const SHADOW_CELL: &[Shadow] =
-    &[Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: shadow_ink(13) }, Shadow { y: 10.0, blur: 26.0, spread: -14.0, color: shadow_ink(56) }];
-/// The glass's lift (button.css): `0 1px 2px …/8%, 0 6px 18px -10px …/25%`.
-pub const SHADOW_GLASS: &[Shadow] =
-    &[Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: shadow_ink(20) }, Shadow { y: 6.0, blur: 18.0, spread: -10.0, color: shadow_ink(64) }];
-
-const CODING: Color32 = hex(0x00a35b);
-const PROMOTER: Color32 = hex(0x6c5cd4);
-const REGULATORY: Color32 = hex(0xe2624a);
-const STRUCTURAL: Color32 = hex(0x8b8479);
-
-/// The row-only colours, from `tokens.css`: a restriction cut, and the primer ribbon's fill, edge
-/// and letters, with the deeper shade (and its letters) of what does not anneal.
-pub const CUT_SITE: Color32 = hex(0xb8791a);
-pub const CUT_SITE_WASH: Color32 = Color32::from_rgba_unmultiplied_const(184, 121, 26, 51);
-pub const PRIMER_WASH: Color32 = Color32::from_rgba_unmultiplied_const(181, 55, 154, 26);
-pub const PRIMER_FILL: Color32 = hex(0xf4cdea);
-pub const PRIMER_EDGE: Color32 = hex(0xb5379a);
-pub const PRIMER_INK: Color32 = hex(0x8a2374);
-pub const PRIMER_LIFT: Color32 = hex(0xc874b4);
-pub const PRIMER_LIFT_INK: Color32 = hex(0x3d0a34);
 
 /// The colours one ribbon in the primer lane is drawn in: its fill, edge and letters, and the
 /// deeper shade (and its letters) of what does not anneal.
@@ -128,39 +410,259 @@ pub struct RibbonInk {
     pub lift_ink: Color32,
 }
 
-/// A primer, a held binder and an alignment from Find.
-pub const PRIMER_RIBBON: RibbonInk =
-    RibbonInk { fill: PRIMER_FILL, edge: PRIMER_EDGE, ink: PRIMER_INK, lift: PRIMER_LIFT, lift_ink: PRIMER_LIFT_INK };
+/// The four bases' letters in one style.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BaseInk {
+    pub a: Color32,
+    pub t: Color32,
+    pub c: Color32,
+    pub g: Color32,
+}
 
-/// What an Exact Find marked: drawn like a primer, so its strand and direction show, in the
-/// selection's blue so it reads as found rather than made (native only, PARITY.md).
-pub const FOUND_RIBBON: RibbonInk =
-    RibbonInk { fill: hex(0xd9e6fd), edge: hex(0x2f6fe4), ink: hex(0x1a4fb0), lift: hex(0x86a9ef), lift_ink: hex(0x0c2a66) };
-
-/// Build's two colours (`tokens.css`): new DNA going in, and the homology arms, which are
-/// backbone you already have and are drawn apart from the body for exactly that reason.
-pub const INSERT: Color32 = hex(0x23ac00);
-pub const ARM: Color32 = hex(0xf87628);
-
-/// The stretch a build takes out, on the letters. Grey and not red: those bases are not a fault,
-/// they are simply not going to be in what you make. Unmultiplied, so it DARKENS the row's own
-/// ground rather than lightening it — a premultiplied grey at this alpha washes the cells white
-/// and reads as a highlight, which is the opposite of what it means.
-/// Premultiplied by hand because the unmultiplied constructor is not const: a near-black at 11%,
-/// which is 0x06 once multiplied through.
-pub const LEAVING: Color32 = Color32::from_rgba_premultiplied(0x06, 0x06, 0x06, 0x1c);
-
-/// A junction a build will make, where it lands on bases that stay: the arm's own orange, so the
-/// band standing over the opening and the overlap down on the letters read as one thing.
-pub const JOIN_RIBBON: RibbonInk = RibbonInk { fill: hex(0xfde3d0), edge: ARM, ink: hex(0xa8490f), lift: hex(0xf0a977), lift_ink: hex(0x6b2c05) };
-
-const CODING_SAGE: Color32 = hex(0x6fae7f);
-const SCAFFOLD: Color32 = hex(0x5f7e9b);
-const SIGNAL: Color32 = hex(0x565b66);
+#[derive(Clone, Copy, Debug)]
+pub struct Ribbons {
+    /// A primer, a held binder and an alignment from Find.
+    pub primer: RibbonInk,
+    /// What an Exact Find marked: drawn like a primer, so its strand and direction show, in the
+    /// selection's blue so it reads as found rather than made (native only, PARITY.md).
+    pub found: RibbonInk,
+    /// A junction a build will make, where it lands on bases that stay: the arm's own orange, so
+    /// the band standing over the opening and the overlap down on the letters read as one thing.
+    pub join: RibbonInk,
+}
 
 /// How much of a feature's colour shows over the cell ground, by where it is drawn.
-pub const TINT_RING: f32 = 0.30;
-pub const TINT_ROW_BAR: f32 = 0.45;
+#[derive(Clone, Copy, Debug)]
+pub struct Tints {
+    pub ring: f32,
+    pub row_bar: f32,
+    /// A feature too small to draw at its true width, widened to a tick. Stronger than `ring`
+    /// because a tick carries no name to be read off it, and at that size a 30% mix is
+    /// indistinguishable from the backbone hairline.
+    pub mark: f32,
+}
+
+const SHADOW_INK: u32 = 0x1e2328; // rgb(30 35 40)
+
+const fn shadow_ink(a: u8) -> Color32 {
+    Color32::from_rgba_unmultiplied_const((SHADOW_INK >> 16) as u8, (SHADOW_INK >> 8) as u8, SHADOW_INK as u8, a)
+}
+
+const COLORS: Colors = Colors {
+    sana_amber: hex(0xfdce0b),
+    sana_orange: hex(0xf87628),
+    sana_green: hex(0x23ac00),
+    sana_blue: hex(0x045afa),
+    sana_indigo: hex(0x7001e1),
+    sana_scarlet: hex(0xda1f22),
+    sana_magenta: hex(0xc8268c),
+
+    canvas: hex(0xf9f7f3),
+    cell: hex(0xf4f3f0),
+    cell_hover: hex(0xe6e6e9),
+    cell_active: hex(0xdcdce0),
+    row_hover: hex(0xf4f4f6),
+    row_active: hex(0xebebee),
+    cell_sunken: hex(0xecebe7),
+    rail_ground: hex(0xf4f1ea),
+    float: hex(0xffffff),
+    track: Color32::from_rgba_unmultiplied_const(14, 14, 16, 18),
+
+    ink: hex(0x1d1d1f),
+    muted: hex(0x6e6e73),
+    glyph: hex(0x3a3a3c),
+    hairline: hex(0xe3e3e6),
+    hairline_strong: hex(0xd2d2d7),
+    accent: hex(0x1d1d1f),
+    accent_hover: hex(0x37373b),
+    on_accent: hex(0xffffff),
+    dirty: hex(0xf87628),
+    focus: hex(0x1d1d1f),
+
+    danger_bg: hex(0xfdecec),
+    danger_border: hex(0xf3b7b9),
+    danger_text: hex(0xa02329),
+    info_bg: hex(0xeaf1fe),
+    info_border: hex(0xbcd3fa),
+    info_text: hex(0x1c4bb0),
+    warn_text: hex(0xb7791f),
+    warn_dot: hex(0xd79a2b),
+
+    place_edit: hex(0xc8268c),
+    place_build: hex(0x045afa),
+    place_verify: hex(0x23ac00),
+
+    glass: Color32::from_rgba_unmultiplied_const(255, 255, 255, 158),
+    glass_edge: Color32::from_rgba_unmultiplied_const(255, 255, 255, 179),
+    glass_sheen: Color32::from_rgba_unmultiplied_const(255, 255, 255, 153),
+    glass_window: Color32::from_rgba_unmultiplied_const(255, 255, 255, 148),
+    scrim: Color32::from_black_alpha(80),
+    scrim_light: Color32::from_rgba_unmultiplied_const(20, 24, 28, 31),
+    tag_ground: Color32::from_rgba_unmultiplied_const(0, 0, 0, 10),
+
+    coding: hex(0x00a35b),
+    coding_label: hex(0x00874c),
+    promoter: hex(0x6c5cd4),
+    promoter_label: hex(0x5a4ab8),
+    regulatory: hex(0xe2624a),
+    regulatory_label: hex(0xb5442e),
+    structural: hex(0x8b8479),
+    structural_label: hex(0x6f695f),
+    sage: hex(0x6fae7f),
+    sage_label: hex(0x4e8c63),
+    scaffold: hex(0x5f7e9b),
+    scaffold_label: hex(0x4a6580),
+    signal: hex(0x565b66),
+
+    cut_site: hex(0xb8791a),
+    cut_site_wash: Color32::from_rgba_unmultiplied_const(184, 121, 26, 51),
+    primer_wash: Color32::from_rgba_unmultiplied_const(181, 55, 154, 26),
+    primer_fill: hex(0xf4cdea),
+    primer_edge: hex(0xb5379a),
+    primer_ink: hex(0x8a2374),
+    primer_lift: hex(0xc874b4),
+    primer_lift_ink: hex(0x3d0a34),
+    primer_violet: hex(0x6d3bd1),
+    amino_ink: hex(0x0d5334),
+    bases_muted: BaseInk { a: hex(0xa9772f), t: hex(0xb0494b), c: hex(0x4a6fb0), g: hex(0x3f8158) },
+    bases_vivid: BaseInk { a: hex(0xe07a00), t: hex(0xda1f22), c: hex(0x045afa), g: hex(0x00934e) },
+    bases_gc_at: BaseInk { a: hex(0xb3a795), t: hex(0xb3a795), c: hex(0x0e7c86), g: hex(0x0e7c86) },
+
+    insert: hex(0x23ac00),
+    arm: hex(0xf87628),
+    leaving: Color32::from_rgba_premultiplied(0x06, 0x06, 0x06, 0x1c),
+    leaving_hatch: Color32::from_rgba_premultiplied(0x39, 0x08, 0x09, 0x42),
+
+    read_mismatch: hex(0xd98c94),
+    read_mismatch_ink: hex(0xbb3e4b),
+    read_forward: hex(0xd0d7d9),
+    read_reverse: hex(0xb5c0c4),
+    depth_bar: hex(0xc7ccce),
+};
+
+/// The one set of tokens. See [`Tokens`].
+pub const TOKENS: Tokens = Tokens {
+    color: COLORS,
+    text: TextSizes {
+        small: 11.0,
+        ui: 12.0,
+        body: 13.0,
+        micro: 9.0,
+        ruler: 9.5,
+        tiny: 10.0,
+        caption: 10.5,
+        label: 11.5,
+        item: 12.5,
+        lead: 14.0,
+        large: 15.0,
+        card_title: 15.5,
+        lede: 16.0,
+        title_xs: 17.0,
+        title_sm: 18.0,
+        title_md: 19.0,
+        title: 20.0,
+        display_sm: 26.0,
+        display: 30.0,
+        display_lg: 40.0,
+        dial: 44.0,
+    },
+    space: Spacing {
+        xxs: 2.0,
+        xs: 4.0,
+        sm: 6.0,
+        md: 8.0,
+        lg: 12.0,
+        xl: 16.0,
+        xxl: 20.0,
+        button_x: 15.0,
+        tree_indent: 13.0,
+        row_margin_y: 1.0,
+        tool_group_gap: 14.0,
+        panel_end: 34.0 + 16.0,
+        readout_gap: 7.0,
+        readout_field_x: 9.0,
+        readout_field_y: 3.0,
+        feature_card_x: 13.0,
+        feature_card_bottom: 11.0,
+        feature_name_x: 3.0,
+        feature_name_y: 1.0,
+        feature_row: 7.0,
+        feature_section: 11.0,
+        feature_field: 9.0,
+        feature_source: 10.0,
+        feature_tight: 3.0,
+        acts_chip_gap: 7.0,
+        primer_card_x: 14.0,
+        primer_card_y: 9.0,
+        binder_card_x: 10.0,
+        oligo_card_gap: 5.0,
+        job_page_x: 14.0,
+        chip_gap: 5.0,
+        board_end: 110.0,
+    },
+    radius: Radii {
+        hair: 1.0,
+        bar: 2.0,
+        tag: 3.0,
+        chip: 4.0,
+        chip_lg: 5.0,
+        row: 6.0,
+        control: 7.0,
+        sm: 8.0,
+        switch: 9.0,
+        tab: 10.0,
+        popover: 11.0,
+        close: 12.0,
+        card: 14.0,
+        hover_card: 15.0,
+        glass: 17.0,
+        find: 22.0,
+        pill: 999.0,
+    },
+    size: Sizes { head_h: 38.0, navigator_h: 68.0, sheet_head: 48.0 },
+    sidebar: Sidebar {
+        width: 232.0,
+        min_width: 168.0,
+        max_width: 420.0,
+        row: 34.0,
+        text: 14.0,
+        icon: 16.0,
+        glyph_x: 10.0,
+        words_x: 36.0,
+        chevron: 12.0,
+        title: 17.0,
+    },
+    shadow: Shadows {
+        one: &[Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: shadow_ink(15) }],
+        two: &[Shadow { y: 2.0, blur: 10.0, spread: 0.0, color: shadow_ink(20) }],
+        cell: &[
+            Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: shadow_ink(13) },
+            Shadow { y: 10.0, blur: 26.0, spread: -14.0, color: shadow_ink(56) },
+        ],
+        glass: &[
+            Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: shadow_ink(20) },
+            Shadow { y: 6.0, blur: 18.0, spread: -10.0, color: shadow_ink(64) },
+        ],
+        hover_card: &[Shadow { y: 12.0, blur: 28.0, spread: -10.0, color: shadow_ink(82) }],
+        menu: egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: shadow_ink(20) },
+        card: egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_rgba_unmultiplied_const(0, 0, 0, 36) },
+        primer_card: egui::Shadow { offset: [0, 14], blur: 32, spread: 0, color: Color32::from_rgba_unmultiplied_const(45, 30, 80, 60) },
+        binder_card: egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(41) },
+        palette: egui::Shadow { offset: [0, 24], blur: 60, spread: 0, color: shadow_ink(70) },
+    },
+    ribbon: Ribbons {
+        primer: RibbonInk {
+            fill: COLORS.primer_fill,
+            edge: COLORS.primer_edge,
+            ink: COLORS.primer_ink,
+            lift: COLORS.primer_lift,
+            lift_ink: COLORS.primer_lift_ink,
+        },
+        found: RibbonInk { fill: hex(0xd9e6fd), edge: hex(0x2f6fe4), ink: hex(0x1a4fb0), lift: hex(0x86a9ef), lift_ink: hex(0x0c2a66) },
+        join: RibbonInk { fill: hex(0xfde3d0), edge: COLORS.arm, ink: hex(0xa8490f), lift: hex(0xf0a977), lift_ink: hex(0x6b2c05) },
+    },
+    tint: Tints { ring: 0.30, row_bar: 0.45, mark: 0.65 },
+};
 
 /// `amount` of `a` over `b`, from 0 to 1.
 pub fn mix(a: Color32, b: Color32, amount: f32) -> Color32 {
@@ -175,10 +677,10 @@ pub fn alpha(c: Color32, a: f32) -> Color32 {
 /// The colour of a feature, by what role its GenBank key plays in the construct.
 pub fn feature_color(kind: &str) -> Color32 {
     match kind.to_ascii_lowercase().as_str() {
-        "cds" | "gene" | "ncrna" | "mrna" => CODING,
-        "promoter" | "rbs" => PROMOTER,
-        "enhancer" | "terminator" | "polya_signal" | "regulatory" => REGULATORY,
-        _ => STRUCTURAL,
+        "cds" | "gene" | "ncrna" | "mrna" => TOKENS.color.coding,
+        "promoter" | "rbs" => TOKENS.color.promoter,
+        "enhancer" | "terminator" | "polya_signal" | "regulatory" => TOKENS.color.regulatory,
+        _ => TOKENS.color.structural,
     }
 }
 
@@ -199,18 +701,18 @@ pub fn has_word(text: &str, words: &[&str]) -> bool {
 /// biology. Scaffolding is matched first: "eblock for new intron" holds "intron" yet is scaffolding.
 pub fn row_feature_color(kind: &str, name: &str) -> Color32 {
     let by_kind = feature_color(kind);
-    if by_kind != STRUCTURAL {
+    if by_kind != TOKENS.color.structural {
         return by_kind;
     }
     let name = name.to_lowercase();
     if has_word(&name, &["eblock", "e-block", "gibson", "homolog", "homology", "homologous", "scaffold", "overlap", "anneal", "primer"]) {
-        SCAFFOLD
+        TOKENS.color.scaffold
     } else if has_word(&name, &["exon"]) {
-        CODING
+        TOKENS.color.coding
     } else if has_word(&name, &["intron"]) {
-        CODING_SAGE
+        TOKENS.color.sage
     } else if has_word(&name, &["stop"]) {
-        SIGNAL
+        TOKENS.color.signal
     } else {
         by_kind
     }
@@ -218,21 +720,16 @@ pub fn row_feature_color(kind: &str, name: &str) -> Color32 {
 
 /// The darker twin of a feature colour, used for its label and leader line.
 pub fn label_color(feature: Color32) -> Color32 {
-    if feature == CODING {
-        hex(0x00874c)
-    } else if feature == PROMOTER {
-        hex(0x5a4ab8)
-    } else if feature == REGULATORY {
-        hex(0xb5442e)
+    if feature == TOKENS.color.coding {
+        TOKENS.color.coding_label
+    } else if feature == TOKENS.color.promoter {
+        TOKENS.color.promoter_label
+    } else if feature == TOKENS.color.regulatory {
+        TOKENS.color.regulatory_label
     } else {
-        hex(0x6f695f)
+        TOKENS.color.structural_label
     }
 }
-
-/// How much of a feature's colour shows in a mark: a feature too small to draw at its true width,
-/// widened to a tick. Stronger than `TINT_RING` because a tick carries no name to be read off it,
-/// and at that size a 30% mix is indistinguishable from the backbone hairline.
-pub const TINT_MARK: f32 = 0.65;
 
 /// The colour of a feature on the map, by the family the map's layout gave it. The three families
 /// past the palette are for features told apart only by name: gene structure that is not coding,
@@ -240,13 +737,13 @@ pub const TINT_MARK: f32 = 0.65;
 pub fn role_color(role: bios_layout::overview::display::FeatureRole) -> Color32 {
     use bios_layout::overview::display::FeatureRole;
     match role {
-        FeatureRole::Coding => CODING,
-        FeatureRole::Promoter => PROMOTER,
-        FeatureRole::Regulatory => REGULATORY,
-        FeatureRole::Structural => STRUCTURAL,
-        FeatureRole::Sage => CODING_SAGE,
-        FeatureRole::Scaffold => SCAFFOLD,
-        FeatureRole::Signal => SIGNAL,
+        FeatureRole::Coding => TOKENS.color.coding,
+        FeatureRole::Promoter => TOKENS.color.promoter,
+        FeatureRole::Regulatory => TOKENS.color.regulatory,
+        FeatureRole::Structural => TOKENS.color.structural,
+        FeatureRole::Sage => TOKENS.color.sage,
+        FeatureRole::Scaffold => TOKENS.color.scaffold,
+        FeatureRole::Signal => TOKENS.color.signal,
     }
 }
 
@@ -254,9 +751,9 @@ pub fn role_color(role: bios_layout::overview::display::FeatureRole) -> Color32 
 pub fn role_label_color(role: bios_layout::overview::display::FeatureRole) -> Color32 {
     use bios_layout::overview::display::FeatureRole;
     match role {
-        FeatureRole::Sage => hex(0x4e8c63),
-        FeatureRole::Scaffold => hex(0x4a6580),
-        FeatureRole::Signal => SIGNAL,
+        FeatureRole::Sage => TOKENS.color.sage_label,
+        FeatureRole::Scaffold => TOKENS.color.scaffold_label,
+        FeatureRole::Signal => TOKENS.color.signal,
         _ => label_color(role_color(role)),
     }
 }

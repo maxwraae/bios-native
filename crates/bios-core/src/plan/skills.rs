@@ -88,6 +88,12 @@ pub struct At {
     pub to: i64,
     /// For an enzyme opening: the two names the job gave. Reached by `at.enzymes()`.
     pub enzymes: Vec<String>,
+    /// WHICH OF THE TWO ARCS LEAVES, for an enzyme opening: `"between"` the two sites, or
+    /// `"origin"` the other way round. Two cuts on a circle define both, and nothing in the pair
+    /// says which was meant — on most plasmids one of the two carries the origin and the marker.
+    /// Empty where the cell did not say, and a method is then free to choose.
+    #[rune(get)]
+    pub arc: String,
 }
 
 /// One thing that goes in.

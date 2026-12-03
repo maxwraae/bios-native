@@ -43,18 +43,18 @@ pub fn show(ui: &mut egui::Ui, top: egui::Pos2, sheet: &mut ReportSheet) -> Opti
     let area =
         egui::Area::new(egui::Id::unique("report_sheet")).order(egui::Order::Foreground).pivot(Align2::CENTER_TOP).fixed_pos(top).fade_in(false);
     area.show(ui.ctx(), |ui| {
-        egui::Frame::new().fill(theme::CANVAS).stroke(Stroke::new(1.0, theme::HAIRLINE_STRONG)).corner_radius(10.0).inner_margin(12.0).show(
+        egui::Frame::new().fill(theme::TOKENS.color.canvas).stroke(Stroke::new(1.0, theme::TOKENS.color.hairline_strong)).corner_radius(theme::TOKENS.radius.tab).inner_margin(theme::TOKENS.space.lg).show(
             ui,
             |ui| {
                 ui.set_width(WIDTH - 24.0);
-                ui.spacing_mut().item_spacing = vec2(6.0, 8.0);
-                ui.label(RichText::new("Report a problem to the people who make Bios").font(theme::sans(11.0)).color(theme::MUTED));
+                ui.spacing_mut().item_spacing = vec2(theme::TOKENS.space.sm, theme::TOKENS.space.md);
+                ui.label(RichText::new("Report a problem to the people who make Bios").font(theme::sans(theme::TOKENS.text.small)).color(theme::TOKENS.color.muted));
                 let field = ui.add(
                     egui::TextEdit::singleline(&mut sheet.summary)
                         .hint_text("What went wrong, in a line")
                         .char_limit(200)
                         .desired_width(f32::INFINITY)
-                        .font(theme::sans(14.0)),
+                        .font(theme::sans(theme::TOKENS.text.lead)),
                 );
                 if !sheet.focused {
                     field.request_focus();
@@ -66,19 +66,19 @@ pub fn show(ui: &mut egui::Ui, top: egui::Pos2, sheet: &mut ReportSheet) -> Opti
                         .char_limit(4000)
                         .desired_rows(4)
                         .desired_width(f32::INFINITY)
-                        .font(theme::sans(13.0)),
+                        .font(theme::sans(theme::TOKENS.text.body)),
                 );
                 ui.label(
                     RichText::new("Sent to usebios.bio with Bios's version and your operating system. Describe it in words: a report holding a sequence is not sent.")
-                        .font(theme::sans(11.0))
-                        .color(theme::MUTED),
+                        .font(theme::sans(theme::TOKENS.text.small))
+                        .color(theme::TOKENS.color.muted),
                 );
                 if let Some(problem) = &sheet.problem {
-                    ui.label(RichText::new(problem).font(theme::sans(12.0)).color(theme::DANGER_TEXT));
+                    ui.label(RichText::new(problem).font(theme::sans(theme::TOKENS.text.ui)).color(theme::TOKENS.color.danger_text));
                 }
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if sheet.sending {
-                        ui.label(RichText::new("Sending…").font(theme::sans(12.0)).color(theme::MUTED));
+                        ui.label(RichText::new("Sending…").font(theme::sans(theme::TOKENS.text.ui)).color(theme::TOKENS.color.muted));
                     } else if !sheet.summary().is_empty() && chip(ui, "Send report", true) {
                         outcome = Some(Outcome::Done);
                     }

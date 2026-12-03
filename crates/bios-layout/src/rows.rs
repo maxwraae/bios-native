@@ -285,12 +285,17 @@ pub fn lane_block_height(lanes: StrandLanes) -> f64 {
     if h > 0.0 { h + track::LANE_GAP } else { 0.0 }
 }
 
-/// Offset of the DNA band after the annotation lanes above it. Shared by drawing and scrolling.
+/// How tall the enzyme names' lanes are. They sit directly on the forward strand, under the
+/// stack, so a name stands next to the bases it cuts and never inside a primer's or a feature's
+/// lane: counted from the bases up, as [`crate::cuts::name_baseline`] counts them.
+pub fn names_height(lanes: Lanes) -> f64 {
+    f64::from(lanes.cutsite_labels) * track::CUTSITE_LABELS
+}
+
+/// Offset of the DNA band after the annotation lanes above it: the ribbons, the air, the
+/// forward-strand stack, then the enzyme names. Shared by drawing and scrolling.
 pub fn duplex_top(lanes: Lanes) -> f64 {
-    f64::from(lanes.interactions) * track::INTERACTIONS
-        + f64::from(lanes.cutsite_labels) * track::CUTSITE_LABELS
-        + above_air(lanes.above)
-        + lane_block_height(lanes.above)
+    f64::from(lanes.interactions) * track::INTERACTIONS + above_air(lanes.above) + lane_block_height(lanes.above) + names_height(lanes)
 }
 
 /// How tall one row is. Height is per row because it depends on how many lanes that row needed.
@@ -364,7 +369,8 @@ pub fn band_for(row: Row, row_height: f64, metrics: &Metrics) -> Option<(f64, f6
     (row.index % 2 == 1).then(|| (-metrics.margin_width / 2.0, -track::ROW_GAP / 2.0, metrics.content_width + metrics.margin_width, row_height))
 }
 
-/// One distance rule: a vertical line through the duplex on a base's left edge.
+/// One distance rule: a vertical line through the duplex on a base's right edge, closing the block
+/// that base ends.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Rule {
     pub bp: i64,
@@ -381,12 +387,15 @@ pub const RULE_LEVELS: [(i64, f64, f64); 3] = [(5, 1.0, 0.45), (10, 1.0, 1.0), (
 pub fn rules_for(row: Row, char_width: f64) -> Vec<Rule> {
     let mut out = Vec::new();
     for bp in row.start..=row.end {
-        // 1-based for the reader: the rule falls before base 10 of the sequence, not before base 9.
+        // 1-based for the reader, and on the far side of the base it counts: a block of ten is
+        // bases 1 to 10, so the rule closes it after base 10. Standing before base 10 instead made
+        // every row open on a block of four and end on a lone base, and put the caret after base 50
+        // one letter right of the rule marked 50.
         let n = bp + 1;
         let Some(&(_, w, k)) = RULE_LEVELS.iter().rev().find(|(every, _, _)| n % every == 0) else {
             continue;
         };
-        out.push(Rule { bp, x: x_of_base(bp, row, char_width), w, k });
+        out.push(Rule { bp, x: x_of_base(bp + 1, row, char_width), w, k });
     }
     out
 }
@@ -463,4 +472,41 @@ pub fn row_at(plan: &RowPlan, y: f64) -> usize {
         }
     }
     lo
+}
+
+/// The air over the first row on the sheet the rows scroll on: the half gap every row has below
+/// it, so the numbers over the first row read. With it, a row's block on the sheet, the numbers
+/// over it included, runs from `tops[row]` to `tops[row + 1]`.
+pub const SHEET_AIR: f64 = track::ROW_GAP / 2.0;
+
+/// Where to scroll the sheet so `row` can be read, or `None` when it already can be. `scroll` is
+/// the sheet's position at the top of a view `height` tall, and `foot` is how much of the view's
+/// bottom the floating tool row and its fade cover.
+///
+/// A row that is already clear stays put, so a caret walked with the arrows does not move the page.
+/// A row at either edge of the view scrolls in by as little as it takes. Anything further puts the
+/// row about a third of the way down the clear part. Every answer starts the view on a row's top,
+/// so the row at the top edge is never cut through its letters.
+pub fn reveal_offset(plan: &RowPlan, row: usize, scroll: f64, height: f64, foot: f64) -> Option<f64> {
+    let (&top, &bottom) = (plan.tops.get(row)?, plan.tops.get(row + 1)?);
+    let clear = (height - foot.max(0.0)).max(0.0);
+    if top >= scroll && bottom <= scroll + clear {
+        return None;
+    }
+    // The top of the row at or after `y`.
+    let top_from = |y: f64| {
+        let at = row_at(plan, y.max(0.0));
+        let found = plan.tops.get(at).copied().unwrap_or(0.0);
+        if found < y { plan.tops.get(at + 1).copied().unwrap_or(found) } else { found }
+    };
+    // The top of the row `y` falls in.
+    let top_at = |y: f64| plan.tops.get(row_at(plan, y.max(0.0))).copied().unwrap_or(0.0);
+    let want = if bottom - top >= clear || (top < scroll && bottom >= scroll) {
+        top
+    } else if top >= scroll && top <= scroll + height {
+        top_from(bottom - clear)
+    } else {
+        top_at(top - clear / 3.0)
+    };
+    Some(want.max(0.0))
 }

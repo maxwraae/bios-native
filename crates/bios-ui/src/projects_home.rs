@@ -31,7 +31,8 @@ pub struct Thumb {
 pub fn thumb(c: &Construct) -> Thumb {
     let scene = map::scene_of(c);
     let spans: Vec<(i64, i64)> = scene.features.iter().map(|f| (f.start, f.end)).collect();
-    let colors = scene.features.iter().map(|f| theme::mix(theme::role_color(f.role), theme::CELL_SUNKEN, theme::TINT_RING)).collect();
+    let colors =
+        scene.features.iter().map(|f| theme::mix(theme::role_color(f.role), theme::TOKENS.color.cell_sunken, theme::TOKENS.tint.ring)).collect();
     Thumb { map: projects::card_map(scene.length, scene.circular, &spans), colors }
 }
 
@@ -107,9 +108,8 @@ pub struct ProjectsHome {
 }
 
 const HEAD_H: f32 = 59.0;
-/// `.rail-head` and `.rail-nav-item`.
+/// `.rail-head`.
 const RAIL_HEAD: f32 = 44.0;
-const RAIL_ROW: f32 = 32.0;
 
 fn r(v: f32) -> CornerRadius {
     CornerRadius::same(v.round().clamp(0.0, 255.0) as u8)
@@ -118,28 +118,45 @@ fn r(v: f32) -> CornerRadius {
 /// `ProjectsRail`: the wordmark, then All projects and Pinned, each with its count.
 pub fn rail(ui: &mut egui::Ui, rect: Rect, filter: Filter, counts: (usize, usize)) -> Option<Filter> {
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, theme::RAIL_GROUND);
-    painter.text(pos2(rect.left() + 14.0, rect.top() + 12.0 + 14.0), Align2::LEFT_CENTER, "Bios", theme::serif(19.0), theme::INK);
+    painter.rect_filled(rect, 0.0, theme::TOKENS.color.rail_ground);
+    painter.text(
+        pos2(rect.left() + 14.0, rect.top() + 12.0 + 14.0),
+        Align2::LEFT_CENTER,
+        "Bios",
+        theme::serif(theme::TOKENS.text.title_md),
+        theme::TOKENS.color.ink,
+    );
     let mut chosen = None;
     let mut top = rect.top() + RAIL_HEAD + 1.0;
-    for (which, label, count) in [(Filter::All, "All projects", counts.0), (Filter::Pinned, "Pinned", counts.1)] {
-        let row = Rect::from_min_size(pos2(rect.left() + 4.0, top), vec2(rect.width() - 8.0, RAIL_ROW));
+    // The sidebar's one row anatomy (DESIGN.md), as Edit's plasmids and the head's actions have it.
+    let side = theme::TOKENS.sidebar;
+    for (which, glyph, label, count) in [(Filter::All, lucide::FOLDER, "All projects", counts.0), (Filter::Pinned, lucide::PIN, "Pinned", counts.1)] {
+        let slot = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), side.row));
+        let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
         let response = ui.interact(row, ui.scope_id().with(("projects-filter", label)), Sense::click());
         let active = filter == which;
         primitives::row_ground(&painter, row, response.hovered(), active);
         if response.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
-        let font = if active { theme::sans_weight(13.0, Weight::Semibold) } else { theme::sans(13.0) };
-        painter.text(pos2(row.left() + 10.0, row.center().y), Align2::LEFT_CENTER, label, font, theme::INK);
-        painter.text(pos2(row.right() - 10.0, row.center().y), Align2::RIGHT_CENTER, count.to_string(), theme::mono(11.0), theme::MUTED);
+        let glyph_ink = if active || response.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.glyph };
+        icon::paint(&painter, pos2(row.left() + side.glyph_x + side.icon / 2.0, row.center().y), side.icon, glyph, glyph_ink);
+        let font = theme::sans_weight(side.text, if active { Weight::Book } else { Weight::Regular });
+        painter.text(pos2(row.left() + side.words_x, row.center().y), Align2::LEFT_CENTER, label, font, theme::TOKENS.color.ink);
+        painter.text(
+            pos2(row.right() - side.glyph_x, row.center().y),
+            Align2::RIGHT_CENTER,
+            count.to_string(),
+            theme::mono(theme::TOKENS.text.small),
+            theme::TOKENS.color.muted,
+        );
         if response.clicked() {
             chosen = Some(which);
         }
-        top = row.bottom() + 2.0;
+        top = slot.bottom();
     }
     let rule = top + 8.0 - 1.0;
-    painter.line_segment([pos2(rect.left(), rule), pos2(rect.right(), rule)], Stroke::new(1.0, theme::HAIRLINE));
+    painter.line_segment([pos2(rect.left(), rule), pos2(rect.right(), rule)], Stroke::new(1.0, theme::TOKENS.color.hairline));
     chosen
 }
 
@@ -149,12 +166,12 @@ fn act(ui: &mut egui::Ui, rect: Rect, glyph: &[icon::Node], tip: &str, on: bool,
     let hovered = response.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        ui.painter().rect_filled(rect, r(theme::RADIUS_SM), theme::alpha(theme::INK, 0.06));
+        ui.painter().rect_filled(rect, r(theme::TOKENS.radius.sm), theme::alpha(theme::TOKENS.color.ink, 0.06));
     }
     let ink = match (hovered, danger, on) {
-        (true, true, _) => theme::DANGER_TEXT,
-        (true, false, _) | (_, _, true) => theme::INK,
-        _ => theme::MUTED,
+        (true, true, _) => theme::TOKENS.color.danger_text,
+        (true, false, _) | (_, _, true) => theme::TOKENS.color.ink,
+        _ => theme::TOKENS.color.muted,
     };
     icon::paint(ui.painter(), rect.center(), 13.0, glyph, ink);
     response.on_hover_text(tip).clicked()
@@ -164,18 +181,18 @@ fn act(ui: &mut egui::Ui, rect: Rect, glyph: &[icon::Node], tip: &str, on: bool,
 fn answer(ui: &mut egui::Ui, rect: Rect, text: &str, danger: bool) -> bool {
     let response = ui.interact(rect, ui.scope_id().with(("card-answer", text)), Sense::click());
     let (fill, edge, ink) = if danger {
-        (theme::DANGER_BG, theme::DANGER_BORDER, theme::DANGER_TEXT)
+        (theme::TOKENS.color.danger_bg, theme::TOKENS.color.danger_border, theme::TOKENS.color.danger_text)
     } else if response.hovered() {
-        (theme::ROW_HOVER, theme::HAIRLINE_STRONG, theme::INK)
+        (theme::TOKENS.color.row_hover, theme::TOKENS.color.hairline_strong, theme::TOKENS.color.ink)
     } else {
-        (Color32::TRANSPARENT, theme::HAIRLINE_STRONG, theme::INK)
+        (Color32::TRANSPARENT, theme::TOKENS.color.hairline_strong, theme::TOKENS.color.ink)
     };
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    ui.painter().rect_filled(rect, r(theme::RADIUS_SM), fill);
-    ui.painter().rect_stroke(rect, r(theme::RADIUS_SM), Stroke::new(1.0, edge), StrokeKind::Inside);
-    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::sans(12.0), ink);
+    ui.painter().rect_filled(rect, r(theme::TOKENS.radius.sm), fill);
+    ui.painter().rect_stroke(rect, r(theme::TOKENS.radius.sm), Stroke::new(1.0, edge), StrokeKind::Inside);
+    ui.painter().text(rect.center(), Align2::CENTER_CENTER, text, theme::sans(theme::TOKENS.text.ui), ink);
     response.clicked()
 }
 
@@ -186,8 +203,8 @@ fn field(ui: &mut egui::Ui, rect: Rect, text: &mut String, focused: &mut bool, h
         .frame(egui::Frame::NONE)
         .margin(egui::Margin::ZERO)
         .font(theme::sans(size))
-        .text_color(theme::INK)
-        .hint_text(egui::RichText::new(hint).color(theme::MUTED))
+        .text_color(theme::TOKENS.color.ink)
+        .hint_text(egui::RichText::new(hint).color(theme::TOKENS.color.muted))
         .desired_width(rect.width());
     let response = ui.put(rect, edit);
     if !*focused {
@@ -211,18 +228,18 @@ fn paint_thumb(painter: &egui::Painter, art: Rect, thumb: &Thumb) {
     let track = projects::TRACK as f32 * scale;
     if !m.circular {
         let y = m.cy;
-        painter.line_segment([at(m.line_x0, y), at(m.line_x0 + m.line_w, y)], Stroke::new(1.0, theme::HAIRLINE_STRONG));
+        painter.line_segment([at(m.line_x0, y), at(m.line_x0 + m.line_w, y)], Stroke::new(1.0, theme::TOKENS.color.hairline_strong));
         for mark in &m.marks {
             if let Mark::Bar { feature, left, width } = mark {
                 let rect = Rect::from_min_size(at(*left, y - projects::TRACK / 2.0), vec2(*width as f32 * scale, track));
-                painter.rect_filled(rect, 0.0, thumb.colors.get(*feature).copied().unwrap_or(theme::HAIRLINE_STRONG));
+                painter.rect_filled(rect, 0.0, thumb.colors.get(*feature).copied().unwrap_or(theme::TOKENS.color.hairline_strong));
             }
         }
         return;
     }
     let center = at(m.cx, m.cy);
     let radius = m.r as f32 * scale;
-    painter.circle_stroke(center, radius, Stroke::new(1.0, theme::HAIRLINE_STRONG));
+    painter.circle_stroke(center, radius, Stroke::new(1.0, theme::TOKENS.color.hairline_strong));
     let on_ring = |frac: f64, radius: f32| {
         let theta = frac * std::f64::consts::TAU;
         center + vec2(radius * theta.sin() as f32, -radius * theta.cos() as f32)
@@ -231,16 +248,16 @@ fn paint_thumb(painter: &egui::Painter, art: Rect, thumb: &Thumb) {
         if let Mark::Arc { feature, from, to } = mark {
             let steps = (((to - from) * 160.0).ceil() as usize).clamp(2, 400);
             let points: Vec<Pos2> = (0..=steps).map(|s| on_ring(from + (to - from) * s as f64 / steps as f64, radius)).collect();
-            let color = thumb.colors.get(*feature).copied().unwrap_or(theme::HAIRLINE_STRONG);
+            let color = thumb.colors.get(*feature).copied().unwrap_or(theme::TOKENS.color.hairline_strong);
             painter.add(Shape::Path(PathShape::line(points, Stroke::new(track, color))));
         }
     }
     // The origin mark at 12 o'clock: it says which way the coordinates run.
-    painter.line_segment([on_ring(0.0, radius - track), on_ring(0.0, radius + track)], Stroke::new(1.0, theme::MUTED));
+    painter.line_segment([on_ring(0.0, radius - track), on_ring(0.0, radius + track)], Stroke::new(1.0, theme::TOKENS.color.muted));
 }
 
 /// `text` cut to `width` from the front, so the end of a path (the folder it is in) stays.
-fn clip_start(ui: &egui::Ui, text: &str, font: &egui::FontId, width: f32) -> String {
+pub(crate) fn clip_start(ui: &egui::Ui, text: &str, font: &egui::FontId, width: f32) -> String {
     if primitives::text_width(ui, text, font.clone()) <= width {
         return text.to_string();
     }
@@ -260,10 +277,10 @@ fn tile(ui: &mut egui::Ui, at: Rect, glyph: &[icon::Node], label: &str) -> bool 
     let painter = ui.painter();
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        painter.rect_filled(at, r(theme::RADIUS), theme::alpha(theme::INK, 0.03));
+        painter.rect_filled(at, r(theme::TOKENS.radius.card), theme::alpha(theme::TOKENS.color.ink, 0.03));
     }
     // A dashed outline round the rounded rectangle.
-    let corner = theme::RADIUS;
+    let corner = theme::TOKENS.radius.card;
     let mut ring = Vec::new();
     for (c, start) in [
         (pos2(at.right() - corner, at.top() + corner), -90.0f32),
@@ -279,11 +296,11 @@ fn tile(ui: &mut egui::Ui, at: Rect, glyph: &[icon::Node], label: &str) -> bool 
     if let Some(first) = ring.first().copied() {
         ring.push(first);
     }
-    painter.extend(Shape::dashed_line(&ring, Stroke::new(1.0, theme::HAIRLINE_STRONG), 3.0, 3.0));
+    painter.extend(Shape::dashed_line(&ring, Stroke::new(1.0, theme::TOKENS.color.hairline_strong), 3.0, 3.0));
     let art = Rect::from_min_size(at.min, vec2(at.width(), at.width()));
-    let ink = if response.hovered() { theme::INK } else { theme::MUTED };
+    let ink = if response.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
     icon::paint(painter, art.center(), 22.0, glyph, ink);
-    painter.text(pos2(at.center().x, art.bottom() + 8.0 + 15.0), Align2::CENTER_CENTER, label, theme::sans(13.0), ink);
+    painter.text(pos2(at.center().x, art.bottom() + 8.0 + 15.0), Align2::CENTER_CENTER, label, theme::sans(theme::TOKENS.text.body), ink);
     response.on_hover_text(label).clicked()
 }
 
@@ -292,22 +309,31 @@ impl ProjectsHome {
     pub fn show(&mut self, ui: &mut egui::Ui, rect: Rect, model: &Model<'_>) -> Vec<Chosen> {
         let mut out = Vec::new();
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 0.0, theme::CANVAS);
+        painter.rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
 
         // The header: the page's name, the order when it was made by hand, the search.
         let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H));
-        painter.line_segment([pos2(head.left(), head.bottom() - 0.5), pos2(head.right(), head.bottom() - 0.5)], Stroke::new(1.0, theme::HAIRLINE));
-        painter.text(pos2(head.left() + 20.0, head.center().y), Align2::LEFT_CENTER, "Projects", theme::serif(20.0), theme::INK);
+        painter.line_segment(
+            [pos2(head.left(), head.bottom() - 0.5), pos2(head.right(), head.bottom() - 0.5)],
+            Stroke::new(1.0, theme::TOKENS.color.hairline),
+        );
+        painter.text(
+            pos2(head.left() + 20.0, head.center().y),
+            Align2::LEFT_CENTER,
+            "Projects",
+            theme::serif(theme::TOKENS.text.title),
+            theme::TOKENS.color.ink,
+        );
         let find = Rect::from_min_size(pos2(head.right() - 20.0 - 210.0, head.center().y - 15.0), vec2(210.0, 30.0));
-        painter.rect_filled(find, r(theme::RADIUS_SM), theme::CELL);
-        icon::paint(&painter, pos2(find.left() + 9.0 + 7.0, find.center().y), 14.0, lucide::SEARCH, theme::MUTED);
+        painter.rect_filled(find, r(theme::TOKENS.radius.sm), theme::TOKENS.color.cell);
+        icon::paint(&painter, pos2(find.left() + 9.0 + 7.0, find.center().y), 14.0, lucide::SEARCH, theme::TOKENS.color.muted);
         let input = Rect::from_min_max(pos2(find.left() + 30.0, find.center().y - 9.0), pos2(find.right() - 9.0, find.center().y + 9.0));
         let edit = egui::TextEdit::singleline(&mut self.query)
             .frame(egui::Frame::NONE)
             .margin(egui::Margin::ZERO)
-            .font(theme::sans(13.0))
-            .text_color(theme::INK)
-            .hint_text(egui::RichText::new("Search projects").color(theme::MUTED))
+            .font(theme::sans(theme::TOKENS.text.body))
+            .text_color(theme::TOKENS.color.ink)
+            .hint_text(egui::RichText::new("Search projects").color(theme::TOKENS.color.muted))
             .desired_width(input.width());
         let response = ui.put(input, edit);
         if response.has_focus() && ui.input(|i| i.key_pressed(Key::Escape)) {
@@ -315,15 +341,21 @@ impl ProjectsHome {
         }
         if model.arranged {
             let reset = "Sort by recent";
-            let reset_w = primitives::text_width(ui, reset, theme::sans(12.0));
+            let reset_w = primitives::text_width(ui, reset, theme::sans(theme::TOKENS.text.ui));
             let reset_rect = Rect::from_min_size(pos2(find.left() - 14.0 - reset_w, head.center().y - 10.0), vec2(reset_w, 20.0));
             let response = ui.interact(reset_rect, ui.scope_id().with("projects-order-reset"), Sense::click());
             if response.hovered() {
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
-            let ink = if response.hovered() { theme::INK } else { theme::MUTED };
-            painter.text(reset_rect.left_center(), Align2::LEFT_CENTER, reset, theme::sans(12.0), ink);
-            painter.text(pos2(reset_rect.left() - 8.0, head.center().y), Align2::RIGHT_CENTER, "Your order", theme::sans(12.0), theme::MUTED);
+            let ink = if response.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+            painter.text(reset_rect.left_center(), Align2::LEFT_CENTER, reset, theme::sans(theme::TOKENS.text.ui), ink);
+            painter.text(
+                pos2(reset_rect.left() - 8.0, head.center().y),
+                Align2::RIGHT_CENTER,
+                "Your order",
+                theme::sans(theme::TOKENS.text.ui),
+                theme::TOKENS.color.muted,
+            );
             if response.clicked() {
                 out.push(Chosen::SortByRecent);
             }
@@ -356,26 +388,32 @@ impl ProjectsHome {
                 let mut y = top + 28.0;
                 if model.cards.is_empty() && model.filter == Filter::All {
                     let line = "Drop a plasmid to start from one";
-                    let w = primitives::text_width(ui, line, theme::sans(13.0)) + 28.0;
+                    let w = primitives::text_width(ui, line, theme::sans(theme::TOKENS.text.body)) + 28.0;
                     let drop = Rect::from_min_size(pos2(left, y), vec2(w, 34.0));
                     let response = ui.interact(drop, ui.scope_id().with("projects-drop"), Sense::click());
                     ui.painter().extend(Shape::dashed_line(
                         &[drop.left_top(), drop.right_top(), drop.right_bottom(), drop.left_bottom(), drop.left_top()],
-                        Stroke::new(1.0, theme::HAIRLINE_STRONG),
+                        Stroke::new(1.0, theme::TOKENS.color.hairline_strong),
                         4.0,
                         3.0,
                     ));
                     if response.hovered() {
                         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                     }
-                    ui.painter().text(drop.center(), Align2::CENTER_CENTER, line, theme::sans(13.0), theme::MUTED);
+                    ui.painter().text(drop.center(), Align2::CENTER_CENTER, line, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
                     if response.clicked() {
                         out.push(Chosen::PickFiles);
                     }
                     y = drop.bottom() + 28.0;
                 }
                 let band_label = |ui: &egui::Ui, y: f32, text: &str| {
-                    ui.painter().text(pos2(left, y + 7.0), Align2::LEFT_CENTER, text, theme::sans_weight(12.0, Weight::Medium), theme::MUTED);
+                    ui.painter().text(
+                        pos2(left, y + 7.0),
+                        Align2::LEFT_CENTER,
+                        text,
+                        theme::sans_weight(theme::TOKENS.text.ui, Weight::Medium),
+                        theme::TOKENS.color.muted,
+                    );
                 };
                 let two_bands = !pinned_cards.is_empty() || dragging.is_some();
                 if two_bands {
@@ -388,12 +426,18 @@ impl ProjectsHome {
                     if count == 0 {
                         ui.painter().extend(Shape::dashed_line(
                             &[zone.left_top(), zone.right_top(), zone.right_bottom(), zone.left_bottom(), zone.left_top()],
-                            Stroke::new(1.0, theme::INK),
+                            Stroke::new(1.0, theme::TOKENS.color.ink),
                             4.0,
                             3.0,
                         ));
                         let hint = "Drop a project here to keep it at the top";
-                        ui.painter().text(pos2(zone.left() + 18.0, zone.center().y), Align2::LEFT_CENTER, hint, theme::sans(13.0), theme::INK);
+                        ui.painter().text(
+                            pos2(zone.left() + 18.0, zone.center().y),
+                            Align2::LEFT_CENTER,
+                            hint,
+                            theme::sans(theme::TOKENS.text.body),
+                            theme::TOKENS.color.ink,
+                        );
                     }
                     for (i, id) in pinned_cards.iter().enumerate() {
                         let (x, dy) = grid.at(i);
@@ -440,7 +484,13 @@ impl ProjectsHome {
                         "Nothing pinned yet. Press Pin on a card, or drag it to the top.".to_string()
                     };
                     let at = if model.filter == Filter::All { y + 28.0 } else { top + 28.0 };
-                    ui.painter().text(pos2(left, at + 8.0), Align2::LEFT_CENTER, said, theme::sans(13.0), theme::MUTED);
+                    ui.painter().text(
+                        pos2(left, at + 8.0),
+                        Align2::LEFT_CENTER,
+                        said,
+                        theme::sans(theme::TOKENS.text.body),
+                        theme::TOKENS.color.muted,
+                    );
                     y = at + 16.0;
                 }
                 ui.allocate_rect(Rect::from_min_max(pos2(body.left(), top), pos2(body.right(), y + 40.0)), Sense::hover());
@@ -509,24 +559,24 @@ impl ProjectsHome {
         let hovered = ui.rect_contains_pointer(at) && self.drag.as_ref().is_none_or(|d| d.live.is_none());
         let painter = ui.painter().clone();
         if lifted {
-            primitives::shadow(&painter, at, theme::RADIUS, theme::SHADOW_2);
+            primitives::shadow(&painter, at, theme::TOKENS.radius.card, theme::TOKENS.shadow.two);
         }
-        painter.rect_filled(at, r(theme::RADIUS), if hovered { theme::CELL_HOVER } else { theme::CELL });
+        painter.rect_filled(at, r(theme::TOKENS.radius.card), if hovered { theme::TOKENS.color.cell_hover } else { theme::TOKENS.color.cell });
         let art = Rect::from_min_size(at.min, vec2(at.width(), at.width()));
-        let top_only = CornerRadius { nw: r(theme::RADIUS).nw, ne: r(theme::RADIUS).ne, sw: 0, se: 0 };
-        painter.rect_filled(art.shrink(0.5), top_only, theme::CELL_SUNKEN);
-        painter.line_segment([art.left_bottom(), art.right_bottom()], Stroke::new(1.0, theme::HAIRLINE));
+        let top_only = CornerRadius { nw: r(theme::TOKENS.radius.card).nw, ne: r(theme::TOKENS.radius.card).ne, sw: 0, se: 0 };
+        painter.rect_filled(art.shrink(0.5), top_only, theme::TOKENS.color.cell_sunken);
+        painter.line_segment([art.left_bottom(), art.right_bottom()], Stroke::new(1.0, theme::TOKENS.color.hairline));
         match &card.thumb {
             Some(thumb) => paint_thumb(&painter, art, thumb),
             None => {
-                painter.text(art.center(), Align2::CENTER_CENTER, "Nothing in it yet", theme::sans(12.0), theme::MUTED);
+                painter.text(art.center(), Align2::CENTER_CENTER, "Nothing in it yet", theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
             }
         }
-        painter.rect_stroke(at, r(theme::RADIUS), Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
+        painter.rect_stroke(at, r(theme::TOKENS.radius.card), Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
         if pinned {
             let badge = Rect::from_center_size(pos2(at.right() - 8.0 - 10.0, at.top() + 8.0 + 10.0), vec2(20.0, 20.0));
-            painter.circle_filled(badge.center(), 10.0, theme::FLOAT);
-            icon::paint(&painter, badge.center(), 12.0, lucide::PIN, theme::MUTED);
+            painter.circle_filled(badge.center(), 10.0, theme::TOKENS.color.float);
+            icon::paint(&painter, badge.center(), 12.0, lucide::PIN, theme::TOKENS.color.muted);
         }
 
         let foot = Rect::from_min_max(pos2(at.left() + 10.0, art.bottom() + 8.0), pos2(at.right() - 10.0, at.bottom() - 10.0));
@@ -549,7 +599,7 @@ impl ProjectsHome {
         if renaming {
             if let Some((id, draft, focused)) = self.renaming.as_mut() {
                 let row = Rect::from_min_size(pos2(foot.left(), foot.top()), vec2(text_w, 18.0));
-                match field(ui, row, draft, focused, "", 14.0) {
+                match field(ui, row, draft, focused, "", theme::TOKENS.text.lead) {
                     Some(true) => {
                         let next = draft.trim().to_string();
                         if !next.is_empty() && next != card.name {
@@ -562,13 +612,31 @@ impl ProjectsHome {
                 }
             }
         } else {
-            let name = crate::session_nav::clip(ui, &card.name, &theme::sans(14.0), text_w);
-            painter.text(pos2(foot.left(), foot.top() + 8.0), Align2::LEFT_CENTER, name, theme::sans(14.0), theme::INK);
+            let name = crate::session_nav::clip(ui, &card.name, &theme::sans(theme::TOKENS.text.lead), text_w);
+            painter.text(
+                pos2(foot.left(), foot.top() + 8.0),
+                Align2::LEFT_CENTER,
+                name,
+                theme::sans(theme::TOKENS.text.lead),
+                theme::TOKENS.color.ink,
+            );
         }
-        let meta = crate::session_nav::clip(ui, &card.meta, &theme::sans(12.0), text_w);
-        painter.text(pos2(foot.left(), foot.top() + 8.0 + 17.0), Align2::LEFT_CENTER, meta, theme::sans(12.0), theme::MUTED);
-        let place = clip_start(ui, &card.place, &theme::sans(11.0), foot.width());
-        painter.text(pos2(foot.left(), foot.top() + 8.0 + 33.0), Align2::LEFT_CENTER, place, theme::sans(11.0), theme::MUTED);
+        let meta = crate::session_nav::clip(ui, &card.meta, &theme::sans(theme::TOKENS.text.ui), text_w);
+        painter.text(
+            pos2(foot.left(), foot.top() + 8.0 + 17.0),
+            Align2::LEFT_CENTER,
+            meta,
+            theme::sans(theme::TOKENS.text.ui),
+            theme::TOKENS.color.muted,
+        );
+        let place = clip_start(ui, &card.place, &theme::sans(theme::TOKENS.text.small), foot.width());
+        painter.text(
+            pos2(foot.left(), foot.top() + 8.0 + 33.0),
+            Align2::LEFT_CENTER,
+            place,
+            theme::sans(theme::TOKENS.text.small),
+            theme::TOKENS.color.muted,
+        );
         let mut acted = false;
         if hovered && !renaming {
             let mut x = foot.right() - 24.0 * 4.0 - 6.0;

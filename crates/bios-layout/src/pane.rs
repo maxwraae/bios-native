@@ -50,6 +50,14 @@ pub const TOOLS_AIR: f64 = 16.0;
 pub const TITLE_BAND: f64 = 8.0 + 50.0 + 8.0;
 /// The tool row's own height (`.oge-btn-group`).
 pub const TOOLS_H: f64 = 34.0;
+/// The fade the tool row stands in, how far it runs up above the row.
+pub const SCRIM_RUN: f64 = 72.0;
+
+/// How much of a pane's bottom the floating tool row and its fade cover: what a row brought into
+/// view must stay above to be read.
+pub fn tools_shadow() -> f64 {
+    TOOLS_AIR + TOOLS_H + SCRIM_RUN
+}
 
 /// A band of the pane, as y from the pane's top.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -142,7 +150,11 @@ pub fn pane_layout(h: f64, focus: Focus, map_frac: f64, seam: bool) -> PaneLayou
     let floor = h - seam_h;
     let seam = seam.then_some(Band { top: floor, bottom: h });
     match focus {
-        Focus::Map => PaneLayout { map: Some(Band { top: 0.0, bottom: floor }), handle: None, rows: None, seam },
+        // The map ends above the floating tool row: running on under it, its lowest labels faded
+        // out in the row's scrim and slid under the buttons.
+        Focus::Map => {
+            PaneLayout { map: Some(Band { top: 0.0, bottom: (floor - TOOLS_AIR - TOOLS_H - TOOLS_AIR).max(0.0) }), handle: None, rows: None, seam }
+        }
         Focus::Sequence => PaneLayout { map: None, handle: None, rows: Some(Band { top: TITLE_BAND.min(floor), bottom: floor }), seam },
         Focus::Split => {
             let handle_h = SPLIT_HANDLE_H.min(floor);
@@ -234,9 +246,9 @@ mod tests {
     }
 
     #[test]
-    fn one_panel_takes_everything_above_the_seam() {
+    fn one_panel_takes_everything_above_the_seam_the_map_stopping_above_the_tool_row() {
         let p = pane_layout(800.0, Focus::Map, 0.3, true);
-        assert_eq!(p.map, Some(Band { top: 0.0, bottom: 732.0 }));
+        assert_eq!(p.map, Some(Band { top: 0.0, bottom: 732.0 - TOOLS_AIR - TOOLS_H - TOOLS_AIR }));
         assert!(p.handle.is_none() && p.rows.is_none());
         let p = pane_layout(800.0, Focus::Sequence, 0.3, false);
         assert_eq!(p.rows, Some(Band { top: TITLE_BAND, bottom: 800.0 }));

@@ -75,7 +75,7 @@ pub fn draw(ask: &Ask<'_>) -> Picture {
 fn paint(ui: &mut egui::Ui, rect: Rect, ask: &Ask<'_>) -> ((i64, i64), f64) {
     let c = ask.construct;
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, theme::CELL);
+    painter.rect_filled(rect, 0.0, theme::TOKENS.color.cell);
     if let View::Sequence = ask.view {
         let drawn = rows::draw_rows(&painter, rect, c, ask.start, ask.end);
         return ((drawn.from, drawn.to), drawn.height);

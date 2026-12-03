@@ -31,4 +31,6 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+# `examples/snapshot.rs` draws the window offscreen, with the same renderer the window uses.
+egui_kittest = { workspace = true, features = ["wgpu"] }
 tempfile = { workspace = true }

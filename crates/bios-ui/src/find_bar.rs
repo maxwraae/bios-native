@@ -15,6 +15,7 @@
 
 use bios_core::Construct;
 use bios_core::enzymes::{find_cut_sites, get_enzyme};
+use bios_core::find_align::FIND_MIN_NT;
 use bios_core::search::{SearchOptions, find_binding_sites};
 use bios_core::seq::{clean_seq, revcomp};
 use egui::{Align2, CornerRadius, Id, Key, Margin, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -138,9 +139,17 @@ impl FindBar {
         self.focus = true;
     }
 
-    /// Whether the query goes to the aligner: Alignment mode, and not an enzyme's name.
+    /// Whether the query goes to the aligner: Alignment mode, not an enzyme's name, and long
+    /// enough to align. The aligner answers nothing under [`FIND_MIN_NT`] bases, so a shorter query
+    /// is found exactly instead: "No matches" for bases that are there is a wrong answer, not a
+    /// cautious one.
     pub fn aligns(&self) -> bool {
-        self.mode == Mode::Alignment && !is_enzyme(&self.query)
+        self.mode == Mode::Alignment && !is_enzyme(&self.query) && clean_seq(&self.query).len() >= FIND_MIN_NT
+    }
+
+    /// Alignment was asked for and the query is too short for it, so what is listed is exact.
+    fn exact_for_short(&self) -> bool {
+        self.mode == Mode::Alignment && !is_enzyme(&self.query) && !self.aligns()
     }
 
     /// What the tally says (`FindBar.tsx` `count`): the cap when it was hit ("24+"), "aligning…"
@@ -153,7 +162,14 @@ impl FindBar {
         } else if let Some(limit) = aligning.too_long.filter(|_| aligns) {
             format!("Find aligns up to {} bases here", crate::selection_readout::thousands(limit))
         } else if !matches.is_empty() {
-            format!("{} / {}{}", self.index + 1, matches.len(), if aligns && aligning.capped { "+" } else { "" })
+            let note = if aligns && aligning.capped {
+                "+".to_string()
+            } else if self.exact_for_short() {
+                format!(" · exact under {FIND_MIN_NT} bases")
+            } else {
+                String::new()
+            };
+            format!("{} / {}{note}", self.index + 1, matches.len())
         } else if let Some(error) = aligning.error.as_ref().filter(|_| aligns) {
             error.clone()
         } else if aligns && aligning.pending {
@@ -184,8 +200,12 @@ const COUNT_W: f32 = 56.0;
 const HEIGHT: f32 = 44.0;
 /// The second line, saying what the current hit is.
 const DETAIL_H: f32 = 22.0;
+/// The band the bar takes at the top of the pane while it is open, the map and the rows moved
+/// down out of its way. Always room for the second line, so nothing jumps when it comes and goes.
+pub const BAND_H: f32 = 8.0 + HEIGHT + DETAIL_H + 8.0;
 
-/// Draws the bar top-centre of `pane`, under its head band, and says what the person did.
+/// Draws the bar top-centre of `pane`, in the band [`BAND_H`] the content leaves for it, and says
+/// what the person did.
 pub fn show(ui: &mut Ui, pane: Rect, bar: &mut FindBar, matches: &[FindMatch], aligning: &Aligning) -> Option<Outcome> {
     let segments = [
         Segment {
@@ -198,7 +218,7 @@ pub fn show(ui: &mut Ui, pane: Rect, bar: &mut FindBar, matches: &[FindMatch], a
     ];
     let group_w = primitives::group_width(ui, &segments, false);
     let count = bar.count(matches, aligning);
-    let count_w = text_width(ui, &count, theme::mono(11.0)).max(COUNT_W);
+    let count_w = text_width(ui, &count, theme::mono(theme::TOKENS.text.small)).max(COUNT_W);
     // Keep: only once the query has landed somewhere, as an oligo, in Alignment mode.
     let keep = bar.aligns() && aligning.too_long.is_none() && !matches.is_empty();
     let keep_button = Button::label("Keep", Material::Glass);
@@ -206,29 +226,29 @@ pub fn show(ui: &mut Ui, pane: Rect, bar: &mut FindBar, matches: &[FindMatch], a
     let width = 8.0 + 14.0 + 6.0 + INPUT_W + 6.0 + count_w + 6.0 + keep_w + group_w + 3.0 * (6.0 + 34.0) + 8.0;
     let detail = matches.get(bar.index).map(|m| m.label.as_str()).filter(|l| !l.is_empty());
     let height = HEIGHT + if detail.is_some() { DETAIL_H } else { 0.0 };
-    let rect = Rect::from_min_size(pos2(pane.center().x - width / 2.0, pane.top() + theme::HEAD_H + 8.0), vec2(width, height));
+    let rect = Rect::from_min_size(pos2(pane.center().x - width / 2.0, pane.top() + 8.0), vec2(width, height));
     let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique("find-bar"));
     let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(rect.expand(40.0)));
     let painter = ui.painter().clone();
     // `box-shadow: var(--shadow-cell), 0 0 0 1px var(--hairline)`.
-    primitives::shadow(&painter, rect, HEIGHT / 2.0, theme::SHADOW_CELL);
-    painter.rect_filled(rect, CornerRadius::same(22), theme::CELL);
-    painter.rect_stroke(rect, CornerRadius::same(22), Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Outside);
+    primitives::shadow(&painter, rect, HEIGHT / 2.0, theme::TOKENS.shadow.cell);
+    painter.rect_filled(rect, CornerRadius::from(theme::TOKENS.radius.find), theme::TOKENS.color.cell);
+    painter.rect_stroke(rect, CornerRadius::from(theme::TOKENS.radius.find), Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Outside);
     let mid = rect.top() + HEIGHT / 2.0;
     let mut x = rect.left() + 8.0;
-    icon::paint(&painter, pos2(x + 7.0, mid), 14.0, lucide::SEARCH, theme::MUTED);
+    icon::paint(&painter, pos2(x + 7.0, mid), 14.0, lucide::SEARCH, theme::TOKENS.color.muted);
     x += 14.0 + 6.0;
 
     let mut outcome = None;
-    let font = theme::sans(13.0);
+    let font = theme::sans(theme::TOKENS.text.body);
     let field_rect = Rect::from_min_size(pos2(x, mid - 10.0), vec2(INPUT_W, 20.0));
     let id = Id::unique("find-bar-input");
     let edit = egui::TextEdit::singleline(&mut bar.query)
         .id(id)
         .frame(egui::Frame::NONE.inner_margin(Margin::ZERO))
         .font(font.clone())
-        .text_color(theme::INK)
-        .hint_text(egui::RichText::new("Find enzyme or sequence…").font(font).color(theme::MUTED))
+        .text_color(theme::TOKENS.color.ink)
+        .hint_text(egui::RichText::new("Find enzyme or sequence…").font(font).color(theme::TOKENS.color.muted))
         .align(Align2::LEFT_CENTER);
     let field = ui.put(field_rect, edit);
     if bar.focus {
@@ -248,7 +268,7 @@ pub fn show(ui: &mut Ui, pane: Rect, bar: &mut FindBar, matches: &[FindMatch], a
         field.request_focus();
     }
     x += INPUT_W + 6.0;
-    painter.text(pos2(x + count_w, mid), Align2::RIGHT_CENTER, count, theme::mono(11.0), theme::MUTED);
+    painter.text(pos2(x + count_w, mid), Align2::RIGHT_CENTER, count, theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.muted);
     x += count_w + 6.0;
     if keep {
         let tip = "Hold this oligo against the construct — it stays drawn while you work, and never reaches the file";
@@ -282,9 +302,9 @@ pub fn show(ui: &mut Ui, pane: Rect, bar: &mut FindBar, matches: &[FindMatch], a
     if let Some(detail) = detail {
         let line =
             Rect::from_min_max(pos2(rect.left() + 8.0 + 14.0 + 6.0, rect.top() + HEIGHT - 6.0), pos2(rect.right() - 22.0, rect.bottom() - 6.0));
-        let font = theme::mono(11.0);
+        let font = theme::mono(theme::TOKENS.text.small);
         let shown = crate::session_nav::clip(&ui, detail, &font, line.width());
-        let r = painter.text(line.left_center(), Align2::LEFT_CENTER, shown, font, theme::MUTED);
+        let r = painter.text(line.left_center(), Align2::LEFT_CENTER, shown, font, theme::TOKENS.color.muted);
         ui.interact(r, Id::unique("find-bar-detail"), egui::Sense::hover()).on_hover_text(detail);
     }
     outcome
@@ -392,5 +412,22 @@ mod tests {
         bar.query = "EcoRI".into();
         assert!(!bar.aligns());
         assert_eq!(bar.count(&[hit], &Aligning { capped: true, ..Aligning::default() }), "1 / 1");
+    }
+
+    #[test]
+    fn a_query_too_short_to_align_is_found_exactly_and_says_so() {
+        let c = construct("AAGCGCAAAAGCGCAA", false);
+        let mut bar = FindBar::new(Some("gcgc".into()));
+        assert_eq!(bar.mode, Mode::Alignment);
+        assert!(!bar.aligns(), "five bases or fewer never reach the aligner");
+        let found = find_matches(&c, &bar.query);
+        assert_eq!(bar.count(&found, &Aligning::default()), "1 / 2 · exact under 6 bases");
+        // Exact asked for in so many words needs no explaining.
+        bar.mode = Mode::Exact;
+        assert_eq!(bar.count(&found, &Aligning::default()), "1 / 2");
+        // At six bases it is aligned again.
+        bar.mode = Mode::Alignment;
+        bar.query = "AGCGCA".into();
+        assert!(bar.aligns());
     }
 }

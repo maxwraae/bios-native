@@ -12,19 +12,19 @@ use crate::{icon, kind_icons, lucide};
 
 /// `.board-chip`: 22 high, mono 11, padded 8, 5 between its parts.
 pub const CHIP_H: f32 = 22.0;
-const CHIP_PAD: f32 = 8.0;
-const CHIP_GAP: f32 = 5.0;
+const CHIP_PAD: f32 = theme::TOKENS.space.md;
+const CHIP_GAP: f32 = theme::TOKENS.space.chip_gap;
 
 pub fn chip_font() -> FontId {
-    theme::mono(11.0)
+    theme::mono(theme::TOKENS.text.small)
 }
 
 /// The dot's colour for what the app found; `None` for the hollow ring of "not this map".
 pub fn tone_color(tone: Tone) -> Option<Color32> {
     match tone {
-        Tone::Ok => Some(theme::SANA_GREEN),
-        Tone::Changed => Some(theme::SANA_SCARLET),
-        Tone::Gaps => Some(theme::SANA_AMBER),
+        Tone::Ok => Some(theme::TOKENS.color.sana_green),
+        Tone::Changed => Some(theme::TOKENS.color.sana_scarlet),
+        Tone::Gaps => Some(theme::TOKENS.color.sana_amber),
         Tone::Unmapped => None,
     }
 }
@@ -37,7 +37,7 @@ pub fn dot(painter: &egui::Painter, center: Pos2, tone: Tone, faded: bool) {
             painter.circle_filled(center, 3.0, theme::alpha(c, a));
         }
         None => {
-            painter.circle_stroke(center, 2.25, Stroke::new(1.5, theme::alpha(theme::MUTED, a)));
+            painter.circle_stroke(center, 2.25, Stroke::new(1.5, theme::alpha(theme::TOKENS.color.muted, a)));
         }
     }
 }
@@ -56,17 +56,19 @@ pub enum ChipKind {
 /// A chip's colours: ground, border, ink.
 fn chip_colors(kind: &ChipKind) -> (Color32, Color32, Color32) {
     match kind {
-        ChipKind::Stored { call: Some(Call::Good), .. } => {
-            (theme::mix(theme::CELL, theme::SANA_GREEN, 0.18), Color32::TRANSPARENT, theme::mix(theme::INK, theme::SANA_GREEN, 0.70))
-        }
+        ChipKind::Stored { call: Some(Call::Good), .. } => (
+            theme::mix(theme::TOKENS.color.cell, theme::TOKENS.color.sana_green, 0.18),
+            Color32::TRANSPARENT,
+            theme::mix(theme::TOKENS.color.ink, theme::TOKENS.color.sana_green, 0.70),
+        ),
         ChipKind::Stored { call: Some(Call::Bad), .. } => {
-            (theme::mix(theme::CELL, theme::SANA_SCARLET, 0.14), Color32::TRANSPARENT, theme::SANA_SCARLET)
+            (theme::mix(theme::TOKENS.color.cell, theme::TOKENS.color.sana_scarlet, 0.14), Color32::TRANSPARENT, theme::TOKENS.color.sana_scarlet)
         }
         ChipKind::Stored { call: Some(Call::Unsure), .. } => {
-            (theme::mix(theme::CELL, theme::SANA_BLUE, 0.12), Color32::TRANSPARENT, theme::SANA_BLUE)
+            (theme::mix(theme::TOKENS.color.cell, theme::TOKENS.color.sana_blue, 0.12), Color32::TRANSPARENT, theme::TOKENS.color.sana_blue)
         }
-        ChipKind::Stored { .. } => (theme::CELL_SUNKEN, Color32::TRANSPARENT, theme::INK),
-        ChipKind::Staged | ChipKind::Loose => (Color32::TRANSPARENT, theme::HAIRLINE_STRONG, theme::MUTED),
+        ChipKind::Stored { .. } => (theme::TOKENS.color.cell_sunken, Color32::TRANSPARENT, theme::TOKENS.color.ink),
+        ChipKind::Staged | ChipKind::Loose => (Color32::TRANSPARENT, theme::TOKENS.color.hairline_strong, theme::TOKENS.color.muted),
     }
 }
 
@@ -83,7 +85,7 @@ fn mark_of(kind: &ChipKind) -> Option<&'static str> {
 pub fn chip_width(ui: &Ui, label: &str, kind: &ChipKind, removable: bool) -> f32 {
     let mut w = 2.0 * CHIP_PAD + text_width(ui, label, chip_font());
     if mark_of(kind).is_some() {
-        w += text_width(ui, "✓", theme::sans(11.0)) + CHIP_GAP;
+        w += text_width(ui, "✓", theme::sans(theme::TOKENS.text.small)) + CHIP_GAP;
     }
     if let ChipKind::Stored { overruled, .. } = kind {
         w += 6.0 + CHIP_GAP;
@@ -133,7 +135,7 @@ pub fn chip(ui: &mut Ui, rect: Rect, id: egui::Id, spec: &ChipSpec) -> ChipRespo
     }
     let mut x = rect.left() + CHIP_PAD;
     if let Some(mark) = mark_of(kind) {
-        let g = painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, mark, theme::sans(11.0), ink);
+        let g = painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, mark, theme::sans(theme::TOKENS.text.small), ink);
         x = g.right() + CHIP_GAP;
     }
     let name = painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, label, chip_font(), ink);
@@ -145,7 +147,7 @@ pub fn chip(ui: &mut Ui, rect: Rect, id: egui::Id, spec: &ChipSpec) -> ChipRespo
         dot(&painter, pos2(x + 3.0, rect.center().y), *tone, *stale);
         x += 6.0 + CHIP_GAP;
         if *overruled {
-            painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, "•", theme::sans(11.0), ink);
+            painter.text(pos2(x, rect.center().y), Align2::LEFT_CENTER, "•", theme::sans(theme::TOKENS.text.small), ink);
             x += 4.0 + CHIP_GAP;
         }
     }
@@ -155,10 +157,10 @@ pub fn chip(ui: &mut Ui, rect: Rect, id: egui::Id, spec: &ChipSpec) -> ChipRespo
         let x_resp = ui.interact(xr, id.with("x"), Sense::click());
         if hovered || x_resp.hovered() {
             if x_resp.hovered() {
-                painter.rect_filled(xr, CornerRadius::same(7), theme::CELL_HOVER);
+                painter.rect_filled(xr, CornerRadius::from(theme::TOKENS.radius.control), theme::TOKENS.color.cell_hover);
                 ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
             }
-            icon::paint(&painter, xr.center(), 10.0, lucide::X, if x_resp.hovered() { theme::INK } else { theme::MUTED });
+            icon::paint(&painter, xr.center(), 10.0, lucide::X, if x_resp.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
         }
         removed = x_resp.clicked();
     }
@@ -190,50 +192,78 @@ pub fn wrap(widths: &[f32], left: f32, top: f32, right: f32) -> (Vec<Rect>, f32)
 
 /// The verification folder's mark: a folder with a tick, in Verify's green.
 pub fn verification_mark(painter: &egui::Painter, center: Pos2, size: f32) {
-    kind_icons::paint(painter, center, size, kind_icons::FOLDER, theme::PLACE_VERIFY);
+    kind_icons::paint(painter, center, size, kind_icons::FOLDER, theme::TOKENS.color.place_verify);
     let badge = center + vec2(size * 0.22, size * 0.16);
-    painter.circle_filled(badge, size * 0.2, theme::RAIL_GROUND);
-    icon::paint_with(painter, badge, size * 0.42, lucide::CIRCLE_CHECK, theme::PLACE_VERIFY, 2.4);
+    painter.circle_filled(badge, size * 0.2, theme::TOKENS.color.rail_ground);
+    icon::paint_with(painter, badge, size * 0.42, lucide::CIRCLE_CHECK, theme::TOKENS.color.place_verify, 2.4);
 }
 
 /// A floating list under `at`, one line per item; returns the clicked item's index, or `Some(None)`
-/// when the person clicked elsewhere (close it).
-pub fn popover(ui: &Ui, id: &str, at: Pos2, head: &str, items: &[(String, String)], empty: &str, width: f32) -> Option<Option<usize>> {
+/// when the person clicked elsewhere (close it). A click on `trigger`, the control that opens it,
+/// is not elsewhere: that click lands outside the list in the very frame the list first shows, and
+/// counting it closed the list as it opened. The control closes it again by its own toggle.
+#[allow(clippy::too_many_arguments)]
+pub fn popover(ui: &Ui, id: &str, at: Pos2, trigger: Rect, head: &str, items: &[(String, String)], empty: &str, width: f32) -> Option<Option<usize>> {
     let mut chosen = None;
-    let area = egui::Area::new(egui::Id::unique(id)).order(egui::Order::Foreground).fixed_pos(at).fade_in(false);
+    // A project can hold more plasmids than the window has room for: the list scrolls rather than
+    // being pushed up over the control that opened it and still running off the bottom.
+    let room = (ui.ctx().content_rect().bottom() - at.y - 48.0).max(28.0 * 3.0);
+    // The first frame measures the list inside this; egui's default would cut it at 400.
+    let area = egui::Area::new(egui::Id::unique(id)).order(egui::Order::Foreground).fixed_pos(at).fade_in(false).default_height(room + 48.0);
     let shown = area.show(ui.ctx(), |ui| {
-        egui::Frame::new().fill(theme::FLOAT).stroke(Stroke::new(1.0, theme::HAIRLINE)).corner_radius(theme::RADIUS_SM).inner_margin(6.0).show(
-            ui,
-            |ui| {
+        egui::Frame::new()
+            .fill(theme::TOKENS.color.float)
+            .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
+            .corner_radius(theme::TOKENS.radius.sm)
+            .inner_margin(theme::TOKENS.space.sm)
+            .show(ui, |ui| {
                 ui.set_width(width);
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 if !head.is_empty() {
-                    ui.add_space(4.0);
-                    ui.label(egui::RichText::new(head).font(theme::sans_weight(11.0, Weight::Semibold)).color(theme::MUTED));
-                    ui.add_space(4.0);
+                    ui.add_space(theme::TOKENS.space.xs);
+                    ui.label(
+                        egui::RichText::new(head)
+                            .font(theme::sans_weight(theme::TOKENS.text.small, Weight::Semibold))
+                            .color(theme::TOKENS.color.muted),
+                    );
+                    ui.add_space(theme::TOKENS.space.xs);
                 }
                 if items.is_empty() {
-                    ui.label(egui::RichText::new(empty).font(theme::sans(12.0)).color(theme::MUTED));
+                    ui.label(egui::RichText::new(empty).font(theme::sans(theme::TOKENS.text.ui)).color(theme::TOKENS.color.muted));
                 }
-                for (i, (name, note)) in items.iter().enumerate() {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
-                    if resp.hovered() {
-                        ui.painter().rect_filled(rect, CornerRadius::same(6), theme::ROW_HOVER);
-                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                egui::ScrollArea::vertical().id_salt(id).max_height(room).show(ui, |ui| {
+                    for (i, (name, note)) in items.iter().enumerate() {
+                        let (rect, resp) = ui.allocate_exact_size(vec2(width, 28.0), Sense::click());
+                        if resp.hovered() {
+                            ui.painter().rect_filled(rect, CornerRadius::from(theme::TOKENS.radius.row), theme::TOKENS.color.row_hover);
+                            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                        }
+                        let note_w = text_width(ui, note, theme::sans(theme::TOKENS.text.small));
+                        let name_room = (width - note_w - 24.0).max(20.0);
+                        let shown = crate::session_nav::clip(ui, name, &theme::sans(theme::TOKENS.text.body), name_room);
+                        ui.painter().text(
+                            pos2(rect.left() + 8.0, rect.center().y),
+                            Align2::LEFT_CENTER,
+                            shown,
+                            theme::sans(theme::TOKENS.text.body),
+                            theme::TOKENS.color.ink,
+                        );
+                        ui.painter().text(
+                            pos2(rect.right() - 8.0, rect.center().y),
+                            Align2::RIGHT_CENTER,
+                            note,
+                            theme::sans(theme::TOKENS.text.small),
+                            theme::TOKENS.color.muted,
+                        );
+                        if resp.clicked() {
+                            chosen = Some(Some(i));
+                        }
                     }
-                    let note_w = text_width(ui, note, theme::sans(11.0));
-                    let name_room = (width - note_w - 24.0).max(20.0);
-                    let shown = crate::session_nav::clip(ui, name, &theme::sans(13.0), name_room);
-                    ui.painter().text(pos2(rect.left() + 8.0, rect.center().y), Align2::LEFT_CENTER, shown, theme::sans(13.0), theme::INK);
-                    ui.painter().text(pos2(rect.right() - 8.0, rect.center().y), Align2::RIGHT_CENTER, note, theme::sans(11.0), theme::MUTED);
-                    if resp.clicked() {
-                        chosen = Some(Some(i));
-                    }
-                }
-            },
-        );
+                });
+            });
     });
-    if chosen.is_none() && shown.response.clicked_elsewhere() {
+    let on_trigger = ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| trigger.contains(p));
+    if chosen.is_none() && shown.response.clicked_elsewhere() && !on_trigger {
         chosen = Some(None);
     }
     chosen

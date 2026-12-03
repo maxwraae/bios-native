@@ -203,6 +203,11 @@ pub struct Model<'a> {
     /// The distinct `where` cells, as written, and how many children each stands on. Not lines:
     /// one line naming a list of inserts opens the same place for every one of them.
     pub openings: &'a [(String, usize)],
+    /// OTHER WAYS THIS PARENT COULD BE OPENED, one at a time (Max: "it is cutting here with this
+    /// enzyme, you shift through, see that"). Every pair of enzymes that leaves a usable
+    /// backbone, each with what it would cost the parent's own annotation. Empty until a parent
+    /// is open, since they are a question about one plasmid.
+    pub other: Option<Other<'a>>,
     /// What the build itself opens and where, off the folder's own record: what a line added
     /// from now on will use. `None` for a table somebody wrote by hand, which says it per line.
     pub opens: Option<&'a str>,
@@ -233,11 +238,25 @@ pub struct Model<'a> {
     pub bench: Option<&'a Bench>,
 }
 
+/// One of the other ways the open parent could be cut, and where in the list it sits.
+pub struct Other<'a> {
+    pub said: &'a str,
+    pub at: usize,
+    pub of: usize,
+    /// What this way of opening would take out of the parent, already shortened.
+    pub costs: &'a str,
+}
+
 /// What the page asked for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Open this plasmid beside the panel.
     Open(String),
+    /// Show this insert, by name. Bases written into a cell have no file to open, and they are
+    /// exactly the ones worth looking at — there is nowhere else to read them.
+    ShowInsert(String),
+    /// Step to another way of cutting the open parent: -1 back, 1 on.
+    StepOpening(i32),
     /// Open this parent beside the panel, with what the build does to it drawn on it. By name,
     /// not by path: what the build knows a parent by is the name its table uses.
     OpenParent(String),
@@ -269,13 +288,16 @@ const HEAD_H: f32 = 58.0;
 /// The foot the button stands in.
 const FOOT_H: f32 = 56.0;
 /// The air down each side of the page's own text.
-const PAD: f32 = 14.0;
+const PAD: f32 = theme::TOKENS.space.job_page_x;
+/// Where what a section holds starts: under its header's label, as its list rows do. The head,
+/// the method's sentence and the foot belong to the page and keep to `PAD`.
+const BODY: f32 = side_panel::LABEL_X;
 /// The room the place's ? takes in this corner (`intro::button`: 32 wide, 16 of air), plus air.
 const HELP_W: f32 = 16.0 + 32.0 + 8.0;
 
 /// Draws the page in `rect`. Says what was pressed.
 pub fn show(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
-    ui.painter().rect_filled(rect, 0.0, theme::CELL);
+    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.cell);
     let mut action = head(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), model);
 
     // The body scrolls between the head and the foot, and only there: given the whole panel it
@@ -298,22 +320,34 @@ pub fn show(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
 fn head(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
     let painter = ui.painter().with_clip_rect(rect);
     let name = if model.job == "." { "This project" } else { model.job };
-    painter.text(pos2(rect.left() + PAD, rect.top() + 16.0), Align2::LEFT_TOP, name, theme::sans_weight(14.0, Weight::Semibold), theme::INK);
+    painter.text(
+        pos2(rect.left() + PAD, rect.top() + 16.0),
+        Align2::LEFT_TOP,
+        name,
+        theme::sans_weight(theme::TOKENS.text.lead, Weight::Semibold),
+        theme::TOKENS.color.ink,
+    );
     // How far it has got, clear of the ? in the same corner (32 wide with 16 of air outside it).
     let (state, ink) = match model.state {
         // Nothing worked out in this window, but the job has been ordered before: saying
         // PROPOSED to someone coming back to it cold would be the page's one outright lie.
-        State::Proposed if !model.orders.is_empty() => ("ORDERED", theme::PLACE_BUILD),
-        State::Proposed => ("PROPOSED", theme::MUTED),
-        State::Running => ("WORKING", theme::MUTED),
-        State::Computed => ("COMPUTED", theme::MUTED),
-        State::Stale => ("EDITED SINCE YOU RAN THIS", theme::DANGER_TEXT),
-        State::Freezing => ("WRITING", theme::MUTED),
-        State::Built => ("BUILT", theme::PLACE_BUILD),
+        State::Proposed if !model.orders.is_empty() => ("ORDERED", theme::TOKENS.color.place_build),
+        State::Proposed => ("PROPOSED", theme::TOKENS.color.muted),
+        State::Running => ("WORKING", theme::TOKENS.color.muted),
+        State::Computed => ("COMPUTED", theme::TOKENS.color.muted),
+        State::Stale => ("EDITED SINCE YOU RAN THIS", theme::TOKENS.color.danger_text),
+        State::Freezing => ("WRITING", theme::TOKENS.color.muted),
+        State::Built => ("BUILT", theme::TOKENS.color.place_build),
     };
-    painter.text(pos2(rect.right() - HELP_W, rect.top() + 18.0), Align2::RIGHT_TOP, state, theme::mono(10.0), ink);
+    painter.text(pos2(rect.right() - HELP_W, rect.top() + 18.0), Align2::RIGHT_TOP, state, theme::mono(theme::TOKENS.text.tiny), ink);
     let title = if model.title.is_empty() { "No method" } else { model.title };
-    painter.text(pos2(rect.left() + PAD, rect.top() + 36.0), Align2::LEFT_TOP, title, theme::sans(12.5), theme::MUTED);
+    painter.text(
+        pos2(rect.left() + PAD, rect.top() + 36.0),
+        Align2::LEFT_TOP,
+        title,
+        theme::sans(theme::TOKENS.text.item),
+        theme::TOKENS.color.muted,
+    );
     None
 }
 
@@ -323,9 +357,14 @@ fn sections(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
     // the job's name whatever else the page has grown.
     if !model.about.is_empty() {
         let width = ui.available_width();
-        let galley = ui.painter().layout(model.about.to_string(), theme::sans(12.0), theme::MUTED, (width - 2.0 * PAD).max(40.0));
+        let galley = ui.painter().layout(
+            model.about.to_string(),
+            theme::sans(theme::TOKENS.text.ui),
+            theme::TOKENS.color.muted,
+            (width - 2.0 * PAD).max(40.0),
+        );
         let (at, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 14.0), Sense::hover());
-        ui.painter().galley(pos2(at.left() + PAD, at.top() + 4.0), galley, theme::MUTED);
+        ui.painter().galley(pos2(at.left() + PAD, at.top() + 4.0), galley, theme::TOKENS.color.muted);
         side_panel::rule(ui);
     }
     action = action.or(opens(ui, model));
@@ -334,18 +373,18 @@ fn sections(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
     // run it; the rest of the job is a count, and the count is at the foot.
     if let Some(tally) = model.tally {
         side_panel::header(ui, "What it found", None, true, None);
-        plain(ui, &format!("{} planned and checked", tally.checked), theme::INK);
+        plain(ui, &format!("{} planned and checked", tally.checked), theme::TOKENS.color.ink);
         if tally.need_you > 0 {
-            plain(ui, &format!("{} need{} you", tally.need_you, if tally.need_you == 1 { "s" } else { "" }), theme::DANGER_TEXT);
+            plain(ui, &format!("{} need{} you", tally.need_you, if tally.need_you == 1 { "s" } else { "" }), theme::TOKENS.color.danger_text);
         }
         if tally.refused > 0 {
-            plain(ui, &format!("{} refused", tally.refused), theme::DANGER_TEXT);
+            plain(ui, &format!("{} refused", tally.refused), theme::TOKENS.color.danger_text);
         }
-        plain(ui, &format!("{} to buy", many(tally.to_buy, "thing")), theme::MUTED);
+        plain(ui, &format!("{} to buy", many(tally.to_buy, "thing")), theme::TOKENS.color.muted);
         // Colour says which kind of trouble it is, rather than a glyph: the interface fonts have
         // no ✕ or ⚠ and draw a box where one is asked for.
         for one in model.trouble {
-            let ink = if one.stopped { theme::DANGER_TEXT } else { theme::MUTED };
+            let ink = if one.stopped { theme::TOKENS.color.danger_text } else { theme::TOKENS.color.muted };
             plain(ui, &format!("{} — {}", one.name, one.says), ink);
         }
         side_panel::rule(ui);
@@ -367,6 +406,29 @@ fn sections(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
             let note = many(*children, "child");
             side_panel::row(ui, &side_panel::RowFace { name: said, range: &note, ..Default::default() });
         }
+        // AND THE OTHER WAYS IT COULD BE OPENED, stepped through one at a time. A pair of
+        // enzymes is only worth anything next to what it costs, so each says what it takes out;
+        // stepping redraws it on the parent, which is the whole point of looking.
+        if let Some(other) = &model.other {
+            ui.add_space(theme::TOKENS.space.xs);
+            let line = format!("{} of {} · {}", other.at + 1, other.of, other.said);
+            side_panel::row(ui, &side_panel::RowFace { name: &line, range: "", ..Default::default() });
+            if !other.costs.is_empty() {
+                side_panel::empty(ui, other.costs);
+            }
+            let top = ui.cursor().top() + 2.0;
+            let left = ui.min_rect().left() + BODY;
+            let back = Button { small: true, ..Button::label("‹", Material::Ghost) };
+            let on = Button { small: true, ..Button::label("›", Material::Ghost) };
+            let wide = back.width(ui) + 4.0;
+            if back.show_at(ui, pos2(left, top)).on_hover_text("The way before this one").clicked() {
+                action = Some(Action::StepOpening(-1));
+            }
+            if on.show_at(ui, pos2(left + wide, top)).on_hover_text("The next way of cutting it open").clicked() {
+                action = Some(Action::StepOpening(1));
+            }
+            ui.add_space(30.0);
+        }
         side_panel::rule(ui);
     }
 
@@ -377,16 +439,16 @@ fn sections(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
     // something" was the old sentence read aloud. The two numbers are said as the two things
     // they are; which lines would not read is the block directly below.
     let makes = if model.lines == 1 { "makes" } else { "make" };
-    plain(ui, &format!("{} {makes} {}", many(model.lines, "line"), many(model.makes, "child")), theme::INK);
+    plain(ui, &format!("{} {makes} {}", many(model.lines, "line"), many(model.makes, "child")), theme::TOKENS.color.ink);
     if model.unread.is_empty() {
-        plain(ui, "Every line reads", theme::MUTED);
+        plain(ui, "Every line reads", theme::TOKENS.color.muted);
     } else {
-        plain(ui, &format!("{} could not be read", model.unread.len()), theme::DANGER_TEXT);
+        plain(ui, &format!("{} could not be read", model.unread.len()), theme::TOKENS.color.danger_text);
         for unread in model.unread {
-            plain(ui, &format!("line {} · {} — {}", unread.line, unread.name, unread.why), theme::MUTED);
+            plain(ui, &format!("line {} · {} — {}", unread.line, unread.name, unread.why), theme::TOKENS.color.muted);
         }
     }
-    ui.add_space(8.0);
+    ui.add_space(theme::TOKENS.space.md);
     action
 }
 
@@ -404,12 +466,12 @@ fn opens(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
     let mut action = None;
     side_panel::header(ui, "This build", None, true, None);
     match model.opens_at {
-        Some(at) => plain(ui, &format!("{parent} · opens at {at}"), theme::INK),
+        Some(at) => plain(ui, &format!("{parent} · opens at {at}"), theme::TOKENS.color.ink),
         // Not a fault, and not red: a build you have only just started is allowed to be half an
         // answer. It is simply the thing that has to happen before anything can go in.
         None => {
-            plain(ui, parent, theme::INK);
-            plain(ui, "nowhere chosen to open it yet", theme::MUTED);
+            plain(ui, parent, theme::TOKENS.color.ink);
+            plain(ui, "nowhere chosen to open it yet", theme::TOKENS.color.muted);
         }
     }
 
@@ -429,14 +491,14 @@ fn opens(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
     } else {
         "Say where this build opens first: put the caret in the parent beside this page."
     };
-    if put_in.show_at(ui, pos2(at.left() + PAD, at.top() + 2.0)).on_hover_text(tip).clicked() {
+    if put_in.show_at(ui, pos2(at.left() + BODY, at.top() + 2.0)).on_hover_text(tip).clicked() {
         action = Some(Action::PutIn);
     }
     if let Some(place) = moving {
         let says = format!("Open it at {place}");
         let move_to = Button { small: true, ..Button::label(&says, Material::Ghost) };
         let tip = "Open the parent here instead, for whatever goes in next. What the table already makes does not move.";
-        if move_to.show_at(ui, pos2(at.left() + PAD + width + 8.0, at.top() + 2.0)).on_hover_text(tip).clicked() {
+        if move_to.show_at(ui, pos2(at.left() + BODY + width + 8.0, at.top() + 2.0)).on_hover_text(tip).clicked() {
             action = Some(Action::OpenAt(place.to_string()));
         }
     }
@@ -456,17 +518,17 @@ fn chosen(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
     // A REFUSAL IS NOT A CHILD WITH FAULTS. There is no length, no ring and no order: the method
     // read what it was given and would not plan it, so its reason is the whole of the section.
     if !chosen.refused.is_empty() {
-        plain(ui, &chosen.name, theme::INK);
+        plain(ui, &chosen.name, theme::TOKENS.color.ink);
         for why in &chosen.refused {
-            plain(ui, why, theme::DANGER_TEXT);
+            plain(ui, why, theme::TOKENS.color.danger_text);
         }
         side_panel::rule(ui);
         return None;
     }
     let says = if chosen.checked { "rebuilt from what you would order" } else { "not everything about it could be checked" };
-    let ink = if chosen.checked { theme::MUTED } else { theme::DANGER_TEXT };
+    let ink = if chosen.checked { theme::TOKENS.color.muted } else { theme::TOKENS.color.danger_text };
     let bp = chosen.bp.map(|bp| format!(" · {bp} bp")).unwrap_or_default();
-    plain(ui, &format!("{}{bp}", chosen.name), theme::INK);
+    plain(ui, &format!("{}{bp}", chosen.name), theme::TOKENS.color.ink);
     plain(ui, says, ink);
     // ONCE IT HAS BEEN WRITTEN DOWN there are two different things to look at, and the page
     // draws the one you cannot get anywhere else: how it is made. The plasmid itself is a
@@ -475,7 +537,7 @@ fn chosen(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
         let open = Button { small: true, ..Button::label("Open the plasmid", Material::Ghost) };
         let (at, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
         let tip = "Open the plasmid this was written down as";
-        if open.show_at(ui, pos2(at.left() + PAD, at.top() + 2.0)).on_hover_text(tip).clicked() {
+        if open.show_at(ui, pos2(at.left() + BODY, at.top() + 2.0)).on_hover_text(tip).clicked() {
             action = Some(Action::OpenMade(chosen.name.clone()));
         }
     }
@@ -494,13 +556,13 @@ fn chosen(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
         // sequence under it says worse. LCR's ends are butted together by a bridging oligo that
         // is not in the product, so there is nothing of the product to print here.
         let what = if seam.bp == 0 { " · blunt, no bases shared".to_string() } else { format!(" · {} bp{tm}", seam.bp) };
-        plain(ui, &format!("{}{what}{twice}", i + 1), if doubtful { theme::DANGER_TEXT } else { theme::MUTED });
+        plain(ui, &format!("{}{what}{twice}", i + 1), if doubtful { theme::TOKENS.color.danger_text } else { theme::TOKENS.color.muted });
         if !seam.reads.is_empty() {
             mono(ui, &seam.reads);
         }
     }
     if !chosen.pieces.is_empty() {
-        plain(ui, &format!("made of {}", chosen.pieces.join(", ")), theme::MUTED);
+        plain(ui, &format!("made of {}", chosen.pieces.join(", ")), theme::TOKENS.color.muted);
     }
     side_panel::rule(ui);
     action
@@ -526,7 +588,13 @@ fn order(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
             // bulk entry takes a name and its bases to a line, and that is what goes over.
             let width = ui.available_width();
             let (at, _) = ui.allocate_exact_size(vec2(width, 26.0), Sense::hover());
-            ui.painter().text(pos2(at.left() + PAD, at.center().y), Align2::LEFT_CENTER, plural(&row.kind), theme::sans(12.0), theme::INK);
+            ui.painter().text(
+                pos2(at.left() + BODY, at.center().y),
+                Align2::LEFT_CENTER,
+                plural(&row.kind),
+                theme::sans(theme::TOKENS.text.ui),
+                theme::TOKENS.color.ink,
+            );
             let copy = Button { small: true, ..Button::label("Copy", Material::Ghost) };
             let button_w = copy.width(ui);
             if copy.show_at(ui, pos2(at.right() - PAD - button_w, at.center().y - 14.0)).on_hover_text("A name and its bases to a line").clicked() {
@@ -536,7 +604,7 @@ fn order(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
         let note = format!("{} bp", row.bp);
         side_panel::row(ui, &side_panel::RowFace { name: &format!("{}  {}", row.n, row.name), range: &note, ..Default::default() });
         if !row.note.is_empty() {
-            plain(ui, &row.note, theme::DANGER_TEXT);
+            plain(ui, &row.note, theme::TOKENS.color.danger_text);
         }
     }
     side_panel::rule(ui);
@@ -561,15 +629,15 @@ fn ordered(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
         let (at, _) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
         let hit = ui.interact(at, ui.scope_id().with(("order", &one.folder)), Sense::click());
         if hit.hovered() || open {
-            ui.painter().rect_filled(at, 0.0, theme::CELL_HOVER);
+            ui.painter().rect_filled(at, 0.0, theme::TOKENS.color.cell_hover);
         }
         let note = many(one.children, "plasmid");
         ui.painter().text(
-            pos2(at.left() + PAD, at.center().y),
+            pos2(at.left() + BODY, at.center().y),
             Align2::LEFT_CENTER,
             format!("{}  ·  {note}", one.label),
-            theme::sans(12.0),
-            theme::INK,
+            theme::sans(theme::TOKENS.text.ui),
+            theme::TOKENS.color.ink,
         );
         let verify = Button { small: true, ..Button::label("Verify", Material::Ghost) };
         let button_w = verify.width(ui);
@@ -584,7 +652,11 @@ fn ordered(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
         // somebody to re-order DNA that is already correct and already paid for.
         if one.stale {
             let whose = if one.changed.is_empty() { "A parent has".to_string() } else { format!("{} has", one.changed.join(", ")) };
-            plain(ui, &format!("{whose} changed since this was ordered. The order still says what it was built from."), theme::DANGER_TEXT);
+            plain(
+                ui,
+                &format!("{whose} changed since this was ordered. The order still says what it was built from."),
+                theme::TOKENS.color.danger_text,
+            );
         }
         if let Some(bench) = model.bench.filter(|b| b.order == one.folder) {
             at_the_bench(ui, bench);
@@ -604,7 +676,7 @@ fn ordered(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
 /// short insert.
 fn at_the_bench(ui: &mut Ui, bench: &Bench) {
     if bench.tubes.is_empty() {
-        plain(ui, "Nothing to assemble: this order has no reaction with a seam to make.", theme::MUTED);
+        plain(ui, "Nothing to assemble: this order has no reaction with a seam to make.", theme::TOKENS.color.muted);
         return;
     }
     // Said once at the top rather than against every volume it stops: the volumes below are
@@ -614,7 +686,7 @@ fn at_the_bench(ui: &mut Ui, bench: &Bench) {
             "{} of the pieces have no concentration yet. Write what each came back at into arrived.csv in the order's folder, and the volumes work themselves out.",
             bench.waiting
         );
-        plain(ui, &says, theme::MUTED);
+        plain(ui, &says, theme::TOKENS.color.muted);
     }
     for tube in &bench.tubes {
         let width = ui.available_width();
@@ -624,7 +696,13 @@ fn at_the_bench(ui: &mut Ui, bench: &Bench) {
         } else {
             format!("{}  →  {}   ·   {} at {}", tube.name, tube.makes, tube.step, tube.temperature)
         };
-        ui.painter().text(pos2(at.left() + PAD, at.center().y), Align2::LEFT_CENTER, heading, theme::sans(12.0), theme::INK);
+        ui.painter().text(
+            pos2(at.left() + BODY, at.center().y),
+            Align2::LEFT_CENTER,
+            heading,
+            theme::sans(theme::TOKENS.text.ui),
+            theme::TOKENS.color.ink,
+        );
         for add in &tube.add {
             // The mass is always known; the volume waits on a measurement. Both when both are.
             let amount = add.ul.map_or_else(|| format!("{:.1} ng", add.ng), |ul| format!("{:.1} ng · {ul:.2} µl", add.ng));
@@ -633,7 +711,7 @@ fn at_the_bench(ui: &mut Ui, bench: &Bench) {
         }
     }
     if bench.more > 0 {
-        plain(ui, &format!("and {} more, in assembly.csv", bench.more), theme::MUTED);
+        plain(ui, &format!("and {} more, in assembly.csv", bench.more), theme::TOKENS.color.muted);
     }
 }
 
@@ -663,8 +741,8 @@ fn assembly(ui: &mut Ui, chosen: &Chosen) {
     let width = ui.available_width();
     let (at, _) = ui.allocate_exact_size(vec2(width, 15.0 + TRACK + 7.0), Sense::hover());
     let painter = ui.painter();
-    let bar = Rect::from_min_size(pos2(at.left() + PAD, at.top() + 15.0), vec2((width - 2.0 * PAD).max(40.0), TRACK));
-    painter.rect_filled(bar, egui::CornerRadius::same(3), theme::alpha(theme::MUTED, 0.14));
+    let bar = Rect::from_min_size(pos2(at.left() + BODY, at.top() + 15.0), vec2((width - BODY - PAD).max(40.0), TRACK));
+    painter.rect_filled(bar, egui::CornerRadius::from(theme::TOKENS.radius.tag), theme::alpha(theme::TOKENS.color.muted, 0.14));
     // Base 1 is the bar's left edge and the child's origin. A span is drawn from the start of its
     // first base to the end of its last, so a one-base span has width and not none.
     let per_base = bar.width() / len;
@@ -675,7 +753,11 @@ fn assembly(ui: &mut Ui, chosen: &Chosen) {
         for (from, to) in runs(from, to) {
             let right = (x(to) + per_base).min(bar.right());
             let left = x(from).min(right - least.min(right - bar.left()));
-            painter.rect_filled(Rect::from_min_max(pos2(left, bar.top()), pos2(right, bar.bottom())), egui::CornerRadius::same(2), color);
+            painter.rect_filled(
+                Rect::from_min_max(pos2(left, bar.top()), pos2(right, bar.bottom())),
+                egui::CornerRadius::from(theme::TOKENS.radius.bar),
+                color,
+            );
         }
     };
 
@@ -690,7 +772,7 @@ fn assembly(ui: &mut Ui, chosen: &Chosen) {
     let mut labels = Vec::new();
     for seam in &chosen.seams {
         let doubtful = seam.unambiguous == Some(false);
-        let ink = if doubtful { theme::DANGER_TEXT } else { theme::INK };
+        let ink = if doubtful { theme::TOKENS.color.danger_text } else { theme::TOKENS.color.ink };
         // A sound junction is a dark mark over the two pieces that share it. ONE THAT ANNEALS IN
         // MORE THAN ONE PLACE IS DRAWN SOLID, because at half opacity over a coloured piece red
         // and black are the same mark — and this is the only fault on the picture that an order
@@ -705,7 +787,7 @@ fn assembly(ui: &mut Ui, chosen: &Chosen) {
         let span = if seam.from <= seam.to { seam.to - seam.from + 1 } else { bp - seam.from + 1 + seam.to };
         let mid_base = (seam.from - 1 + span / 2).rem_euclid(bp.max(1)) + 1;
         let mid = x(mid_base) + per_base / 2.0;
-        let galley = painter.layout_no_wrap(format!("{tm:.1}"), theme::mono(10.0), ink);
+        let galley = painter.layout_no_wrap(format!("{tm:.1}"), theme::mono(theme::TOKENS.text.tiny), ink);
         // Held inside the bar at both ends: a junction at the origin would otherwise write its
         // temperature off the edge of the panel.
         let left = (mid - galley.size().x / 2.0).clamp(bar.left(), bar.right() - galley.size().x);
@@ -733,15 +815,15 @@ fn assembly(ui: &mut Ui, chosen: &Chosen) {
     for (i, part) in chosen.parts.iter().enumerate() {
         let width = ui.available_width();
         let (row, _) = ui.allocate_exact_size(vec2(width, 17.0), Sense::hover());
-        let swatch = Rect::from_min_size(pos2(row.left() + PAD, row.center().y - 3.5), vec2(7.0, 7.0));
-        ui.painter().rect_filled(swatch, egui::CornerRadius::same(2), crate::build_console::frag_color(i));
+        let swatch = Rect::from_min_size(pos2(row.left() + BODY, row.center().y - 3.5), vec2(7.0, 7.0));
+        ui.painter().rect_filled(swatch, egui::CornerRadius::from(theme::TOKENS.radius.bar), crate::build_console::frag_color(i));
         let says = format!("{} {} · {} bp · {}", part.piece, part.name, part.lands, part.what);
         // One line per piece, cut rather than wrapped: "amplified off X with Y and Z" is longer
         // than the panel, and a legend that reflows makes the colours stop lining up with the bar.
-        let font = theme::sans(11.5);
+        let font = theme::sans(theme::TOKENS.text.label);
         let left = swatch.right() + 7.0;
         let says = crate::session_nav::clip(ui, &says, &font, (row.right() - PAD - left).max(40.0));
-        ui.painter().text(pos2(left, row.center().y), Align2::LEFT_CENTER, says, font, theme::MUTED);
+        ui.painter().text(pos2(left, row.center().y), Align2::LEFT_CENTER, says, font, theme::TOKENS.color.muted);
     }
 }
 
@@ -766,9 +848,10 @@ fn plural(kind: &str) -> String {
 /// A line of bases, wrapped, in the sequence font.
 fn mono(ui: &mut Ui, text: &str) {
     let width = ui.available_width();
-    let galley = ui.painter().layout(text.to_string(), theme::mono(10.5), theme::INK, (width - 2.0 * PAD).max(40.0));
+    let galley =
+        ui.painter().layout(text.to_string(), theme::mono(theme::TOKENS.text.caption), theme::TOKENS.color.ink, (width - BODY - PAD).max(40.0));
     let (at, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 6.0), Sense::hover());
-    ui.painter().galley(pos2(at.left() + PAD, at.top() + 2.0), galley, theme::INK);
+    ui.painter().galley(pos2(at.left() + BODY, at.top() + 2.0), galley, theme::TOKENS.color.ink);
 }
 
 /// One list of things to open: a row each, and a press opens it beside the panel. `parents` says
@@ -781,9 +864,16 @@ fn list(ui: &mut Ui, label: &str, rows: &[Named], parents: bool) -> Option<Actio
     }
     for row in rows {
         let face = side_panel::RowFace { name: &row.name, range: &row.note, ..Default::default() };
-        // Bases written into the table are not a file: nothing to open, so nothing to press.
-        if side_panel::row(ui, &face).clicked() && !row.path.is_empty() {
-            action = Some(if parents { Action::OpenParent(row.name.clone()) } else { Action::Open(row.path.clone()) });
+        // EVERY ROW PRESSES. Bases written into the table used to be unpressable because there
+        // was no file behind them to open — but pressing an insert no longer means opening a
+        // file, it means "show me what this is", and bases in a cell are the ones with nowhere
+        // else to be read.
+        if side_panel::row(ui, &face).clicked() {
+            action = Some(match (parents, row.path.is_empty()) {
+                (true, _) => Action::OpenParent(row.name.clone()),
+                (false, true) => Action::ShowInsert(row.name.clone()),
+                (false, false) => Action::Open(row.path.clone()),
+            });
         }
     }
     side_panel::rule(ui);
@@ -793,47 +883,92 @@ fn list(ui: &mut Ui, label: &str, rows: &[Named], parents: bool) -> Option<Actio
 /// A line of the page's own prose, wrapped to the panel.
 fn plain(ui: &mut Ui, text: &str, ink: egui::Color32) {
     let width = ui.available_width();
-    let galley = ui.painter().layout(text.to_string(), theme::sans(12.0), ink, (width - 2.0 * PAD).max(40.0));
+    let galley = ui.painter().layout(text.to_string(), theme::sans(theme::TOKENS.text.ui), ink, (width - BODY - PAD).max(40.0));
     let (at, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 8.0), Sense::hover());
-    ui.painter().galley(pos2(at.left() + PAD, at.top() + 3.0), galley, ink);
+    ui.painter().galley(pos2(at.left() + BODY, at.top() + 3.0), galley, ink);
+}
+
+/// WHAT PRESSING THE ORDER BUTTON WOULD MEAN, once there has already been one.
+///
+/// Named, because "already ordered" invites the question "as what?" and the answer is in the
+/// list above. The newest order is the one it would be a second copy OF; an order whose parent
+/// has moved since is a different thing, and the button does not pretend otherwise.
+fn order_again(orders: &[Ordered]) -> String {
+    match orders.last() {
+        Some(one) if !one.stale => format!("Already ordered as {} — order again?", one.label),
+        Some(_) => "Order again".to_string(),
+        None => "Order again".to_string(),
+    }
 }
 
 /// The foot: what the job comes to, and the one button there is to press.
 fn foot(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, theme::CELL);
-    painter.hline(rect.left()..=rect.right(), rect.top(), egui::Stroke::new(1.0, theme::HAIRLINE));
+    painter.rect_filled(rect, 0.0, theme::TOKENS.color.cell);
+    painter.hline(rect.left()..=rect.right(), rect.top(), egui::Stroke::new(1.0, theme::TOKENS.color.hairline));
     let says = match (model.state, model.tally, model.frozen) {
         (State::Running, ..) => "working…".to_string(),
         (State::Freezing, ..) => "writing it down…".to_string(),
-        (State::Built, _, Some(where_)) => where_.to_string(),
+        // Its own name, not its path: "1 Dec order 5" is what the folder is called and what the
+        // Ordered list above calls it, and the path ran off behind the button anyway.
+        //
+        // AND WHETHER PRESSING AGAIN WOULD MEAN ANYTHING. An order nothing has diverged from is
+        // one a second press would simply duplicate, which is the mistake this foot exists to
+        // stop; one whose parent has moved is a real second order of a different thing.
+        // The button beside this now names the order, and it is a wide button; saying the name
+        // again here only puts the two of them on top of each other. What is left is the thing
+        // the button cannot say, which is whether a second order would be the same thing.
+        (State::Built, ..) if model.orders.last().is_some_and(|o| o.stale) => "a parent has changed since".to_string(),
+        (State::Built, ..) => "nothing has changed since".to_string(),
         (_, Some(tally), _) => format!("{} · {} to buy", many(tally.children, "child"), tally.to_buy),
         (_, None, _) => many(model.makes, "child"),
     };
-    painter.text(pos2(rect.left() + PAD, rect.center().y), Align2::LEFT_CENTER, says, theme::sans(12.0), theme::MUTED);
+    painter.text(pos2(rect.left() + PAD, rect.center().y), Align2::LEFT_CENTER, says, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
 
     // ONE BUTTON AT A TIME. Run costs nothing and is meant to be pressed again after every edit;
     // once there is something to build it gives way to the step that writes, which is named after
     // what it makes rather than after itself. A list that no longer matches its inputs offers Run
     // again, because building from it would build the wrong thing.
+    let already = order_again(model.orders);
     let (label, act, tip) = match model.state {
         State::Running => ("Working…", Action::Run, "Working out every child."),
         State::Freezing => ("Writing…", Action::Freeze, "Writing the plasmids and the order down."),
         // A METHOD THAT BUYS NOTHING LEAVES NO ORDER TO PLACE. Gateway recombines two clones you
         // already have; naming the button after an order list would promise a sheet with nothing
         // on it.
-        State::Computed | State::Built => (
+        State::Computed => (
             if model.tally.is_some_and(|t| t.to_buy == 0) { "Make plasmids" } else { "Make plasmids & order list" },
             Action::Freeze,
             "Keep every child as a plasmid of its own, with what it was built from, and write down whatever has to be bought. This is the step that is not arithmetic.",
         ),
+        // IT HAS ALREADY BEEN ORDERED. The button used to stay exactly as it was, solid and
+        // armed, while the only sign anything had happened was a badge flicking over in nine
+        // point grey and a folder path written behind the button itself — so a person who had
+        // just spent money pressed it again, and again. Max did it four times in seven minutes
+        // and has four identical orders on disk to show for it.
+        //
+        // Now it steps back: the order is named in the foot where the path used to hide, and
+        // what is left is a quiet offer to do it a second time, which is a thing you can mean
+        // but not a thing you do by accident.
+        // THE BUTTON ITSELF ASKS. A tooltip is a thing you find after you have already decided;
+        // the question belongs in the words you press.
+        State::Built if model.orders.last().is_some_and(|o| !o.stale) => (
+            already.as_str(),
+            Action::Freeze,
+            "Nothing has changed since the last order, so this would write a SECOND copy of it: the same plasmids again, and the same things to buy again.",
+        ),
+        State::Built => {
+            ("Order again", Action::Freeze, "Write another order. A parent has changed since the last one, so this would not be the same thing.")
+        }
         State::Proposed | State::Stale => ("Run", Action::Run, "Work out every child, and what to buy. Nothing is saved."),
     };
     let busy = matches!(model.state, State::Running | State::Freezing);
+    // Solid is "this is the step to take". Once it is taken, nothing here is.
+    let tone = if model.state == State::Built { Tone::Ghost } else { Tone::Solid };
     // NOTHING PLANNED IS NOTHING TO WRITE DOWN. A job whose every child the method refused would
     // otherwise offer to make plasmids and place an order, and freeze an order of nothing.
     let anything = model.tally.is_none_or(|t| t.children > t.refused);
-    let button = Button { tone: Tone::Solid, enabled: model.makes > 0 && anything && !busy, ..Button::label(label, Material::Glass) };
+    let button = Button { tone, enabled: model.makes > 0 && anything && !busy, ..Button::label(label, Material::Glass) };
     let width = button.width(ui);
     let at = pos2(rect.right() - PAD - width, rect.center().y - 17.0);
     if button.show_at(ui, at).on_hover_text(tip).clicked() { Some(act) } else { None }
@@ -843,7 +978,7 @@ fn foot(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
 mod tests {
     use egui::{Pos2, Rect, vec2};
 
-    use super::{Add, Bench, Chosen, Model, Named, OrderRow, Ordered, Part, Seam, State, Tally, Trouble, Tube, Unread, show};
+    use super::{Add, Bench, Chosen, Model, Named, OrderRow, Ordered, Part, Seam, State, Tally, Trouble, Tube, Unread, order_again, show};
 
     /// Draws a page with a line that would not read, to check it says so rather than dropping it.
     #[test]
@@ -862,6 +997,7 @@ mod tests {
             parents: &parents,
             inserts: &inserts,
             openings: &openings,
+            other: None,
             opens: None,
             opens_at: None,
             caret_at: None,
@@ -965,6 +1101,7 @@ mod tests {
             parents: &parents,
             inserts: &[],
             openings: &[],
+            other: None,
             opens: None,
             opens_at: None,
             caret_at: None,
@@ -986,6 +1123,41 @@ mod tests {
         ctx.run_ui(input, |ui| pressed = show(ui, rect, &model)).drop_without_applying_deltas();
         assert_eq!(pressed, None);
     }
+    /// THE BUTTON ASKS WHETHER YOU MEANT IT, and names what it would be a second copy of.
+    ///
+    /// Max pressed the order button four times in seven minutes and has four identical orders on
+    /// disk, because nothing about it changed once it had been pressed. The words have to carry
+    /// the question, and the question has to name the order — "already ordered" on its own
+    /// invites "as what?".
+    ///
+    /// An order whose parent has moved since is NOT the same thing, so pressing again is a real
+    /// second order and the words must not talk a person out of it.
+    #[test]
+    fn the_order_button_names_what_a_second_press_would_copy() {
+        let order = |label: &str, stale: bool| Ordered {
+            folder: format!("panel/orders/{label}"),
+            label: label.to_string(),
+            children: 3,
+            stale,
+            changed: Vec::new(),
+        };
+
+        // Nothing has moved: pressing again would simply duplicate, and it says which.
+        let settled = [order("1 Dec order 1", false)];
+        assert_eq!(order_again(&settled), "Already ordered as 1 Dec order 1 — order again?");
+
+        // The NEWEST order is the one it would copy, not the first.
+        let several = [order("1 Dec order 1", false), order("1 Dec order 2", false)];
+        assert_eq!(order_again(&several), "Already ordered as 1 Dec order 2 — order again?");
+
+        // A parent has moved since, so a second order is a different thing and is not questioned.
+        let moved = [order("1 Dec order 1", true)];
+        assert_eq!(order_again(&moved), "Order again");
+
+        // And nothing ordered yet asks nothing.
+        assert_eq!(order_again(&[]), "Order again");
+    }
+
     /// STATION 10, what you hold at the bench: one tube, what goes in it, and how much. A piece
     /// nobody has weighed yet still says what it must weigh — the sheet has to read before the
     /// tubes are opened, or it is no use for planning the day.
@@ -1019,6 +1191,7 @@ mod tests {
             parents: &[],
             inserts: &[],
             openings: &[],
+            other: None,
             opens: None,
             opens_at: None,
             caret_at: None,
@@ -1092,6 +1265,7 @@ mod tests {
             parents: &[],
             inserts: &[],
             openings: &[],
+            other: None,
             opens: None,
             opens_at: None,
             caret_at: None,

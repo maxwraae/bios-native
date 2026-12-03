@@ -79,6 +79,69 @@ fn pressing_a_child_before_run_works_that_one_out_and_stands_it_on_its_parent() 
     assert!(!app.build.planned());
 }
 
+/// A BACKBONE AMPLIFIED ACROSS A SPAN STILL WASHES WHAT IT TAKES OUT.
+///
+/// The commonest build there is — Gibson, opened at a stretch rather than between two enzymes —
+/// drew no opening at all. Only a piece CUT out of a parent reported where it had sat, and a span
+/// opening amplifies instead of cutting, so the plan held nothing to read: the window asked what
+/// was removed, was told nothing, and washed nothing. The insert's band appeared over a parent
+/// with no mark on it, which is a picture of a bar stuck onto an untouched plasmid.
+///
+/// What is removed is now read from the opening itself, which every opening has, however the
+/// method goes about it.
+#[test]
+fn a_span_opening_washes_the_stretch_it_takes_out() {
+    let (_dir, mut app) = started();
+    let session = app.session.as_ref().expect("a project");
+    session.execute("create_build", &json!({ "folder": "a span", "parent": "pUC19", "where": "1201..1509" })).unwrap();
+    session.execute("add_build_lines", &json!({ "job": "a span", "lines": [{ "insert": "inserts/gfp" }] })).unwrap();
+    app.refresh();
+
+    app.chose_child("a span", "gfp-into-pUC19");
+
+    let (leaves, bands) = app.build.drawn_on_parent();
+    assert_eq!(bands, 1, "the insert stands over the opening");
+    // 1201..1509 as a person writes it is the half-open [1200, 1509) the wash is drawn from.
+    assert_eq!(leaves, Some((1200, 1509)), "the 309 bases that leave are washed");
+}
+
+/// ONE PLAN PER PRESS, NOT ONE PER FRAME.
+///
+/// Working a child out is a melting-temperature walk, a uniqueness scan over the whole child and
+/// a rebuild to check it against: tens of milliseconds, which is nothing on a press and ruinous
+/// sixty times a second. The assembly stage draws every frame and the motion that opens it makes
+/// it draw as fast as it can, so the one it is drawing has to be the one it already has.
+///
+/// The invariant has no screen of its own, so a test is the only thing that can ask.
+#[test]
+fn the_assembly_is_worked_out_once_and_kept() {
+    let (_dir, mut app) = started();
+    let session = app.session.as_ref().expect("a project");
+    session.execute("create_build", &json!({ "folder": "held", "parent": "pUC19", "where": "1201..1509" })).unwrap();
+    session
+        .execute("add_build_lines", &json!({ "job": "held", "lines": [{ "insert": "inserts/gfp" }, { "insert": "inserts/gfp", "name": "another" }] }))
+        .unwrap();
+    app.refresh();
+    app.show_build("held");
+
+    let session = app.session.as_ref().expect("a project");
+    assert_eq!(app.build.assembly_of("gfp-into-pUC19"), None, "nothing worked out before it is asked for");
+
+    app.build.hold_assembly(session, "gfp-into-pUC19");
+    assert!(app.build.assembly_of("gfp-into-pUC19").is_some(), "worked out when asked");
+    // Asking again is free: the one in hand is of this child, so nothing is planned.
+    app.build.hold_assembly(session, "gfp-into-pUC19");
+    assert!(app.build.assembly_of("gfp-into-pUC19").is_some());
+
+    // IT IS KEYED BY THE CHILD. Drawing a different one must not draw the last one's pieces.
+    assert_eq!(app.build.assembly_of("another"), None, "the one in hand is not another child's");
+
+    // AND THROWN AWAY WHEN THE PROJECT MOVES UNDER IT. A plan of a parent that has since been
+    // edited is a picture of something that is no longer true.
+    app.build.project_changed();
+    assert_eq!(app.build.assembly_of("gfp-into-pUC19"), None, "a changed project is a stale plan");
+}
+
 /// WHAT THE LIST BESIDE THE TABLE SAYS AN INSERT IS. Bases typed into a cell are a real insert —
 /// a point mutation cannot be written any other way — and the page has to say how long they are.
 /// It counted the letters of the NAME, which is the bases themselves while they are short enough
@@ -132,4 +195,51 @@ fn pressing_a_child_whose_line_will_not_read_does_nothing() {
     app.chose_child("pUC19 builds", "nowhere");
     assert_eq!(app.build.chosen_child(), None, "a line that will not read has no child to look at");
     assert!(!app.build.planned());
+}
+
+/// THE RIGHT SIDE SHOWS WHAT WAS PRESSED LAST ON THE LEFT (Max, 2026-12-02: "im clicking through
+/// the builds and the right side does not update and show me it, that is a big mistake").
+///
+/// The parent opened in the editor, or a child chosen in another build, stayed on the right while
+/// the column moved on: pressing another build only changed the column, pressing the open one did
+/// nothing, and pressing the chosen child again while the editor stood there closed the child
+/// instead of showing it.
+#[test]
+fn the_right_side_follows_the_press_whatever_was_standing_there() {
+    let (_dir, mut app) = started();
+    let session = app.session.as_ref().expect("a project");
+    session.execute("create_build", &json!({ "folder": "other builds", "parent": "pUC19", "where": "300|301" })).unwrap();
+    app.refresh();
+    let gfp = build::Stage::Assembly { child: "gfp-into-pUC19".to_string() };
+
+    app.chose_child("pUC19 builds", "gfp-into-pUC19");
+    assert_eq!(app.build.stage, gfp);
+
+    // The parent opened in the editor (the panel's parent row), then the same child pressed
+    // again: it is shown, not closed.
+    app.build.editor_on = true;
+    app.chose_child("pUC19 builds", "gfp-into-pUC19");
+    assert!(!app.build.editor_on, "the child's assembly takes the right side back from the editor");
+    assert_eq!(app.build.chosen_child(), Some("gfp-into-pUC19"));
+    assert_eq!(app.build.stage, gfp);
+    // Pressed once more with its assembly showing, it closes, as it always did.
+    app.chose_child("pUC19 builds", "gfp-into-pUC19");
+    assert_eq!(app.build.chosen_child(), None);
+
+    // Another build, pressed with the editor up: its own page, nothing of the last one on it.
+    app.chose_child("pUC19 builds", "gfp-into-pUC19");
+    app.build.editor_on = true;
+    app.show_build("other builds");
+    assert!(!app.build.editor_on);
+    assert_eq!(app.build.stage, build::Stage::Method);
+    assert_eq!(app.build.chosen_child(), None);
+    assert_eq!(app.build.drawn_on_parent(), (None, 0), "nothing of the other build is drawn on the parent");
+
+    // And the build already open, pressed again, shows its page again.
+    app.show_build("pUC19 builds");
+    app.chose_child("pUC19 builds", "gfp-into-pUC19");
+    app.build.editor_on = true;
+    app.show_build("pUC19 builds");
+    assert!(!app.build.editor_on);
+    assert_eq!(app.build.stage, build::Stage::Method);
 }

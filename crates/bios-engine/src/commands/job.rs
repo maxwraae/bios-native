@@ -20,7 +20,7 @@ use bios_core::model::Construct;
 use bios_core::plan::kernel::Source;
 use bios_core::plan::rows::{Place, Row, Table, read_place, read_table};
 use bios_core::plan::{Insert, Method, Plan, Where, builtin_method, compile, plan};
-use bios_project::{FolderMeta, Listed};
+use bios_project::{ConstructId, FolderMeta, Listed};
 use serde_json::{Map, Value, json};
 
 use crate::{Args, CommandSpec, Effect, Failure, Kind, Param, Run, Session, fail, refs};
@@ -34,6 +34,12 @@ const ONLY: Param = Param {
     kind: Kind::Strings,
     required: false,
     description: "Plan only these rows, by the name in their `name` column. All of them by default.",
+};
+const SEQUENCES: Param = Param {
+    name: "sequences",
+    kind: Kind::Boolean,
+    required: false,
+    description: "Also give the bases of every piece, including the ones nobody buys, such as a backbone you amplify. Off by default: a job of a thousand children is megabytes of DNA, and what you order is already listed once each under `to_order`. Ask for it when you are drawing the pieces or checking a junction.",
 };
 
 pub const COMMANDS: &[CommandSpec] = &[
@@ -186,7 +192,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "plan_job",
         description: "Plan every line of a job folder: each plasmid it would make, and one order across the whole job with each distinct oligo and piece listed once, numbered. Nothing is saved. A line that a method refuses keeps its place in the answer with the refusal against it, so a job of a hundred is not sunk by one. Each child also says what it is made of: its pieces in the order they go round it, each named as the order numbers it, with where it lands on the child and how much of it does — which is not always what you order, since some methods take the ends off in the tube. Its junctions say where they land too, so what two pieces share can be read off the plasmid they make.",
-        params: &[JOB, ONLY],
+        params: &[JOB, ONLY, SEQUENCES],
         effect: Effect::Read,
         run: Run::Call(plan_job),
     },
@@ -362,9 +368,9 @@ fn reads(session: &Session, job: &Job, rows: &[Row]) -> Result<Vec<Resolved>, Fa
     let mut table = job.table.clone();
     table.headers = COLUMNS.iter().map(|c| (*c).to_string()).collect();
     table.rows = rows.to_vec();
-    let listed = session.project().list()?;
+    let held = Held::read(session)?;
     let trial = Job { folder: job.folder.clone(), method: job.method.clone(), method_from: job.method_from.clone(), table };
-    let (made, skipped) = resolve_all(&trial, &listed, session);
+    let (made, skipped) = resolve_all(&trial, &held);
     if let Some(no) = skipped.first() {
         let which = if rows.len() == 1 { String::new() } else { format!(" (line {} of {})", no.line.saturating_sub(rows[0].line) + 1, rows.len()) };
         return fail(format!("that line would not read{which}: {}", no.why));
@@ -665,6 +671,37 @@ fn job_method(session: &Session, folder: &str, table: &Table) -> Result<(Method,
 
 // ── RESOLVING ONE LINE ───────────────────────────────────────────────────────────────────────
 
+/// Every construct in the project, read once.
+///
+/// A table resolves against the same handful of parents and inserts over and over, and
+/// `Project::read` walks the whole project folder to find each one — so a three-line job cost
+/// eight walks of the folder, and the count grew with the size of the PROJECT rather than with
+/// the size of the job. Listing had already walked it once and held every construct in its hands,
+/// then threw them away. This keeps them.
+///
+/// Held by value because a job plans against constructs it is not editing: nothing here is ever
+/// written, and a stale copy is impossible because the whole thing is read at the top of one
+/// command and dropped at the end of it.
+struct Held {
+    listed: Vec<Listed>,
+    read: Vec<(ConstructId, Construct)>,
+}
+
+impl Held {
+    fn read(session: &Session) -> Result<Held, bios_project::Error> {
+        let all = session.project().list_with_constructs()?;
+        let listed = all.iter().map(|(l, _)| l.clone()).collect();
+        let read = all.into_iter().map(|(l, c)| (l.id, c)).collect();
+        Ok(Held { listed, read })
+    }
+
+    /// What a construct the listing found holds. A linear scan, because the walk it replaces
+    /// costs a syscall per file and this costs a pointer comparison per construct.
+    fn get(&self, id: &ConstructId) -> Option<&Construct> {
+        self.read.iter().find(|(held, _)| held == id).map(|(_, c)| c)
+    }
+}
+
 /// One line of the table, worked out against the project — or the reason it could not be.
 struct Resolved {
     line: usize,
@@ -691,7 +728,7 @@ struct Skipped {
 /// parent — each parent can fail on its own. A parent that has not got the feature the line names
 /// drops out WITH ITS REASON and leaves the rest of the line standing; losing the other nine
 /// hundred because of it would be the wrong answer at any scale.
-fn resolve(job: &Job, row: &Row, listed: &[Listed], session: &Session) -> (Vec<Resolved>, Vec<Skipped>) {
+fn resolve(job: &Job, row: &Row, held: &Held) -> (Vec<Resolved>, Vec<Skipped>) {
     let name = job.table.cell(row, "name").unwrap_or("").to_string();
     let fail_row = |why: String| (Vec::new(), vec![Skipped { line: row.line, name: name.clone(), why }]);
 
@@ -705,7 +742,7 @@ fn resolve(job: &Job, row: &Row, listed: &[Listed], session: &Session) -> (Vec<R
         Err(e) => return fail_row(e.message),
     };
 
-    let parents = within(&job.folder, parent_cell).iter().map(|c| match_listed(c, listed)).find(|found| !found.is_empty()).unwrap_or_default();
+    let parents = within(&job.folder, parent_cell).iter().map(|c| match_listed(c, &held.listed)).find(|found| !found.is_empty()).unwrap_or_default();
     if parents.is_empty() {
         return fail_row(format!("no parent matches {parent_cell:?}"));
     }
@@ -716,7 +753,7 @@ fn resolve(job: &Job, row: &Row, listed: &[Listed], session: &Session) -> (Vec<R
             parents.len()
         ));
     }
-    let sets = match insert_sets(&job.folder, insert_cell, listed, session) {
+    let sets = match insert_sets(&job.folder, insert_cell, held) {
         Ok(sets) => sets,
         Err(why) => return fail_row(why),
     };
@@ -732,12 +769,10 @@ fn resolve(job: &Job, row: &Row, listed: &[Listed], session: &Session) -> (Vec<R
 
     let (mut made, mut skipped) = (Vec::new(), Vec::new());
     for parent in parents {
-        let construct = match session.project().read(&parent.id) {
-            Ok(loaded) => loaded.construct,
-            Err(e) => {
-                skipped.push(Skipped { line: row.line, name: child_name(&name, &parent, insert_cell), why: e.to_string() });
-                continue;
-            }
+        let Some(construct) = held.get(&parent.id).cloned() else {
+            let why = format!("\"{}\" is in the project's listing but could not be read", parent.name);
+            skipped.push(Skipped { line: row.line, name: child_name(&name, &parent, insert_cell), why });
+            continue;
         };
         // THE PLACE IS THE PARENT'S, NOT THE INSERT'S, so it is read once per parent however many
         // things the line puts there.
@@ -791,7 +826,7 @@ fn within(folder: &str, cell: &str) -> Vec<String> {
 /// ONLY ONE PART MAY BE A PATTERN. Two lists in one cell could mean the cross product or a zip of
 /// the two, which are different numbers of children, and a table about to be spent from may not
 /// mean two things at once.
-fn insert_sets(folder: &str, cell: &str, listed: &[Listed], session: &Session) -> Result<Vec<(String, Vec<Insert>)>, String> {
+fn insert_sets(folder: &str, cell: &str, held: &Held) -> Result<Vec<(String, Vec<Insert>)>, String> {
     let parts: Vec<&str> = cell.split('+').map(str::trim).filter(|p| !p.is_empty()).collect();
     if parts.is_empty() {
         return Err("the insert cell is empty".to_string());
@@ -801,9 +836,9 @@ fn insert_sets(folder: &str, cell: &str, listed: &[Listed], session: &Session) -
         return Err(format!("{cell:?} names {} lists of inserts, and a line fans out over one. Give each list a line of its own.", stars.len()));
     }
     let Some(star) = stars.first().copied() else {
-        return read_within(folder, cell, listed, session).map(|set| vec![(cell.to_string(), set)]);
+        return read_within(folder, cell, held).map(|set| vec![(cell.to_string(), set)]);
     };
-    let found = within(folder, parts[star]).iter().map(|c| match_listed(c, listed)).find(|m| !m.is_empty()).unwrap_or_default();
+    let found = within(folder, parts[star]).iter().map(|c| match_listed(c, &held.listed)).find(|m| !m.is_empty()).unwrap_or_default();
     if found.is_empty() {
         return Err(format!("no insert matches {:?}", parts[star]));
     }
@@ -815,7 +850,7 @@ fn insert_sets(folder: &str, cell: &str, listed: &[Listed], session: &Session) -
         // after a FILE rather than after what went into it.
         named[star] = refs::label(&one.path);
         let said = named.join("+");
-        let set = read_within(folder, &said, listed, session)?;
+        let set = read_within(folder, &said, held)?;
         out.push((said, set));
     }
     Ok(out)
@@ -823,8 +858,8 @@ fn insert_sets(folder: &str, cell: &str, listed: &[Listed], session: &Session) -
 
 /// An insert cell read the way a person wrote it: against the job's own folder first, the project
 /// root second, exactly as a parent cell is found.
-fn read_within(folder: &str, cell: &str, listed: &[Listed], session: &Session) -> Result<Vec<Insert>, String> {
-    within(folder, cell).iter().map(|c| read_inserts(c, listed, session)).find(|r| r.is_ok()).unwrap_or_else(|| read_inserts(cell, listed, session))
+fn read_within(folder: &str, cell: &str, held: &Held) -> Result<Vec<Insert>, String> {
+    within(folder, cell).iter().map(|c| read_inserts(c, held)).find(|r| r.is_ok()).unwrap_or_else(|| read_inserts(cell, held))
 }
 
 /// A plain name, or a folder and a star for every construct in it. Parents and inserts are found
@@ -845,7 +880,7 @@ fn match_listed(cell: &str, listed: &[Listed]) -> Vec<Listed> {
 }
 
 /// An insert cell is a construct's name, or bases written out, or several of either joined by +.
-fn read_inserts(cell: &str, listed: &[Listed], session: &Session) -> Result<Vec<Insert>, String> {
+fn read_inserts(cell: &str, held: &Held) -> Result<Vec<Insert>, String> {
     let mut out = Vec::new();
     for part in cell.split('+').map(str::trim).filter(|p| !p.is_empty()) {
         let dna = part.bytes().all(|b| b"ACGTUacgtu".contains(&b));
@@ -855,10 +890,10 @@ fn read_inserts(cell: &str, listed: &[Listed], session: &Session) -> Result<Vec<
             out.push(written_out(part));
             continue;
         }
-        match refs::plasmid(listed, part) {
+        match refs::plasmid(&held.listed, part) {
             Ok(row) => {
-                let construct = session.project().read(&row.id).map_err(|e| e.to_string())?.construct;
-                out.push(Insert { name: row.name.clone(), bases: construct.sequence });
+                let construct = held.get(&row.id).ok_or_else(|| format!("\"{}\" is in the project's listing but could not be read", row.name))?;
+                out.push(Insert { name: row.name.clone(), bases: construct.sequence.clone() });
             }
             // A SHORT RUN OF BASES IS STILL DNA. One base to three is a point change or a codon —
             // the commonest change anybody makes — and a table could not say one at all: "A" was
@@ -920,8 +955,8 @@ fn list_jobs(session: &Session, _: &Args) -> Result<Value, Failure> {
 fn read_job(session: &Session, args: &Args) -> Result<Value, Failure> {
     let given = args.str("job")?;
     let job = open_job(session, &given)?;
-    let listed = session.project().list()?;
-    let (made, skipped) = resolve_all(&job, &listed, session);
+    let held = Held::read(session)?;
+    let (made, skipped) = resolve_all(&job, &held);
     let folder = folder_arg(&given);
 
     Ok(json!({
@@ -939,10 +974,17 @@ fn read_job(session: &Session, args: &Args) -> Result<Value, Failure> {
             "name": r.name,
             "parent": r.parent.name,
             "where": r.said,
-            "inserts": r.inserts.iter().map(|i| json!({ "name": i.name, "length": i.bases.len() })).collect::<Vec<_>>(),
+            // BASES FOR AN INSERT NOBODY CAN LOOK UP. A cell naming a plasmid can be read from
+            // the project, and a thousand rows naming the same 5 kb plasmid need not carry it a
+            // thousand times. A cell holding the bases themselves — a point change, a tag, a
+            // payload — is the only copy there is, and it is short by nature.
+            "inserts": r.inserts.iter().map(|i| {
+                let written = !listed_named(&held.listed, &i.name);
+                json!({ "name": i.name, "length": i.bases.len(), "bases": if written { json!(i.bases) } else { Value::Null } })
+            }).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "skipped": skipped.iter().map(|s| json!({ "line": s.line, "name": s.name, "why": s.why })).collect::<Vec<_>>(),
-        "frozen": frozen_orders(session, &job, &listed)?,
+        "frozen": frozen_orders(session, &job, &held.listed)?,
     }))
 }
 
@@ -1010,9 +1052,48 @@ fn read_order(session: &Session, args: &Args) -> Result<Value, Failure> {
         }));
     }
     let waiting = pieces.iter().filter(|(.., at)| at.is_none()).count();
+    // WHAT THIS ORDER MADE, AND WHAT EACH ONE WAS MADE FROM — "to make this, use these", which
+    // is the question somebody has in front of a finished order and which until now meant
+    // joining two sheets by hand. Read off what was written down, never re-planned: these
+    // plasmids exist, and what the table would make TODAY is a different question.
+    let made: Vec<Value> = session
+        .project()
+        .folder_meta(&order)
+        .ok()
+        .flatten()
+        .and_then(|meta| meta.data.get("children").and_then(Value::as_array).cloned())
+        .unwrap_or_default()
+        .iter()
+        .map(|child| {
+            let name = child["name"].as_str().unwrap_or_default();
+            let from: Vec<&Value> = assembly
+                .rows
+                .iter()
+                .filter(|row| assembly.cell(row, "makes") == Some(name))
+                .filter_map(|row| assembly.cell(row, "pieces"))
+                .map(|_| child)
+                .collect();
+            let pieces: Vec<String> = assembly
+                .rows
+                .iter()
+                .filter(|row| assembly.cell(row, "makes") == Some(name))
+                .flat_map(|row| assembly.cell(row, "pieces").unwrap_or_default().split('+').map(|n| n.trim().to_string()))
+                .filter(|n| !n.is_empty())
+                .collect();
+            json!({
+                "child": name,
+                "parent": child["parent"],
+                "length": child["length"],
+                "plasmid": format!("{order}/plasmids/{name}"),
+                "pieces": pieces,
+                "reactions": from.len(),
+            })
+        })
+        .collect();
     Ok(json!({
         "job": job.folder,
         "order": order,
+        "made": made,
         "pmol_each": pmol_each,
         "reactions": reactions,
         "pieces_not_measured": waiting,
@@ -1126,11 +1207,11 @@ fn method_for<'a>(row: &Resolved, methods: &'a HashMap<String, Method>, job: &'a
     row.method.as_deref().and_then(|name| methods.get(name)).unwrap_or(&job.method)
 }
 
-fn resolve_all(job: &Job, listed: &[Listed], session: &Session) -> (Vec<Resolved>, Vec<Skipped>) {
+fn resolve_all(job: &Job, held: &Held) -> (Vec<Resolved>, Vec<Skipped>) {
     let mut made = Vec::new();
     let mut skipped = Vec::new();
     for row in &job.table.rows {
-        let (rows, missed) = resolve(job, row, listed, session);
+        let (rows, missed) = resolve(job, row, held);
         made.extend(rows);
         skipped.extend(missed);
     }
@@ -1139,9 +1220,10 @@ fn resolve_all(job: &Job, listed: &[Listed], session: &Session) -> (Vec<Resolved
 
 fn plan_job(session: &Session, args: &Args) -> Result<Value, Failure> {
     let job = open_job(session, &args.str("job")?)?;
-    let listed = session.project().list()?;
-    let (made, skipped) = resolve_all(&job, &listed, session);
+    let held = Held::read(session)?;
+    let (made, skipped) = resolve_all(&job, &held);
     let only = args.strings("only");
+    let sequences = args.opt_bool("sequences")?.unwrap_or(false);
 
     let methods = methods_named(&job, &made)?;
 
@@ -1151,7 +1233,11 @@ fn plan_job(session: &Session, args: &Args) -> Result<Value, Failure> {
         if !only.is_empty() && !only.iter().any(|n| n == &row.name) {
             continue;
         }
-        let parent = session.project().read(&row.parent.id)?.construct;
+        // The listing already read it; reading it again would walk the whole project to find a
+        // construct that is in hand.
+        let Some(parent) = held.get(&row.parent.id).cloned() else {
+            return fail(format!("\"{}\" is in the project's listing but could not be read", row.parent.name));
+        };
         let method = method_for(row, &methods, &job);
         let out = plan(&parent, &row.at, &row.inserts, method);
         pieces_per_child.push((row.name.clone(), buyable(&out)));
@@ -1167,7 +1253,7 @@ fn plan_job(session: &Session, args: &Args) -> Result<Value, Failure> {
     // The pieces are named here and not inside a child, because a piece two children share is one
     // piece with one name: the children are reported after the order they will be bought under.
     let labels = Labels::across(&order, plans.iter().copied());
-    let children: Vec<Value> = planned.iter().map(|(row, out)| child_row(row, out, &labels)).collect();
+    let children: Vec<Value> = planned.iter().map(|(row, out)| child_row(row, out, &labels, sequences)).collect();
 
     Ok(json!({
         "job": job.folder,
@@ -1176,7 +1262,8 @@ fn plan_job(session: &Session, args: &Args) -> Result<Value, Failure> {
         "skipped": skipped.iter().map(|s| json!({ "line": s.line, "name": s.name, "why": s.why })).collect::<Vec<_>>(),
         "to_order": order.pieces.iter().map(|p| {
             let (kind, what, notes) = order_row(p, &things);
-            json!({ "n": p.n, "name": p.name, "kind": kind, "what": what, "length": p.length, "sequence": p.order, "notes": notes })
+            let (left, right) = order_arms(p, &things);
+            json!({ "n": p.n, "name": p.name, "kind": kind, "what": what, "length": p.length, "sequence": p.order, "notes": notes, "left": left, "right": right })
         }).collect::<Vec<_>>(),
         "recipes": order.recipes.iter().map(|(name, ns)| json!({ "child": name, "pieces": ns })).collect::<Vec<_>>(),
         "tsv": order_tsv(&order.pieces),
@@ -1198,6 +1285,13 @@ struct Thing {
     what: String,
     /// What the method had to say about this row in particular.
     notes: Vec<String>,
+    /// THE BASES AT EACH END THAT ARE A COPY OF ITS NEIGHBOUR — the overlaps, which are what
+    /// make the thing join once it arrives. Both empty for an oligo, and for a piece joined by
+    /// some means other than shared ends. They are inside `sequence` as well; having them in
+    /// columns of their own is what lets a person check a design in a spreadsheet instead of by
+    /// counting letters.
+    left: String,
+    right: String,
 }
 
 /// What each thing to buy is, by the bases on it.
@@ -1210,14 +1304,22 @@ fn things(plans: &[&Plan]) -> Vec<(String, Thing)> {
     let mut out: Vec<(String, Thing)> = Vec::new();
     for plan in plans {
         for oligo in &plan.oligos {
-            add_thing(&mut out, &oligo.primer.sequence, Thing { kind: "oligo", what: oligo.what.clone(), notes: Vec::new() });
+            let thing = Thing { kind: "oligo", what: oligo.what.clone(), notes: Vec::new(), left: String::new(), right: String::new() };
+            add_thing(&mut out, &oligo.primer.sequence, thing);
         }
         for piece in plan.to_order() {
             let what = match &piece.source {
                 Source::Order { what, .. } => what.clone(),
                 _ => "piece".to_string(),
             };
-            add_thing(&mut out, &piece.strand(), Thing { kind: "fragment", what, notes: piece.notes.clone() });
+            let thing = Thing {
+                kind: "fragment",
+                what,
+                notes: piece.notes.clone(),
+                left: piece.left.carry_bases.clone(),
+                right: piece.right.carry_bases.clone(),
+            };
+            add_thing(&mut out, &piece.strand(), thing);
         }
     }
     out
@@ -1254,6 +1356,74 @@ fn from_parent(piece: &bios_core::plan::kernel::Piece, out: &Plan) -> Option<(St
     }
 }
 
+/// WHAT THE OPENING DOES TO THE PARENT: the stretches that stay, and the stretches that go.
+///
+/// Worked out from the pieces the plan actually made, never from the `where` cell. The cell says
+/// what was asked for; the METHOD decides the geometry, and the two are not the same thing —
+/// Gibson picks which of an enzyme pair's two arcs leaves by the order of their recognition
+/// sites, and insets both ends so the sites survive. Arithmetic on the cell would describe an
+/// opening nobody made.
+///
+/// So: every piece that came off this parent says where it sat (`from_parent`), those stretches
+/// are what the build KEEPS, and what it REMOVES is the rest of the molecule. True for a cut,
+/// true for an amplification, and true for a method nobody has written yet.
+///
+/// Empty `removes` is a real answer and not a failure: a backbone amplified outward from a point
+/// loses nothing, and washing nothing is exactly right for it.
+fn opening_of(out: &Plan, parent: &str, length: i64, circular: bool) -> Opening {
+    let mut keeps: Spans =
+        out.pieces.iter().filter_map(|piece| from_parent(piece, out)).filter(|(of, ..)| of == parent).map(|(_, from, to)| (from, to)).collect();
+    if length <= 0 || keeps.is_empty() {
+        return Opening { keeps, removes: Vec::new() };
+    }
+    keeps.sort_by_key(|(from, _)| *from);
+    let mut removes = Vec::new();
+    // The gap between each kept stretch and the next. On a circle the last one's "next" is the
+    // first, so the walk closes; on a line it does not, and the head before the first base kept
+    // and the tail after the last are their own removals rather than one span running backwards
+    // through an origin a linear molecule has not got.
+    let last = keeps.len() - 1;
+    for (i, (_, to)) in keeps.iter().enumerate() {
+        if i == last && !circular {
+            continue;
+        }
+        let (next_from, _) = keeps[(i + 1) % keeps.len()];
+        // Two pieces that abut have nothing between them.
+        if (to + 1).rem_euclid(length) != next_from.rem_euclid(length) {
+            removes.push(((to + 1).rem_euclid(length), (next_from - 1).rem_euclid(length)));
+        }
+    }
+    if let (false, Some((first, _)), Some((_, end))) = (circular, keeps.first(), keeps.last()) {
+        if *first > 0 {
+            removes.insert(0, (0, first - 1));
+        }
+        if *end < length - 1 {
+            removes.push((end + 1, length - 1));
+        }
+    }
+    Opening { keeps, removes }
+}
+
+/// Stretches of a molecule, 0-based inclusive, `from > to` running through the origin.
+type Spans = Vec<(i64, i64)>;
+
+/// What an opening leaves standing, and what it takes out.
+struct Opening {
+    keeps: Spans,
+    removes: Spans,
+}
+
+/// Whether the project holds a construct of this name, which is what decides if an insert can be
+/// looked up or has to carry its own bases.
+fn listed_named(listed: &[Listed], name: &str) -> bool {
+    listed.iter().any(|l| l.name == name)
+}
+
+/// How long a stretch is, 0-based inclusive and wrapping, on a molecule of `length`.
+fn span_bp(from: i64, to: i64, length: i64) -> i64 {
+    if from <= to { to - from + 1 } else { length - from + to + 1 }
+}
+
 /// One row of the order sheet, as JSON and as CSV read it.
 fn order_row(p: &bios_core::build::OrderPiece, things: &[(String, Thing)]) -> (&'static str, String, String) {
     match things.iter().find(|(k, _)| *k == p.order) {
@@ -1262,11 +1432,21 @@ fn order_row(p: &bios_core::build::OrderPiece, things: &[(String, Thing)]) -> (&
     }
 }
 
-fn child_row(row: &Resolved, out: &Plan, labels: &Labels) -> Value {
+/// The overlaps a thing to buy carries at each end, by its bases.
+fn order_arms(p: &bios_core::build::OrderPiece, things: &[(String, Thing)]) -> (String, String) {
+    match things.iter().find(|(k, _)| *k == p.order) {
+        Some((_, t)) => (t.left.clone(), t.right.clone()),
+        None => (String::new(), String::new()),
+    }
+}
+
+fn child_row(row: &Resolved, out: &Plan, labels: &Labels, sequences: bool) -> Value {
     // Everything a junction or a piece is placed against. A plan that was refused has no child,
     // and nothing can be placed on a molecule that does not exist.
     let len = out.child.as_ref().map_or(0, |c| c.sequence.len() as i64);
     let place = |x: i64| if len > 0 { x.rem_euclid(len) + 1 } else { 0 };
+    let parent_len = row.parent.length as i64;
+    let opening = opening_of(out, &row.parent.name, parent_len, row.parent.circular);
     json!({
         "line": row.line,
         "name": row.name,
@@ -1276,7 +1456,23 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels) -> Value {
         "method": out.method,
         "planned": out.planned(),
         "length": out.child.as_ref().map(|c| c.sequence.len()),
-        "oligos": out.oligos.len(),
+        "oligo_count": out.oligos.len(),
+        // WHERE EACH PRIMER SITS ON WHAT IT PRIMES, which the plan has known all along and never
+        // said. Without it a drawing has to go looking for the primer in the sequence, which is
+        // an answer to a different question: where does this oligo anneal, rather than where did
+        // the method put it.
+        "oligos": out.oligos.iter().map(|o| json!({
+            "name": o.name,
+            "what": o.what,
+            "sequence": o.primer.sequence,
+            "length": o.primer.length,
+            "anneals": o.primer.anneal,
+            "from": o.primer.start as i64 + 1,
+            "to": o.primer.end as i64 + 1,
+            "forward": o.primer.forward,
+            "tm": o.primer.tm,
+            "gc": o.primer.gc,
+        })).collect::<Vec<_>>(),
         "pieces": out.to_order().len(),
         // Everything that could be checked about this child passed. NOT `rebuilt_matches`:
         // rejoining the ordered strings is unreachable by construction for a method whose tails an
@@ -1297,6 +1493,25 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels) -> Value {
         // temperature it melts at, and whether those bases land anywhere else — an overlap that
         // anneals twice assembles the pieces in the wrong order, and nothing on the order form
         // would show it.
+        // THE TUBES THIS IS MADE IN, and the one number the bench needs from each: the
+        // temperature every seam in it was solved to. Gibson settles on a single temperature for
+        // the whole reaction, works it out, and until now dropped it on the floor here — it
+        // reached a sheet only after the job had been frozen.
+        "reactions": out.reactions.iter().map(|r| json!({
+            "step": r.step,
+            "pieces": r.pieces.iter().filter_map(|i| out.pieces.get(*i)).map(|p| labels.label_of(p)).collect::<Vec<_>>(),
+            "one_temperature": r.one_temperature.map(|t| json!({ "asked_for": t.asked_for, "settled_at": t.settled_at })),
+            "enzymes": r.enzymes,
+            "kinase": r.kinase,
+        })).collect::<Vec<_>>(),
+        // WHAT THE OPENING DID TO THE PARENT'S OWN ANNOTATION. Worked out every time a child is
+        // planned and, until now, thrown away — so "this opening destroys the CMV promoter" was
+        // known and never said. Said once per child, where a person can still act on it.
+        "delta": out.child.as_ref().map(|child| json!({
+            "removed": child.delta.removed.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+            "truncated": child.delta.truncated.iter().map(|t| json!({ "name": t.after.name, "lost": t.lost_bases })).collect::<Vec<_>>(),
+            "added": child.delta.added.iter().map(|f| f.name.clone()).collect::<Vec<_>>(),
+        })),
         "seams": out.reactions.iter().flat_map(|r| &r.seams).map(|seam| json!({
             "reads": seam.reads,
             "bp": seam.reads.len(),
@@ -1319,16 +1534,64 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels) -> Value {
         // `length` is what you ORDER and `lands` is what arrives on the child. They differ wherever
         // the method takes something off in the tube — a Golden Gate part is ordered with its sites
         // on and lands without them — and a drawing that showed the ordered length would not close.
-        "assembly": out.pieces.iter().zip(&out.places).map(|(piece, (from, to))| json!({
+        "assembly": out.pieces.iter().zip(&out.places).enumerate().map(|(i, (piece, (from, to)))| json!({
             "piece": labels.label_of(piece),
             "name": piece.name,
             "length": piece.length(),
             "lands": if from <= to { to - from + 1 } else { len - from + to + 1 },
             "what": source_says(piece, out),
             "bought": piece.bought(),
+            // WHAT KIND OF THING IT IS, said rather than inferred from where it sits. The ring
+            // starts at the piece holding the parent's origin, so every reader so far has found
+            // the backbone by taking the first one — a convention that is true until a method
+            // orders its ring differently, and then quietly wrong rather than loudly broken.
+            "kind": if i == 0 { "parent" } else if piece.bought() { "bought" } else { "made" },
+            // What this piece in particular wants looking at. They reach the order sheet for
+            // things that are bought; a piece nobody buys had nowhere to say anything.
+            "notes": piece.notes,
             "from": place(*from),
             "to": place(*to),
+            // THE BASES, when they were asked for. What you buy is already under `to_order`, once
+            // each; this is for the pieces nobody buys — an amplified backbone, a fragment cut
+            // out of something you have — which a drawing of the assembly cannot do without.
+            "bases": if sequences { json!(piece.strand()) } else { Value::Null },
+            // How much of each end is a copy of its neighbour. The overlap is what makes the
+            // pieces join, so it is the one measurement a reader checks before believing one.
+            "left_arm": piece.left.carry_bases.len(),
+            "right_arm": piece.right.carry_bases.len(),
         })).collect::<Vec<_>>(),
+        // THE OPENING, WHICH IS THE QUESTION A PERSON ASKS FIRST: where does my plasmid open,
+        // and what am I replacing? `said` is the cell as they wrote it; `keeps` and `removes` are
+        // what the method actually did with it, which is not always the same shape.
+        //
+        // `keeps` is a superset of what the old `keeps` field below reports: that one is only
+        // ever about cutting, so a backbone amplified outward from a span said nothing at all and
+        // the window could not draw the opening. Both are 1-based inclusive, `from > to` running
+        // through the origin.
+        "opening": {
+            "said": row.said,
+            // The same four words the `where` parameter is described in, so an agent reading an
+            // answer and an agent writing a cell are speaking one language. A `feature:` cell
+            // resolves to a stretch and says so, and `said` still shows what was written.
+            "kind": match &row.at {
+                Where::Enzymes { .. } => "enzymes",
+                Where::Span { .. } => "span",
+                Where::After(_) => "point",
+                Where::Whole => "whole",
+            },
+            "enzymes": match &row.at {
+                Where::Enzymes { names, .. } => names.to_vec(),
+                _ => Vec::new(),
+            },
+            "on": row.parent.name,
+            "parent_length": parent_len,
+            "keeps": opening.keeps.iter().map(|(from, to)| json!({
+                "from": from + 1, "to": to + 1, "bp": span_bp(*from, *to, parent_len),
+            })).collect::<Vec<_>>(),
+            "removes": opening.removes.iter().map(|(from, to)| json!({
+                "from": from + 1, "to": to + 1, "bp": span_bp(*from, *to, parent_len),
+            })).collect::<Vec<_>>(),
+        },
         // WHERE THE PARENT'S OWN PIECE SITS ON THE PARENT, which is what lets the insert be drawn
         // standing over the opening it goes into. Distinct from `keeps`, which is only ever about
         // cutting: a backbone amplified outward from a point cuts nothing and must wash nothing,
@@ -1363,8 +1626,8 @@ const ORDERS: &str = "orders";
 
 fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
     let job = open_job(session, &args.str("job")?)?;
-    let listed = session.project().list()?;
-    let (made, skipped) = resolve_all(&job, &listed, session);
+    let held = Held::read(session)?;
+    let (made, skipped) = resolve_all(&job, &held);
     let only = args.strings("only");
     // THE SAME METHOD PER ROW AS `plan_job` USES. Freezing is where a wrong method stops being a
     // wrong answer on screen and becomes a wrong plasmid written to disk under the right name.
@@ -1375,7 +1638,11 @@ fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
         if !only.is_empty() && !only.iter().any(|n| n == &row.name) {
             continue;
         }
-        let parent = session.project().read(&row.parent.id)?.construct;
+        // The listing already read it; reading it again would walk the whole project to find a
+        // construct that is in hand.
+        let Some(parent) = held.get(&row.parent.id).cloned() else {
+            return fail(format!("\"{}\" is in the project's listing but could not be read", row.parent.name));
+        };
         let out = plan(&parent, &row.at, &row.inserts, method_for(row, &methods, &job));
         if out.planned() {
             planned.push((row, out, parent));

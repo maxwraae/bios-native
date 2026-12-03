@@ -18,6 +18,7 @@ use bios_layout::overview::chords::{Pt as ChordPt, arrow_head_points as arrow, c
 use bios_layout::overview::display::{FileFeature, MapFeature, display_features, display_primers};
 use bios_layout::overview::flywheel::{self, Flywheel, SpinPhase, Tone};
 use bios_layout::overview::hit::{MapHit, gap_of, line_feature_at, line_gap_at, ring_feature_at, ring_gap_at};
+use bios_layout::overview::labels::flag_width;
 use bios_layout::overview::line_map::{LineBar, LineCut, LineMap, LinePrimer, NUMBER_DROP, layout_line};
 use bios_layout::overview::morph_map::{MorphMap, along_path, layout_morph};
 use bios_layout::overview::navigate::{self, ZoomTarget};
@@ -25,7 +26,7 @@ use bios_layout::overview::projection::{
     LINE_MARGIN, Point, RingGeom, TAU, line_window, line_x, point_to_frac_line, point_to_frac_ring, ring_point, straightness,
 };
 use bios_layout::overview::ring_map::{Anchor, ArcLabel, RingArc, RingCut, RingMap, RingPrimer, layout_ring};
-use bios_layout::overview::scene::{CUT_FONT, Flag, Frame, MapScene};
+use bios_layout::overview::scene::{CUT_FONT, Flag, Frame, MapScene, SCALE_FONT};
 use bios_layout::overview::selection::ring_step;
 use bios_layout::overview::viewport::{MIN_WIDTH, Piece, Projection, Viewport, pan_by, split_span};
 use egui::epaint::{QuadraticBezierShape, TextShape};
@@ -34,8 +35,6 @@ use egui::{Color32, CornerRadius, CursorIcon, FontId, Painter, Pos2, Rect, Respo
 use crate::theme;
 use crate::view_tab::Layers;
 
-/// Type size of the numbers on the coordinate scale.
-const SCALE_FONT: f32 = 10.0;
 /// How far a major and a minor tick reach from the axis.
 const TICK_MAJOR: f32 = 6.0;
 const TICK_MINOR: f32 = 3.0;
@@ -126,6 +125,19 @@ pub const BAND_RESERVE: f64 = BAND_R + BAND_STROKE as f64 + 16.0;
 const BAND_LINE_Y: f64 = 30.0;
 /// A seam's temperature is written once there is this much room beside it.
 const SEAM_ROOM: f64 = 26.0;
+/// Type size of a seam's temperature.
+const SEAM_FONT: f32 = theme::TOKENS.text.tiny;
+/// How much further out than its outer radius a seam's temperature may go to find a clear place.
+const SEAM_STEP: f64 = 16.0;
+
+/// Where one junction's temperature goes on the ring.
+struct SeamPlace {
+    frac: f64,
+    text: String,
+    /// The middle of the words and the radius they stand at. `None` where every place for them
+    /// lands on words already on the map, and the tick is drawn alone.
+    at: Option<(Pos2, f64)>,
+}
 
 /// What is drawn on top of the molecule that is not part of it: a design going in, and the stretch
 /// that is leaving.
@@ -290,6 +302,91 @@ pub fn draw_with(painter: &Painter, rect: Rect, c: &Construct, view: MapView, cu
     Drawn { tall }
 }
 
+/// What to draw of one piece standing on a shared stage.
+///
+/// The spans are 0-based inclusive on the piece's OWN bases, as everything else about a construct
+/// is; `bios_layout::overview::stage` says where the piece sits among its neighbours and this says
+/// what it looks like once it is there.
+#[derive(Clone, Copy, Default)]
+pub struct LaneDraw<'a> {
+    /// The piece's first base and one past its last, in the band's own coordinates. Either may
+    /// lie outside the band: a homology arm reaches back over its neighbour, and that is the
+    /// whole of what the drawing has to show.
+    pub x0: f32,
+    pub x1: f32,
+    /// What leaves this piece, washed out: half-open `[up, down)`, as [`Overlay::dim`] takes it.
+    pub dim: Option<(i64, i64)>,
+    /// Stretches to tint, each with its colour.
+    pub tints: &'a [(i64, i64, Color32)],
+    /// Keep the coordinate numbers under the axis. OFF above the ground tier, where they would be
+    /// written through the lane below.
+    pub ruler: bool,
+    /// Lay out from this scene rather than building one. A stage that pans or zooms rebuilds its
+    /// lanes every frame, and [`MapScene`] coalesces, ranks and assigns lanes each time it is
+    /// built, so a stage of several feature-rich pieces wants to build them once.
+    pub scene: Option<&'a MapScene>,
+}
+
+/// ONE PIECE OF DNA AS A LANE on a shared stage: `c` drawn as a line whose first base sits at
+/// `lane.x0` and whose last sits at `lane.x1`, whatever those are relative to `band` — including
+/// off either end of it.
+///
+/// This is the same line map that draws every other construct in Bios, given a frame the width
+/// the piece has earned at the stage's scale. So the piece arrives with its features, its ticks,
+/// its cut marks and its names, in register with its neighbours, and nothing here has to know
+/// what any of those are.
+pub fn draw_lane(painter: &Painter, band: Rect, c: &Construct, lane: LaneDraw<'_>) {
+    let width = lane.x1 - lane.x0;
+    if width <= 0.0 || band.height() <= 0.0 {
+        return;
+    }
+    let scene = match lane.scene {
+        Some(scene) => scene.clone(),
+        None => scene_with(c, false),
+    };
+    let measure = |text: &str, font_px: f64| f64::from(advance(painter, text, font_px as f32));
+    // THE LINE MAP IS GIVEN THE PIECE'S OWN WIDTH, plus the margin it always lays out inside. Base
+    // 0 then lands at `margin` and the last base at `w - margin`, so placing the drawing at
+    // `x0 - margin` puts every base exactly where the stage said it goes. No per-lane viewport
+    // arithmetic, and the zoom lives entirely in how wide the caller made the piece.
+    let w = f64::from(width) + 2.0 * LINE_MARGIN;
+    let h = f64::from(band.height());
+    let frame = Frame { center: 0.5, width: 1.0, axis_at_bottom: Some(h / 2.0), ..Frame::ring(w, h) };
+    let mut laid = layout_line(&scene, frame, measure);
+    // The numbers belong to the lane at the foot. Above it they would be written through the
+    // drawing below, which is a smear rather than a scale.
+    if !lane.ruler {
+        laid.ticks = Vec::new();
+    }
+    let origin = vec2(band.min.x + lane.x0 - LINE_MARGIN as f32, band.min.y);
+    let painter = painter.with_clip_rect(band);
+    Paint {
+        painter: &painter,
+        origin,
+        scene: &scene,
+        frame,
+        cursor: MapCursor::default(),
+        wires: Wires::default(),
+        overlay: Overlay { bands: &[], dim: lane.dim },
+    }
+    .map(&Laid::Line(laid));
+    // The tints go over the strand: a stretch that means something about this piece rather than
+    // something about its DNA, which is why they are the caller's colours and not the scene's.
+    for (from, to, color) in lane.tints {
+        let length = c.sequence.len() as f64;
+        if length <= 0.0 {
+            continue;
+        }
+        let at = |bp: f64| band.min.x + lane.x0 + (bp / length) as f32 * width;
+        let (left, right) = (at(*from as f64), at((to + 1) as f64));
+        let y = band.min.y + band.height() / 2.0;
+        let rect = Rect::from_min_max(pos2(left.max(band.left()), y - 6.0), pos2(right.min(band.right()), y + 6.0));
+        if rect.width() > 0.0 {
+            painter.rect_filled(rect, CornerRadius::from(theme::TOKENS.radius.bar), *color);
+        }
+    }
+}
+
 /// What `draw_with` turned out to draw.
 pub struct Drawn {
     /// How tall the drawing itself is, where that is less than the frame it was given: a line
@@ -399,7 +496,15 @@ fn show_inner(
                 ui.ctx().request_repaint();
             }
         }
-        laid => paint.map(laid),
+        laid => {
+            paint.map(laid);
+            // A junction whose temperature found no clear place on the ring says it at the pointer.
+            if let (Laid::Ring(map), Some(at)) = (laid, response.hover_pos())
+                && let Some((_, text)) = paint.unsaid_seams(map).into_iter().find(|(tick, _)| tick.contains(at))
+            {
+                response.on_hover_text_at_pointer(text);
+            }
+        }
     }
     gesture
 }
@@ -574,19 +679,23 @@ fn wheel(ui: &egui::Ui, response: &Response, view: &mut MapView, motion: &mut Mo
 /// The map once the ring has rolled off: one line, and the button that rolls it back
 /// (`.overview-rolled`). True when the button was pressed.
 fn rolled_off(ui: &mut egui::Ui, rect: Rect) -> bool {
-    let line = ui.painter().layout_no_wrap("It rolled off.".to_owned(), theme::sans(13.0), theme::MUTED);
-    let label = ui.painter().layout_no_wrap("Go get it".to_owned(), theme::sans_weight(13.0, theme::Weight::Medium), theme::INK);
+    let line = ui.painter().layout_no_wrap("It rolled off.".to_owned(), theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
+    let label = ui.painter().layout_no_wrap(
+        "Go get it".to_owned(),
+        theme::sans_weight(theme::TOKENS.text.body, theme::Weight::Medium),
+        theme::TOKENS.color.ink,
+    );
     let button = vec2(label.size().x + 32.0, label.size().y + 14.0);
     let total = line.size().y + 12.0 + button.y;
     let top = rect.center().y - total / 2.0;
     let painter = ui.painter().with_clip_rect(rect);
     let line_h = line.size().y;
-    painter.galley(pos2(rect.center().x - line.size().x / 2.0, top), line, theme::MUTED);
+    painter.galley(pos2(rect.center().x - line.size().x / 2.0, top), line, theme::TOKENS.color.muted);
     let at = Rect::from_center_size(pos2(rect.center().x, top + line_h + 12.0 + button.y / 2.0), button);
     let response = ui.interact(at, ui.scope_id().with("ring-fetch"), Sense::click()).on_hover_cursor(CursorIcon::PointingHand);
-    let border = if response.hovered() { theme::MUTED } else { theme::HAIRLINE_STRONG };
-    painter.rect(at, CornerRadius::same(255), theme::FLOAT, Stroke::new(1.0, border), StrokeKind::Inside);
-    painter.galley(at.center() - label.size() / 2.0, label, theme::INK);
+    let border = if response.hovered() { theme::TOKENS.color.muted } else { theme::TOKENS.color.hairline_strong };
+    painter.rect(at, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.float, Stroke::new(1.0, border), StrokeKind::Inside);
+    painter.galley(at.center() - label.size() / 2.0, label, theme::TOKENS.color.ink);
     response.clicked()
 }
 
@@ -616,6 +725,9 @@ fn pointer(ui: &egui::Ui, response: &Response, plan: &Plan) -> Option<MapGesture
         ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
     } else if let Some(over) = response.hover_pos() {
         ui.ctx().set_cursor_icon(if plan.feature_at(local(over)).is_some() { CursorIcon::PointingHand } else { CursorIcon::Grab });
+        if let Laid::Ring(map) = &plan.laid {
+            unnamed_tip(ui, response, plan, map, local(over));
+        }
     }
     let Some(at) = held_at else {
         ui.data_mut(|data| data.remove::<Held>(response.id));
@@ -650,6 +762,42 @@ fn pointer(ui: &egui::Ui, response: &Response, plan: &Plan) -> Option<MapGesture
         return Some(MapGesture::Press { gap: held.anchor, shift: false });
     }
     held.moved.then_some(MapGesture::Drag { gap: held.to })
+}
+
+/// The names the ring had no room to write, said where the pointer asks: a feature drawn without
+/// one says its own, and the "+N more" chip lists every one it stands for.
+fn unnamed_tip(ui: &egui::Ui, response: &Response, plan: &Plan, map: &RingMap, at: Point) {
+    let on_chip = more_chip(ui.painter(), map).is_some_and(|(chip, _)| chip.contains(pos2(at.x as f32, at.y as f32)));
+    if on_chip {
+        let features: Vec<&str> = map.hidden_features.iter().filter_map(|&i| plan.scene.features.get(i)).map(|f| f.name.as_str()).collect();
+        // Thirty names one to a line is a column taller than the map, so each kind is one
+        // paragraph, under how many there are.
+        let sections = [(features.len(), "feature", features.join(" · ")), (map.hidden_cuts.len(), "enzyme", map.hidden_cuts.join(" · "))];
+        response.clone().on_hover_ui_at_pointer(|ui| {
+            ui.set_max_width(320.0);
+            for (n, kind, names) in sections.iter().filter(|s| s.0 > 0) {
+                let heading = format!("{n} {kind}{} not named here", if *n == 1 { "" } else { "s" });
+                ui.label(egui::RichText::new(heading).color(theme::TOKENS.color.muted));
+                ui.label(names);
+            }
+        });
+    } else if let Some(MapHit::Shape(i)) = ring_feature_at(map, at)
+        && map.hidden_features.contains(&i)
+        && let Some(f) = plan.scene.features.get(i)
+    {
+        response.clone().on_hover_ui_at_pointer(|ui| {
+            ui.label(&f.name);
+        });
+    }
+}
+
+/// The chip a ring that left names out says so with, in the map's own pixels, and its words.
+fn more_chip(painter: &Painter, map: &RingMap) -> Option<(Rect, String)> {
+    let more = map.more?;
+    let text = format!("+{} more", map.hidden_features.len() + map.hidden_cuts.len());
+    let w = flag_width(f64::from(advance(painter, &text, more.font as f32)), more.font);
+    let min = pos2(more.left(w) as f32, (more.y - more.h / 2.0) as f32);
+    Some((Rect::from_min_size(min, vec2(w as f32, more.h as f32)), text))
 }
 
 /// What the map draws of a construct: its features as shown, fused, ranked and given lanes.
@@ -744,7 +892,7 @@ impl Wires {
             .filter_map(|e| {
                 let Target::Feature(t) = e.target else { return None };
                 let (a, b) = (drawn(e.actor)?, drawn(t)?);
-                let color = c.features.get(e.actor).map_or(theme::MUTED, crate::acts_on::wire_color);
+                let color = c.features.get(e.actor).map_or(theme::TOKENS.color.muted, crate::acts_on::wire_color);
                 (a != b).then(|| Wire { a, b, verb: e.verb.clone(), lit: graph.is_lit(lit, e.actor) && graph.is_lit(lit, t), color })
             })
             .collect();
@@ -761,17 +909,17 @@ const DIM: f32 = 0.12;
 ///
 /// A map with twenty-two primers on it has to still read as a map of its FEATURES, so the oligo
 /// track is light on purpose: thin, tinted, no chrome, and never a flag out in the margin. The
-/// violet is the rows' own primer colour (`theme::PRIMER_EDGE`), which is what ties the two views
+/// violet is the rows' own primer colour (`theme::TOKENS.color.primer_edge`), which is what ties the two views
 /// together.
 const PRIMER_TINT: f32 = 0.45;
 const PRIMER_HEAD_TINT: f32 = 0.72;
 
 fn primer_fill() -> Color32 {
-    theme::mix(theme::PRIMER_EDGE, theme::CELL, PRIMER_TINT)
+    theme::mix(theme::TOKENS.color.primer_edge, theme::TOKENS.color.cell, PRIMER_TINT)
 }
 
 fn primer_head_fill() -> Color32 {
-    theme::mix(theme::PRIMER_EDGE, theme::CELL, PRIMER_HEAD_TINT)
+    theme::mix(theme::TOKENS.color.primer_edge, theme::TOKENS.color.cell, PRIMER_HEAD_TINT)
 }
 
 struct Paint<'a> {
@@ -801,7 +949,7 @@ impl Paint<'_> {
     /// `renderMorph`: the backbone, each band with its arrowhead, and each name along its band.
     fn morph(&self, map: &MorphMap) {
         let points = |run: &[Point]| run.iter().map(|p| self.at(*p)).collect::<Vec<Pos2>>();
-        self.painter.add(Shape::line(points(&map.backbone), Stroke::new(1.5, theme::HAIRLINE_STRONG)));
+        self.painter.add(Shape::line(points(&map.backbone), Stroke::new(1.5, theme::TOKENS.color.hairline_strong)));
         for arc in &map.arcs {
             for run in &arc.runs {
                 self.painter.add(Shape::line(points(run), Stroke::new(map.thickness as f32, self.tint(arc.feature, arc.mark))));
@@ -863,7 +1011,7 @@ impl Paint<'_> {
         self.origin = home;
         for p in &fly.sparks {
             let s = flywheel::spark_streak(p, motion.now, cx, cy, r, exit);
-            let color = if s.hue == 0 { theme::SANA_AMBER } else { theme::SANA_ORANGE };
+            let color = if s.hue == 0 { theme::TOKENS.color.sana_amber } else { theme::TOKENS.color.sana_orange };
             let at = |(x, y): (f64, f64)| self.at(Point { x, y });
             self.painter.line_segment([at(s.head), at(s.tail)], Stroke::new(1.5, theme::alpha(color, s.alpha as f32)));
         }
@@ -873,14 +1021,14 @@ impl Paint<'_> {
     /// the hot tone: amber is a signal yellow that does not read as text on paper.
     fn rpm(&self, cx: f64, cy: f64, rpm: f64) {
         let fill = match flywheel::tone(rpm) {
-            Tone::Redline | Tone::Ablaze => theme::SANA_SCARLET,
-            Tone::Hot => theme::SANA_ORANGE,
-            Tone::Quiet => theme::MUTED,
+            Tone::Redline | Tone::Ablaze => theme::TOKENS.color.sana_scarlet,
+            Tone::Hot => theme::TOKENS.color.sana_orange,
+            Tone::Quiet => theme::TOKENS.color.muted,
         };
         let at = |y: f64| self.at(Point { x: cx, y: cy + y });
-        self.text(at(8.0), Set::Middle, &format!("{}", rpm.round()), theme::mono_weight(44.0, theme::Weight::Semibold), fill);
+        self.text(at(8.0), Set::Middle, &format!("{}", rpm.round()), theme::mono_weight(theme::TOKENS.text.dial, theme::Weight::Semibold), fill);
         // 11px with two pixels between the letters, as the web spaces it.
-        let font = theme::sans(11.0);
+        let font = theme::sans(theme::TOKENS.text.small);
         let letters: Vec<(char, f32)> = "RPM".chars().map(|ch| (ch, advance(self.painter, &ch.to_string(), 11.0) + 2.0)).collect();
         let mut x = at(30.0).x - letters.iter().map(|l| l.1).sum::<f32>() / 2.0;
         for (ch, w) in letters {
@@ -892,9 +1040,9 @@ impl Paint<'_> {
     /// THE RIM ON FIRE: a soft glow behind, then three layers of tongues standing off the rim.
     fn flames(&self, cx: f64, cy: f64, r: f64, intensity: f64, dir: f64, now: f64) {
         let color = |c: u8| match c {
-            0 => theme::SANA_SCARLET,
-            1 => theme::SANA_ORANGE,
-            _ => theme::SANA_AMBER,
+            0 => theme::TOKENS.color.sana_scarlet,
+            1 => theme::TOKENS.color.sana_orange,
+            _ => theme::TOKENS.color.sana_amber,
         };
         // The glow: a radial gradient, as rings of a mesh whose edges carry each stop's colour.
         let stops = flywheel::glow_stops(r, intensity);
@@ -953,13 +1101,13 @@ impl Paint<'_> {
     }
 
     fn selection_blue(opacity: f32) -> Color32 {
-        theme::alpha(theme::SANA_BLUE, opacity)
+        theme::alpha(theme::TOKENS.color.sana_blue, opacity)
     }
 
     /// The caret's line from `from` to `to`, with its dot on `to`.
     fn caret_mark(&self, from: Pos2, to: Pos2) {
-        self.painter.line_segment([from, to], Stroke::new(CARET_WIDTH, theme::INK));
-        self.painter.circle_filled(to, CARET_DOT, theme::INK);
+        self.painter.line_segment([from, to], Stroke::new(CARET_WIDTH, theme::TOKENS.color.ink));
+        self.painter.circle_filled(to, CARET_DOT, theme::TOKENS.color.ink);
     }
 
     fn feature(&self, i: usize) -> Option<&MapFeature> {
@@ -974,7 +1122,8 @@ impl Paint<'_> {
     }
 
     fn base_colors(&self, i: usize) -> (Color32, Color32) {
-        self.feature(i).map_or((theme::HAIRLINE_STRONG, theme::INK), |f| (theme::role_color(f.role), theme::role_label_color(f.role)))
+        self.feature(i)
+            .map_or((theme::TOKENS.color.hairline_strong, theme::TOKENS.color.ink), |f| (theme::role_color(f.role), theme::role_label_color(f.role)))
     }
 
     fn fade(&self, i: usize, color: Color32) -> Color32 {
@@ -993,7 +1142,10 @@ impl Paint<'_> {
     /// The fill of a band or bar: a tint of the feature's colour, opaque so that nothing under it
     /// prints through the name written on top. A mark is too small to carry a name, so it is stronger.
     fn tint(&self, i: usize, mark: bool) -> Color32 {
-        self.fade(i, theme::mix(self.base_colors(i).0, theme::CELL, if mark { theme::TINT_MARK } else { theme::TINT_RING }))
+        self.fade(
+            i,
+            theme::mix(self.base_colors(i).0, theme::TOKENS.color.cell, if mark { theme::TOKENS.tint.mark } else { theme::TOKENS.tint.ring }),
+        )
     }
 
     /// A wire in its actor's colour, faint when it is not part of what is asked.
@@ -1026,7 +1178,7 @@ impl Paint<'_> {
             ));
             self.painter.add(Shape::convex_polygon(arrow(b, apex, 6.0).iter().map(|&p| at(p)).collect(), color, Stroke::NONE));
             if (b.x - a.x).hypot(b.y - a.y) > w.verb.chars().count() as f64 * 6.0 + 14.0 {
-                self.text(at(apex) - vec2(0.0, 4.0), Set::Middle, &w.verb, theme::sans(10.5), color);
+                self.text(at(apex) - vec2(0.0, 4.0), Set::Middle, &w.verb, theme::sans(theme::TOKENS.text.caption), color);
             }
         }
     }
@@ -1069,7 +1221,7 @@ impl Paint<'_> {
             self.painter.line_segment([p(xb, top + r), p(xb, yb)], stroke);
             let head = arrow(ChordPt { x: xb, y: yb }, ChordPt { x: xb, y: top }, 6.0);
             self.painter.add(Shape::convex_polygon(head.iter().map(|q| p(q.x, q.y)).collect(), color, Stroke::NONE));
-            self.text(p((xa + xb) / 2.0, top - 4.0), Set::Middle, &w.verb, theme::sans(10.5), color);
+            self.text(p((xa + xb) / 2.0, top - 4.0), Set::Middle, &w.verb, theme::sans(theme::TOKENS.text.caption), color);
         }
     }
 
@@ -1103,7 +1255,7 @@ impl Paint<'_> {
         let chip = Rect::from_min_size(self.at(Point { x: flag.x, y: flag.y - flag.h / 2.0 }), vec2(flag.w as f32, flag.h as f32));
         self.painter.rect(
             chip,
-            CornerRadius::same(3),
+            CornerRadius::from(theme::TOKENS.radius.tag),
             self.tint(flag.feature, false),
             Stroke::new(0.75, theme::alpha(ink, 0.45)),
             StrokeKind::Middle,
@@ -1118,9 +1270,10 @@ impl Paint<'_> {
         // The selection first, under the axis and its ticks: a band laid over them would hide
         // the one stretch of scale just picked out to measure.
         self.ring_selection(map);
-        self.painter.circle_stroke(center, map.axis_r as f32, Stroke::new(1.5, theme::HAIRLINE_STRONG));
+        self.painter.circle_stroke(center, map.axis_r as f32, Stroke::new(1.5, theme::TOKENS.color.hairline_strong));
         for tick in &map.ticks {
-            let stroke = if tick.major { Stroke::new(1.0, theme::MUTED) } else { Stroke::new(0.75, theme::HAIRLINE_STRONG) };
+            let stroke =
+                if tick.major { Stroke::new(1.0, theme::TOKENS.color.muted) } else { Stroke::new(0.75, theme::TOKENS.color.hairline_strong) };
             self.painter.line_segment([self.at(tick.inner), self.at(tick.outer)], stroke);
             if let Some(number) = &tick.number {
                 let set = match number.anchor {
@@ -1128,7 +1281,7 @@ impl Paint<'_> {
                     Anchor::Middle => Set::Middle,
                     Anchor::End => Set::End,
                 };
-                self.text_middle(self.at(number.at), set, &number.text, theme::sans(SCALE_FONT), theme::MUTED);
+                self.text_middle(self.at(number.at), set, &number.text, theme::sans(SCALE_FONT as f32), theme::TOKENS.color.muted);
             }
         }
         self.ring_dim(map);
@@ -1148,11 +1301,28 @@ impl Paint<'_> {
             self.arc_label(map, label);
         }
         for label in &map.primer_labels {
-            self.arc_text(map, label, theme::PRIMER_INK);
+            self.arc_text(map, label, theme::TOKENS.color.primer_ink);
         }
         for flag in &map.flags {
             self.flag(flag, 0.5);
         }
+        self.more(map);
+    }
+
+    /// How many names the ring left out, on a quiet chip at the foot of a column. Hovering it
+    /// lists them ([`unnamed_tip`]).
+    fn more(&self, map: &RingMap) {
+        let Some((chip, text)) = more_chip(self.painter, map) else { return };
+        let chip = chip.translate(self.origin);
+        self.painter.rect(
+            chip,
+            CornerRadius::from(theme::TOKENS.radius.tag),
+            theme::TOKENS.color.cell_sunken,
+            Stroke::new(0.75, theme::TOKENS.color.hairline_strong),
+            StrokeKind::Middle,
+        );
+        let font = map.more.map_or(CUT_FONT, |m| m.font) as f32;
+        self.text_middle(chip.center(), Set::Middle, &text, theme::sans(font), theme::TOKENS.color.muted);
     }
 
     /// The selected bases as a band along the axis, centred on it.
@@ -1266,13 +1436,16 @@ impl Paint<'_> {
         let axis = |x: f64, drop: f32| self.at(Point { x, y: map.axis_y }) + vec2(0.0, drop);
         // The selection under the axis and its ticks, as on the ring.
         self.line_selection(map);
-        self.painter.line_segment([axis(map.left, 0.0), axis(map.right, 0.0)], Stroke::new(1.5, theme::HAIRLINE_STRONG));
+        self.painter.line_segment([axis(map.left, 0.0), axis(map.right, 0.0)], Stroke::new(1.5, theme::TOKENS.color.hairline_strong));
         for tick in &map.ticks {
-            let (reach, stroke) =
-                if tick.major { (TICK_MAJOR, Stroke::new(1.0, theme::MUTED)) } else { (TICK_MINOR, Stroke::new(0.75, theme::HAIRLINE_STRONG)) };
+            let (reach, stroke) = if tick.major {
+                (TICK_MAJOR, Stroke::new(1.0, theme::TOKENS.color.muted))
+            } else {
+                (TICK_MINOR, Stroke::new(0.75, theme::TOKENS.color.hairline_strong))
+            };
             self.painter.line_segment([axis(tick.x, 0.0), axis(tick.x, reach)], stroke);
             if let Some(number) = &tick.number {
-                self.text(axis(tick.x, NUMBER_DROP as f32), Set::Middle, number, theme::sans(SCALE_FONT), theme::MUTED);
+                self.text(axis(tick.x, NUMBER_DROP as f32), Set::Middle, number, theme::sans(SCALE_FONT as f32), theme::TOKENS.color.muted);
             }
         }
         self.line_dim(map);
@@ -1299,19 +1472,19 @@ impl Paint<'_> {
         self.painter.line_segment([self.at(cut.tin), self.at(cut.tout)], Stroke::new(1.25, Self::cut_quiet()));
         if let Some(label) = &cut.label {
             let (a, b) = label.leader;
-            self.painter.line_segment([self.at(a), self.at(b)], Stroke::new(0.75, theme::alpha(theme::MUTED, 0.4)));
+            self.painter.line_segment([self.at(a), self.at(b)], Stroke::new(0.75, theme::alpha(theme::TOKENS.color.muted, 0.4)));
             let set = match label.anchor {
                 Anchor::Start => Set::Start,
                 Anchor::Middle => Set::Middle,
                 Anchor::End => Set::End,
             };
-            self.text_middle(self.at(Point { x: label.x, y: label.y }), set, &label.text, theme::sans(CUT_FONT as f32), theme::MUTED);
+            self.text_middle(self.at(Point { x: label.x, y: label.y }), set, &label.text, theme::sans(CUT_FONT as f32), theme::TOKENS.color.muted);
         }
     }
 
     /// `CUT_QUIET`: at rest a cut is background, its colour tinted toward the paper.
     fn cut_quiet() -> Color32 {
-        theme::mix(theme::CUT_SITE, theme::CELL, 0.55)
+        theme::mix(theme::TOKENS.color.cut_site, theme::TOKENS.color.cell, 0.55)
     }
 
     /// A cut: the hash in the quiet cut colour, and its name on a faint leader when it has a row.
@@ -1320,8 +1493,8 @@ impl Paint<'_> {
             .line_segment([self.at(Point { x: cut.x, y: cut.y0 }), self.at(Point { x: cut.x, y: cut.y1 })], Stroke::new(1.25, Self::cut_quiet()));
         if let Some(label) = &cut.label {
             let (a, b) = label.leader;
-            self.painter.line_segment([self.at(a), self.at(b)], Stroke::new(0.75, theme::alpha(theme::MUTED, 0.4)));
-            self.text(self.at(Point { x: label.x, y: label.y }), Set::Middle, &label.text, theme::sans(CUT_FONT as f32), theme::MUTED);
+            self.painter.line_segment([self.at(a), self.at(b)], Stroke::new(0.75, theme::alpha(theme::TOKENS.color.muted, 0.4)));
+            self.text(self.at(Point { x: label.x, y: label.y }), Set::Middle, &label.text, theme::sans(CUT_FONT as f32), theme::TOKENS.color.muted);
         }
     }
 
@@ -1344,7 +1517,7 @@ impl Paint<'_> {
                 self.at(Point { x: x0, y: map.axis_y - half }),
                 self.at(Point { x: x0 + (x1 - x0).max(1.5), y: map.axis_y + half }),
             );
-            self.painter.rect_filled(block, CornerRadius::same(2), Self::selection_blue(SELECTION_LINE));
+            self.painter.rect_filled(block, CornerRadius::from(theme::TOKENS.radius.bar), Self::selection_blue(SELECTION_LINE));
         }
     }
 
@@ -1357,7 +1530,7 @@ impl Paint<'_> {
         if removed <= 0 {
             return;
         }
-        let stroke = Stroke::new(SELECTION_BAND, theme::alpha(theme::CELL, 0.55));
+        let stroke = Stroke::new(SELECTION_BAND, theme::alpha(theme::TOKENS.color.cell, 0.55));
         let points = self.sweep(map, up as f64 / length as f64, removed as f64 / length as f64, map.axis_r);
         self.painter.add(Shape::line(points, stroke));
     }
@@ -1375,7 +1548,7 @@ impl Paint<'_> {
                 self.at(Point { x: x0, y: map.axis_y - half }),
                 self.at(Point { x: x0 + (x1 - x0).max(1.5), y: map.axis_y + half }),
             );
-            self.painter.rect_filled(block, CornerRadius::same(2), theme::alpha(theme::CELL, 0.55));
+            self.painter.rect_filled(block, CornerRadius::from(theme::TOKENS.radius.bar), theme::alpha(theme::TOKENS.color.cell, 0.55));
         }
     }
 
@@ -1423,25 +1596,95 @@ impl Paint<'_> {
     }
 
     /// A tick at every junction at every zoom — you can always see THAT there is one — and the
-    /// temperature once there is room to read it, staggered so neighbours do not collide.
+    /// temperature where there is a place to read it.
     fn ring_seams(&self, map: &RingMap, laid: &BandLayout, band_r: f64) {
-        let outer_tier = laid.segments.iter().any(|s| s.tier > 0);
-        let top_r = band_r + if outer_tier { f64::from(BAND_STROKE) + 2.0 } else { 0.0 };
-        for (i, seam) in laid.seams.iter().enumerate() {
-            let room = seam_room(&laid.seams, i) * TAU * band_r;
-            let inner = self.on_ring(map.geom, map.center, seam.frac, band_r - f64::from(BAND_STROKE) / 2.0 - 2.0);
-            let outer = self.on_ring(map.geom, map.center, seam.frac, top_r + f64::from(BAND_STROKE) / 2.0 + 2.0);
-            self.painter.line_segment([inner, outer], Stroke::new(1.25, theme::alpha(theme::INK, 0.75)));
-            if room < SEAM_ROOM {
-                continue;
-            }
-            // Two radii, so junctions a few pixels apart can all say their temperature.
-            let label_r = top_r + f64::from(BAND_STROKE) / 2.0 + if i % 2 == 1 { 30.0 } else { 14.0 };
-            let lead = self.on_ring(map.geom, map.center, seam.frac, label_r - 7.0);
-            let at = self.on_ring(map.geom, map.center, seam.frac, label_r);
-            self.painter.line_segment([outer, lead], Stroke::new(0.75, theme::alpha(theme::INK, 0.35)));
-            self.halo_text(at, &seam_text(seam));
+        let top_r = seam_top(laid, band_r);
+        for place in self.seam_places(map, laid, band_r) {
+            let (inner, outer) = self.seam_tick(map, place.frac, band_r, top_r);
+            self.painter.line_segment([inner, outer], Stroke::new(1.25, theme::alpha(theme::TOKENS.color.ink, 0.75)));
+            let Some((at, label_r)) = place.at else { continue };
+            let lead = self.on_ring(map.geom, map.center, place.frac, label_r - 7.0);
+            self.painter.line_segment([outer, lead], Stroke::new(0.75, theme::alpha(theme::TOKENS.color.ink, 0.35)));
+            self.halo_text(at, &place.text);
         }
+    }
+
+    /// WHERE EACH JUNCTION'S TEMPERATURE CAN BE READ on the ring.
+    ///
+    /// Its own radius first (alternate junctions take alternate radii, so neighbours a few pixels
+    /// apart can all say theirs), then the other, then one step further out. A place that lands
+    /// on a feature's name, an enzyme's or a number on the scale is no place at all: "1,000" and
+    /// "65.3 °C" on the same pixels read as "1,00065.3 °C", which is neither. With nowhere left,
+    /// and on a junction too crowded to be written beside, the tick stands alone and the
+    /// temperature is said to the pointer.
+    fn seam_places(&self, map: &RingMap, laid: &BandLayout, band_r: f64) -> Vec<SeamPlace> {
+        let top_r = seam_top(laid, band_r);
+        let mut taken = self.ring_words(map);
+        let mut places = Vec::with_capacity(laid.seams.len());
+        for (i, seam) in laid.seams.iter().enumerate() {
+            let text = seam_text(seam);
+            let wide = advance(self.painter, &text, SEAM_FONT) + 4.0;
+            let (own, other) = if i % 2 == 1 { (30.0, 14.0) } else { (14.0, 30.0) };
+            let room = seam_room(&laid.seams, i) * TAU * band_r >= SEAM_ROOM;
+            let found = [own, other, 30.0 + SEAM_STEP].into_iter().filter(|_| room).find_map(|off| {
+                let label_r = top_r + f64::from(BAND_STROKE) / 2.0 + off;
+                let at = self.on_ring(map.geom, map.center, seam.frac, label_r);
+                let words = Rect::from_center_size(at, vec2(wide, SEAM_FONT + 3.0));
+                (!taken.iter().any(|t| t.intersects(words))).then_some((at, label_r, words))
+            });
+            if let Some((_, _, words)) = found {
+                taken.push(words);
+            }
+            places.push(SeamPlace { frac: seam.frac, text, at: found.map(|(at, label_r, _)| (at, label_r)) });
+        }
+        places
+    }
+
+    /// The boxes the ring has already written words in: the features' names, the enzymes' and
+    /// the numbers on the scale.
+    fn ring_words(&self, map: &RingMap) -> Vec<Rect> {
+        let set = |x: f64, y: f64, anchor: Anchor, text: &str, font: f32| {
+            let wide = advance(self.painter, text, font);
+            let left = match anchor {
+                Anchor::Start => 0.0,
+                Anchor::Middle => wide / 2.0,
+                Anchor::End => wide,
+            };
+            let at = self.at(Point { x, y });
+            Rect::from_min_size(pos2(at.x - left, at.y - (font + 3.0) / 2.0), vec2(wide, font + 3.0))
+        };
+        let flags = map.flags.iter().map(|f| Rect::from_min_size(self.at(Point { x: f.x, y: f.y - f.h / 2.0 }), vec2(f.w as f32, f.h as f32)));
+        let numbers = map.ticks.iter().filter_map(|t| t.number.as_ref()).map(|n| set(n.at.x, n.at.y, n.anchor, &n.text, SCALE_FONT as f32));
+        let cuts = map.cuts.iter().filter_map(|c| c.label.as_ref()).map(|l| set(l.x, l.y, l.anchor, &l.text, CUT_FONT as f32));
+        flags.chain(numbers).chain(cuts).collect()
+    }
+
+    /// A junction's tick across the band, from just inside it to just outside its outer tier.
+    fn seam_tick(&self, map: &RingMap, frac: f64, band_r: f64, top_r: f64) -> (Pos2, Pos2) {
+        (
+            self.on_ring(map.geom, map.center, frac, band_r - f64::from(BAND_STROKE) / 2.0 - 2.0),
+            self.on_ring(map.geom, map.center, frac, top_r + f64::from(BAND_STROKE) / 2.0 + 2.0),
+        )
+    }
+
+    /// The junctions on the ring that could not be written beside, each with the stretch of
+    /// screen its tick covers and what it would have said.
+    fn unsaid_seams(&self, map: &RingMap) -> Vec<(Rect, String)> {
+        let length = self.scene.length;
+        if length <= 0 {
+            return Vec::new();
+        }
+        let band_r = map.axis_r + BAND_R;
+        let mut unsaid = Vec::new();
+        for band in self.overlay.bands {
+            let laid = layout_band(band, length, None);
+            let top_r = seam_top(&laid, band_r);
+            for place in self.seam_places(map, &laid, band_r).into_iter().filter(|p| p.at.is_none()) {
+                let (inner, outer) = self.seam_tick(map, place.frac, band_r, top_r);
+                unsaid.push((Rect::from_two_pos(inner, outer).expand(4.0), place.text));
+            }
+        }
+        unsaid
     }
 
     /// The ring's band, unrolled: the same spans as bars above the axis.
@@ -1463,7 +1706,7 @@ impl Paint<'_> {
                         self.at(Point { x: x0, y: top }),
                         self.at(Point { x: x0 + (x1 - x0).max(1.5), y: top + f64::from(BAND_STROKE) }),
                     );
-                    self.painter.rect_filled(bar, CornerRadius::same(2), color);
+                    self.painter.rect_filled(bar, CornerRadius::from(theme::TOKENS.radius.bar), color);
                 }
             };
             if laid.segments.is_empty() {
@@ -1494,8 +1737,10 @@ impl Paint<'_> {
                 .fold(f64::INFINITY, f64::min);
             let top = band_y - f64::from(BAND_STROKE) / 2.0 - 3.0;
             let bottom = band_y + f64::from(BAND_STROKE) / 2.0 + 3.0;
-            self.painter
-                .line_segment([self.at(Point { x, y: top }), self.at(Point { x, y: bottom })], Stroke::new(1.25, theme::alpha(theme::INK, 0.75)));
+            self.painter.line_segment(
+                [self.at(Point { x, y: top }), self.at(Point { x, y: bottom })],
+                Stroke::new(1.25, theme::alpha(theme::TOKENS.color.ink, 0.75)),
+            );
             if gap >= SEAM_ROOM {
                 let drop = if i % 2 == 1 { 22.0 } else { 8.0 };
                 self.halo_text(self.at(Point { x, y: band_y - f64::from(BAND_STROKE) / 2.0 - drop }), &seam_text(seam));
@@ -1504,18 +1749,19 @@ impl Paint<'_> {
     }
 
     /// Text painted over whatever is behind it, stroke first. A seam's temperature belongs to its
-    /// junction, not to a feature, so it never goes through the map's placement pass and has to
-    /// stay legible where a leader or a name runs underneath.
+    /// junction, not to a feature, so it never goes through the map's placement pass: on the ring
+    /// it is set clear of the names that pass put down, and it still has to stay legible where a
+    /// leader runs underneath.
     fn halo_text(&self, at: Pos2, text: &str) {
-        let font = theme::sans(10.0);
+        let font = theme::sans(SEAM_FONT);
         for dx in [-1.0f32, 0.0, 1.0] {
             for dy in [-1.0f32, 0.0, 1.0] {
                 if dx != 0.0 || dy != 0.0 {
-                    self.text_middle(at + vec2(dx, dy), Set::Middle, text, font.clone(), theme::CELL);
+                    self.text_middle(at + vec2(dx, dy), Set::Middle, text, font.clone(), theme::TOKENS.color.cell);
                 }
             }
         }
-        self.text_middle(at, Set::Middle, text, font, theme::alpha(theme::INK, 0.9));
+        self.text_middle(at, Set::Middle, text, font, theme::alpha(theme::TOKENS.color.ink, 0.9));
     }
 
     /// The caret: a line through the axis at its gap, the dot on top.
@@ -1555,14 +1801,14 @@ impl Paint<'_> {
         let half = vec2(0.0, map.primer_thickness as f32 / 2.0);
         if primer.x1 > primer.x0 {
             let (left, right) = (self.at(Point { x: primer.x0, y: primer.y }), self.at(Point { x: primer.x1, y: primer.y }));
-            self.painter.rect_filled(Rect::from_min_max(left - half, right + half), CornerRadius::same(1), primer_fill());
+            self.painter.rect_filled(Rect::from_min_max(left - half, right + half), CornerRadius::from(theme::TOKENS.radius.hair), primer_fill());
         }
         if let Some(head) = primer.head {
             self.painter.add(Shape::convex_polygon(head.iter().map(|p| self.at(*p)).collect(), primer_head_fill(), Stroke::NONE));
         }
         if let Some(name) = &primer.name {
             let set = if name.to_left { Set::End } else { Set::Start };
-            self.text_middle(self.at(Point { x: name.x, y: name.y }), set, &name.text, name_font(name.font as f32), theme::PRIMER_INK);
+            self.text_middle(self.at(Point { x: name.x, y: name.y }), set, &name.text, name_font(name.font as f32), theme::TOKENS.color.primer_ink);
         }
     }
 }
@@ -1582,6 +1828,12 @@ fn seam_text(seam: &SeamMark) -> String {
     format!("{:.1}°C", seam.tm)
 }
 
+/// The radius of the band's outermost tier: a second one only exists where pieces overlap.
+fn seam_top(laid: &BandLayout, band_r: f64) -> f64 {
+    let outer_tier = laid.segments.iter().any(|s| s.tier > 0);
+    band_r + if outer_tier { f64::from(BAND_STROKE) + 2.0 } else { 0.0 }
+}
+
 /// A band's body colour, and the arms', as the caller named them. The names are the app's own
 /// tokens, so an unknown one falls back rather than drawing nothing.
 fn band_body(band: &OuterBand) -> Color32 {
@@ -1589,7 +1841,7 @@ fn band_body(band: &OuterBand) -> Color32 {
 }
 
 fn band_arm(band: &OuterBand) -> Color32 {
-    band.arm_color.as_deref().map_or(theme::ARM, band_color)
+    band.arm_color.as_deref().map_or(theme::TOKENS.color.arm, band_color)
 }
 
 /// `#rrggbb`, or one of the app's own colour names.
@@ -1601,9 +1853,9 @@ fn band_color(name: &str) -> Color32 {
         return Color32::from_rgb((rgb >> 16) as u8, ((rgb >> 8) & 0xff) as u8, (rgb & 0xff) as u8);
     }
     match name {
-        "insert" => theme::INSERT,
-        "arm" => theme::ARM,
-        _ => theme::HAIRLINE_STRONG,
+        "insert" => theme::TOKENS.color.insert,
+        "arm" => theme::TOKENS.color.arm,
+        _ => theme::TOKENS.color.hairline_strong,
     }
 }
 
@@ -1645,5 +1897,89 @@ ORIGIN\n        1 acgtggatcc gatcaaaaac ccccgggggt tttttacgta\n//\n";
         let dimmed: Vec<&str> = scene.features.iter().zip(&pointing.dim).filter(|(_, d)| **d).map(|(f, _)| f.name.as_str()).collect();
         assert_eq!(dimmed, ["stop"]);
         assert!(!Wires::of(&c, &scene, Some(2)).wires[0].lit, "an edge away from the lit feature steps back");
+    }
+
+    /// A JUNCTION'S TEMPERATURE NEVER LANDS ON THE RING'S OWN WORDS. Opened from Build, a parent's
+    /// seams were written at their own radius whatever was already there, and "1,000" read as
+    /// "1,00065.3 °C" and ApaI as "A65.7 °C".
+    ///
+    /// Drawn over pUC19 at several sizes with the opening walked round the ring, so that some
+    /// junctions' own places land on a scale number or an enzyme's name: every temperature that
+    /// is written stands clear of every word, and one with nowhere clear is said on hover.
+    #[test]
+    fn a_seam_temperature_stands_clear_of_the_words_on_the_ring() {
+        use bios_layout::overview::bands::{BandSeam, OuterBand, layout_band};
+        use egui::{Pos2, Rect, vec2};
+
+        use super::{BAND_R, BAND_STROKE, Laid, MapCursor, MapView, Overlay, Paint, Plan, SEAM_FONT, Wires, advance, seam_top};
+        use crate::view_tab::Layers;
+
+        let c = bios_core::genbank::read(include_str!("../../bios-core/tests/fixtures/pUC19.gb")).unwrap();
+        let names = ["EcoRI", "HindIII", "BamHI", "PstI", "SalI", "XbaI", "KpnI", "SacI", "SphI", "NdeI", "AatII", "ScaI", "PvuI", "BsaI"];
+        let cuts = bios_core::enzymes::find_cut_sites(&c.sequence, &names, true);
+        let ctx = egui::Context::default();
+        let (mut dodged, mut written, mut unsaid) = (0, 0, 0);
+        for (w, h) in [(360.0, 300.0), (480.0, 380.0), (640.0, 480.0)] {
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+            for up in (0..c.sequence.len() as i64).step_by(61) {
+                let seam = |at_bp, tm| BandSeam { at_bp, tm, label: String::new() };
+                let bands = [OuterBand {
+                    up,
+                    down: up + 300,
+                    left_arm_bp: 30,
+                    right_arm_bp: 30,
+                    insert_bp: 300,
+                    color: "insert".into(),
+                    arm_color: None,
+                    label: None,
+                    segments: Vec::new(),
+                    seams: vec![seam(0, 65.3), seam(300, 65.7)],
+                }];
+                let input = egui::RawInput { screen_rect: Some(rect), ..egui::RawInput::default() };
+                ctx.run_ui(input, |ui| {
+                    let painter = ui.painter().clone();
+                    let overlay = Overlay { bands: &bands, dim: None };
+                    let plan = Plan::new(&painter, rect, &c, MapView::whole(&c), &cuts, Layers::default(), &overlay, None);
+                    let Laid::Ring(map) = &plan.laid else { panic!("a circular plasmid seen whole is a ring") };
+                    let paint = Paint {
+                        painter: &painter,
+                        origin: rect.min.to_vec2(),
+                        scene: &plan.scene,
+                        frame: plan.frame,
+                        cursor: MapCursor::default(),
+                        wires: Wires::default(),
+                        overlay,
+                    };
+                    let words = paint.ring_words(map);
+                    let band_r = map.axis_r + BAND_R;
+                    let laid = layout_band(&bands[0], c.sequence.len() as i64, None);
+                    let places = paint.seam_places(map, &laid, band_r);
+                    for (i, place) in places.iter().enumerate() {
+                        let wide = advance(&painter, &place.text, SEAM_FONT) + 4.0;
+                        let box_at = |at: Pos2| Rect::from_center_size(at, vec2(wide, SEAM_FONT + 3.0));
+                        // Where it was written before it looked: its own radius, whatever lay there.
+                        let own = seam_top(&laid, band_r) + f64::from(BAND_STROKE) / 2.0 + if i % 2 == 1 { 30.0 } else { 14.0 };
+                        let was = box_at(paint.on_ring(map.geom, map.center, place.frac, own));
+                        match place.at {
+                            Some((at, _)) => {
+                                let now = box_at(at);
+                                assert!(!words.iter().any(|word| word.intersects(now)), "{} written on a word at {w}×{h}, opening {up}", place.text);
+                                written += 1;
+                                if words.iter().any(|word| word.intersects(was)) {
+                                    dodged += 1;
+                                }
+                            }
+                            None => {
+                                assert!(paint.unsaid_seams(map).iter().any(|(_, text)| *text == place.text), "an unwritten seam is said on hover");
+                                unsaid += 1;
+                            }
+                        }
+                    }
+                })
+                .drop_without_applying_deltas();
+            }
+        }
+        assert!(dodged > 0, "some junction's own place landed on a word, so the test asked the question: {dodged} of {written}, {unsaid} on hover");
+        assert!(written > unsaid, "most junctions still say their temperature beside them: {written} written, {unsaid} on hover");
     }
 }

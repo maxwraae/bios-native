@@ -29,13 +29,10 @@ const TM_CEILING: f64 = 95.0;
 const OLIGO: std::ops::RangeInclusive<usize> = 12..=45;
 /// `.readout-pill`: 34 high, 16 either side, a gap of 7 between its parts.
 const HEIGHT: f32 = 34.0;
-const PAD: f32 = 16.0;
-const GAP: f32 = 7.0;
+const PAD: f32 = theme::TOKENS.space.xl;
+const GAP: f32 = theme::TOKENS.space.readout_gap;
 /// The bottom of the pane carries the toolbar, so a pill is kept above this band.
 const TOOLBAR_BAND: f32 = 120.0;
-/// `.sr-verdict.is-warn`, and its dot.
-const WARN: Color32 = theme::hex(0xb7791f);
-const WARN_DOT: Color32 = theme::hex(0xd79a2b);
 
 /// The selected bases, 5' to 3' on the top strand. `end < start` runs through the origin.
 pub fn selected_bases(c: &Construct, start: usize, end: usize) -> String {
@@ -184,7 +181,7 @@ pub fn placement(highlight: Option<Rect>, air: Option<f32>, size: egui::Vec2, pa
     let Some(top) = highlight else {
         return pos2(pane.center().x - size.x / 2.0, pane.bottom() - 16.0 - size.y);
     };
-    let gap = 8.0;
+    let gap = theme::TOKENS.space.md;
     let mut y = air.map_or(top.top() - size.y - gap, |air| air - size.y / 2.0) - pane.top();
     if y < 4.0 {
         y = top.bottom() - pane.top() + gap;
@@ -198,6 +195,25 @@ pub fn placement(highlight: Option<Rect>, air: Option<f32>, size: egui::Vec2, pa
     pos2(pane.left() + x - size.x / 2.0, pane.top() + y)
 }
 
+/// Where the pill goes while the tool row is on screen: beside the row, on its line, where nothing
+/// is being read; above it when `room` is too narrow for both. Standing between the rows it covered
+/// the next row's numbers and enzyme names (Max, 2026-12-02: things in the way). `room` is the part
+/// of the pane the pill may use, the side panel's strip taken out.
+pub fn docked(size: egui::Vec2, tools: Rect, room: Rect) -> Pos2 {
+    const SPACE: f32 = theme::TOKENS.space.lg;
+    let beside = tools.right() + SPACE;
+    if beside + size.x <= room.right() - SPACE {
+        return pos2(beside, tools.center().y - size.y / 2.0);
+    }
+    let x = (tools.center().x - size.x / 2.0).min(room.right() - SPACE - size.x).max(room.left() + SPACE);
+    pos2(x, tools.top() - SPACE - size.y)
+}
+
+/// The selected bases as a person counts them: "1,200–1,800", or one number for one base.
+pub fn range(start: usize, end: usize) -> String {
+    if start == end { thousands(start + 1) } else { format!("{}–{}", thousands(start + 1), thousands(end + 1)) }
+}
+
 /// A part of the pill and how wide it is.
 enum Part<'a> {
     Words(String),
@@ -207,43 +223,42 @@ enum Part<'a> {
 }
 
 fn mono() -> FontId {
-    theme::mono(12.5)
+    theme::mono(theme::TOKENS.text.item)
 }
 
 fn verb_font() -> FontId {
-    theme::sans_weight(11.5, Weight::Semibold)
+    theme::sans_weight(theme::TOKENS.text.label, Weight::Semibold)
 }
 
 /// The width of the primer ask: direction, name, ✓ and the verdict.
 fn ask_width(ui: &Ui, verdict: Option<&(String, bool, Vec<String>)>) -> f32 {
     let mut w = 4.0 + direction_width(ui) + 6.0 + 108.0 + 6.0 + 34.0;
     if let Some((words, _, _)) = verdict {
-        w += 6.0 + 7.0 + 5.0 + text_width(ui, words, theme::mono(11.0));
+        w += 6.0 + 7.0 + 5.0 + text_width(ui, words, theme::mono(theme::TOKENS.text.small));
     }
     w
 }
 
 fn direction_width(ui: &Ui) -> f32 {
-    (text_width(ui, "3'←5'", theme::mono(10.5)) + 16.0).max(48.0)
+    (text_width(ui, "3'←5'", theme::mono(theme::TOKENS.text.caption)) + 16.0).max(48.0)
+}
+
+/// Where the pill stands.
+pub enum At {
+    /// By the selection: `highlight` is its top piece on screen, `air` the gap over its row.
+    Selection { highlight: Option<Rect>, air: Option<f32> },
+    /// Beside the tool row, in `room`: see [`docked`].
+    Docked { tools: Rect, room: Rect },
 }
 
 /// Draws the pill for `selected`, with the primer ask on it when one is open, and says what the
-/// person did. `highlight` is the selection's top piece on screen, `pane` the editor's.
-pub fn show(
-    ui: &mut Ui,
-    selected: &Selected,
-    highlight: Option<Rect>,
-    air: Option<f32>,
-    pane: Rect,
-    asking: Option<&mut PrimerAsk>,
-    feature_verb: bool,
-) -> Option<Outcome> {
+/// person did. `pane` is the editor's.
+pub fn show(ui: &mut Ui, selected: &Selected, at: At, pane: Rect, asking: Option<&mut PrimerAsk>, feature_verb: bool) -> Option<Outcome> {
     let verdict = verdict(&selected.bases, selected.sites);
-    let mut parts: Vec<Part> = Vec::new();
-    for (i, n) in numbers(&selected.bases).into_iter().enumerate() {
-        if i > 0 {
-            parts.push(Part::Dot);
-        }
+    // Which bases first: away from the selection, the pill has to say what it is about.
+    let mut parts: Vec<Part> = vec![Part::Words(range(selected.start, selected.end))];
+    for n in numbers(&selected.bases) {
+        parts.push(Part::Dot);
         parts.push(Part::Words(n));
     }
     let open = asking.is_some();
@@ -265,7 +280,11 @@ pub fn show(
     let size = vec2(inner + 2.0 * PAD, HEIGHT);
     // `animation: sr-in 0.14s ease-out`: it fades in, rising 5 px, each time it appears.
     let shown = primitives::entrance(ui.ctx(), Id::unique("selection-readout"), 0.14);
-    let rect = Rect::from_min_size(placement(highlight, air, size, pane) + vec2(0.0, 5.0 * (1.0 - shown)), size);
+    let at = match at {
+        At::Selection { highlight, air } => placement(highlight, air, size, pane),
+        At::Docked { tools, room } => docked(size, tools, room),
+    };
+    let rect = Rect::from_min_size(at + vec2(0.0, 5.0 * (1.0 - shown)), size);
     let mut outcome = None;
     // Above the rows, so a press on a verb or in the name is the pill's and not a caret.
     let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique("selection-readout"));
@@ -273,7 +292,7 @@ pub fn show(
     pill.set_opacity(shown);
     // `backdrop-filter: blur(14px)` is not drawn; what it does over the bases is wash them out to
     // the paper they stand on, so the paper goes under the glass.
-    pill.painter().rect_filled(rect, CornerRadius::same(17), theme::CELL);
+    pill.painter().rect_filled(rect, CornerRadius::from(theme::TOKENS.radius.glass), theme::TOKENS.color.cell);
     primitives::glass(pill.painter(), rect, HEIGHT / 2.0);
     let mut x = rect.left() + PAD;
     let mid = rect.center().y;
@@ -282,10 +301,10 @@ pub fn show(
         let w = width_of(&pill, part);
         match part {
             Part::Words(words) => {
-                pill.painter().text(pos2(x, mid), Align2::LEFT_CENTER, words, mono(), theme::INK);
+                pill.painter().text(pos2(x, mid), Align2::LEFT_CENTER, words, mono(), theme::TOKENS.color.ink);
             }
             Part::Dot => {
-                pill.painter().text(pos2(x, mid), Align2::LEFT_CENTER, "·", mono(), theme::HAIRLINE_STRONG);
+                pill.painter().text(pos2(x, mid), Align2::LEFT_CENTER, "·", mono(), theme::TOKENS.color.hairline_strong);
             }
             Part::Verb(label, tip, then) => {
                 let r = Rect::from_min_size(pos2(x + 4.0, mid - 11.0), vec2(w - 4.0, 22.0));
@@ -315,9 +334,14 @@ fn verb(ui: &mut Ui, r: Rect, label: &str, tip: &str) -> bool {
     let lit = primitives::hover_amount(ui, response.id, hovered);
     let painter = ui.painter();
     let fill = Color32::from_rgba_unmultiplied(255, 255, 255, (179.0 + 76.0 * lit).round() as u8);
-    painter.rect_filled(r, CornerRadius::same(255), fill);
-    painter.rect_stroke(r, CornerRadius::same(255), Stroke::new(1.0, theme::mix(theme::INK, theme::HAIRLINE_STRONG, lit)), StrokeKind::Inside);
-    painter.text(r.center(), Align2::CENTER_CENTER, label, verb_font(), theme::INK);
+    painter.rect_filled(r, CornerRadius::from(theme::TOKENS.radius.pill), fill);
+    painter.rect_stroke(
+        r,
+        CornerRadius::from(theme::TOKENS.radius.pill),
+        Stroke::new(1.0, theme::mix(theme::TOKENS.color.ink, theme::TOKENS.color.hairline_strong, lit)),
+        StrokeKind::Inside,
+    );
+    painter.text(r.center(), Align2::CENTER_CENTER, label, verb_font(), theme::TOKENS.color.ink);
     response.clicked()
 }
 
@@ -336,33 +360,35 @@ fn primer_ask(ui: &mut Ui, at: Pos2, ask: &mut PrimerAsk, verdict: Option<&(Stri
     if response.clicked() {
         ask.forward = !ask.forward;
     }
-    let ink = if ask.forward { theme::INK } else { theme::MUTED };
+    let ink = if ask.forward { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
     let painter = ui.painter();
-    painter.rect_filled(dir, CornerRadius::same(255), Color32::from_rgba_unmultiplied(255, 255, 255, 179));
+    painter.rect_filled(dir, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.glass_edge);
     painter.rect_stroke(
         dir,
-        CornerRadius::same(255),
-        Stroke::new(1.0, if ask.forward { theme::INK } else { theme::HAIRLINE_STRONG }),
+        CornerRadius::from(theme::TOKENS.radius.pill),
+        Stroke::new(1.0, if ask.forward { theme::TOKENS.color.ink } else { theme::TOKENS.color.hairline_strong }),
         StrokeKind::Inside,
     );
-    painter.text(dir.center(), Align2::CENTER_CENTER, if ask.forward { "5'→3'" } else { "3'←5'" }, theme::mono(10.5), ink);
+    painter.text(dir.center(), Align2::CENTER_CENTER, if ask.forward { "5'→3'" } else { "3'←5'" }, theme::mono(theme::TOKENS.text.caption), ink);
 
     // `.sr-primer-name`: 108 wide, white, a pill; the ring goes ink while it has the keys.
     let name = Rect::from_min_size(pos2(dir.right() + 6.0, at.y - 11.0), vec2(108.0, 22.0));
-    let font = theme::sans(12.0);
+    let font = theme::sans(theme::TOKENS.text.ui);
     let edit = egui::TextEdit::singleline(&mut ask.name)
         .id(Id::unique("sr-primer-name"))
-        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(9, 3)))
+        .frame(
+            egui::Frame::NONE.inner_margin(Margin::symmetric(theme::TOKENS.space.readout_field_x as i8, theme::TOKENS.space.readout_field_y as i8)),
+        )
         .font(font.clone())
-        .text_color(theme::INK)
-        .hint_text(egui::RichText::new("name").font(font).color(theme::MUTED))
+        .text_color(theme::TOKENS.color.ink)
+        .hint_text(egui::RichText::new("name").font(font).color(theme::TOKENS.color.muted))
         .align(Align2::LEFT_CENTER);
-    ui.painter().rect_filled(name, CornerRadius::same(255), Color32::WHITE);
+    ui.painter().rect_filled(name, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.float);
     let field = ui.put(name, edit);
     ui.painter().rect_stroke(
         name,
-        CornerRadius::same(255),
-        Stroke::new(1.0, if field.has_focus() { theme::INK } else { theme::HAIRLINE_STRONG }),
+        CornerRadius::from(theme::TOKENS.radius.pill),
+        Stroke::new(1.0, if field.has_focus() { theme::TOKENS.color.ink } else { theme::TOKENS.color.hairline_strong }),
         StrokeKind::Inside,
     );
     if !ask.focused {
@@ -382,17 +408,21 @@ fn primer_ask(ui: &mut Ui, at: Pos2, ask: &mut PrimerAsk, verdict: Option<&(Stri
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    ui.painter().rect_filled(go, CornerRadius::same(255), theme::INK);
-    icon::paint(ui.painter(), go.center(), 12.0, lucide::CHECK, Color32::WHITE);
+    ui.painter().rect_filled(go, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.ink);
+    icon::paint(ui.painter(), go.center(), 12.0, lucide::CHECK, theme::TOKENS.color.on_accent);
     if response.clicked() {
         outcome = Some(Outcome::Make { forward: ask.forward, name: ask.name.clone() });
     }
 
     if let Some((words, warn, flags)) = verdict {
-        let font = theme::mono(11.0);
+        let font = theme::mono(theme::TOKENS.text.small);
         let w = 7.0 + 5.0 + text_width(ui, words, font.clone());
         let r = Rect::from_min_size(pos2(go.right() + 6.0, at.y - 8.0), vec2(w, 16.0));
-        let (ink, dot) = if *warn { (WARN, WARN_DOT) } else { (theme::ACCENT, theme::ACCENT) };
+        let (ink, dot) = if *warn {
+            (theme::TOKENS.color.warn_text, theme::TOKENS.color.warn_dot)
+        } else {
+            (theme::TOKENS.color.accent, theme::TOKENS.color.accent)
+        };
         ui.painter().circle_filled(pos2(r.left() + 3.5, at.y), 3.5, dot);
         ui.painter().text(pos2(r.left() + 12.0, at.y), Align2::LEFT_CENTER, words, font, ink);
         // `.sr-verdict { cursor: help }`, whether or not there are flags to say.
@@ -409,7 +439,7 @@ mod tests {
     use bios_core::Construct;
     use egui::{Rect, pos2, vec2};
 
-    use super::{anneal_sites, numbers, placement, selected_bases, verdict};
+    use super::{anneal_sites, docked, numbers, placement, range, selected_bases, verdict};
 
     fn construct(sequence: &str) -> Construct {
         Construct { name: "t".into(), circular: true, sequence: sequence.into(), ..Construct::default() }
@@ -464,6 +494,25 @@ mod tests {
         let top = Rect::from_min_max(pos2(700.0, 40.0), pos2(800.0, 80.0));
         assert_eq!(placement(Some(top), None, size, pane).y, 88.0);
         assert_eq!(placement(None, None, size, pane), pos2(664.0, 850.0));
+    }
+
+    #[test]
+    fn docked_the_pill_stands_beside_the_tool_row_or_above_it_when_there_is_no_room() {
+        let tools = Rect::from_min_max(pos2(700.0, 816.0), pos2(960.0, 850.0));
+        let room = Rect::from_min_max(pos2(232.0, 38.0), pos2(1440.0, 900.0));
+        let size = vec2(378.0, 34.0);
+        assert_eq!(docked(size, tools, room), pos2(972.0, 816.0), "on the row's line, 12 to its right");
+        let narrow = Rect::from_min_max(pos2(232.0, 38.0), pos2(1200.0, 900.0));
+        let above = docked(size, tools, narrow);
+        assert_eq!(above.y, 816.0 - 12.0 - 34.0, "above the row");
+        assert!(above.x + size.x <= 1200.0 - 12.0, "and inside the room: {above:?}");
+    }
+
+    #[test]
+    fn the_range_reads_as_a_person_counts() {
+        assert_eq!(range(1199, 1799), "1,200–1,800");
+        assert_eq!(range(0, 0), "1");
+        assert_eq!(range(6000, 99), "6,001–100", "through the origin");
     }
 
     #[test]

@@ -54,11 +54,11 @@ pub struct Tools {
 /// The icon size every button in the row draws at (`size={15}`).
 const ICON: f32 = 15.0;
 /// Between the history group and the map's controls, and between the map's own groups.
-const GAP_OUTER: f32 = 14.0;
-const GAP_INNER: f32 = 6.0;
+const GAP_OUTER: f32 = theme::TOKENS.space.tool_group_gap;
+const GAP_INNER: f32 = theme::TOKENS.space.sm;
 
 /// The scrim's run-up above the row, where it fades out.
-const SCRIM_RUN: f32 = 72.0;
+const SCRIM_RUN: f32 = bios_layout::pane::SCRIM_RUN as f32;
 
 /// Where the row put the panels' buttons, for a popover to hang from.
 #[derive(Clone, Copy, Debug)]
@@ -71,7 +71,10 @@ pub struct Placed {
 
 /// Draws the row in `pane`, standing with its bottom at `bottom` (the floor less `--tools-air`).
 pub fn show(ui: &mut Ui, pane: Rect, bottom: f32, tools: &Tools) -> (Option<Action>, Placed) {
-    scrim(ui, pane, bottom);
+    // Map only, nothing scrolls under the row, so there is nothing for a fade to lift it off.
+    if tools.focus != Focus::Map {
+        scrim(ui, pane, bottom);
+    }
     let undo_tip = "Back (⌘Z)";
     let redo_tip = "Forward (⌘⇧Z)";
     let history = [
@@ -128,7 +131,7 @@ fn scrim(ui: &Ui, pane: Rect, bottom: f32) {
         let y = floor - t * height;
         let ground = 1.0 - 0.45 * t;
         let mask = if t <= 0.34 { 0.92 } else { 0.92 * (1.0 - (t - 0.34) / 0.66) };
-        let color = theme::alpha(theme::CELL, ground * mask);
+        let color = theme::alpha(theme::TOKENS.color.cell, ground * mask);
         let base = mesh.vertices.len() as u32;
         mesh.vertices.push(Vertex { pos: Pos2::new(pane.left(), y), uv: WHITE_UV, color });
         mesh.vertices.push(Vertex { pos: Pos2::new(pane.right(), y), uv: WHITE_UV, color });

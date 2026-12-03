@@ -85,8 +85,8 @@ Bios is not an ArtCraft repository, so four rules are met differently. Nothing e
 1. **Projects that stay organised and easy to find.** One copy of each construct, in a project,
    never a pile of renamed files.
 2. **Sharing** a project with other people.
-3. **A good editor.** The look and feel of the Bios web app is the reference; match it before
-   changing it.
+3. **A good editor.** Bios began as a port of a web app by the same owner, which is now retired.
+   That app is history, not a specification: design what is right for this one.
 4. **Any agent, over MCP.** Bios has no agent of its own and must not grow one. A person's own
    agent connects and works on their projects with them.
 5. **Lineage and history.** What was built from what; every change kept with who made it; any
@@ -113,8 +113,8 @@ new crate is added to the table in `xtask/src/layers.rs`.
 | 4 | `bios-engine` | The session and the command registry. Every edit is one journaled command. Also `editor`: what a key press does to a construct being edited by hand, with no drawing and no saving. |
 | 5 | `bios-mcp` | The MCP tools, built on the registry. |
 | 5 | `bios-update` | Bios updating itself from its GitHub releases (craft-update): the updater the window and `bios-cli` hand the engine for `check_for_update` and `update_bios`. |
-| 6 | `bios-ui` | Drawing. The only library crate that may use egui. |
-| 7 | `bios`, `bios-cli`, `xtask` | The window, the headless command line, the checks. |
+| 6 | `bios-ui` | Drawing, and the tokens it draws with (`theme::TOKENS`, see DESIGN.md). Below the window, the only crate that may use egui. |
+| 7 | `bios`, `bios-cli`, `xtask` | The window (a library and a thin binary, so `examples/snapshot.rs` can draw it without one), the headless command line, the checks. |
 
 
 ## A project on disk
@@ -225,9 +225,25 @@ cargo xtask ci
 ```
 
 It runs the formatter, clippy with warnings denied, every test, the asset check and the layer
-check. For anything that draws, also look at it: `bios <project or file> --shot out.png` saves a
-picture of the window and quits (`--open <plasmid>` picks what is open, `--after <seconds>` waits
-first, so the picture can show a change made from outside while the window was up).
+check.
+
+**Every change to the interface is checked by looking at it.** Run
+
+```
+cargo run -p bios --example snapshot
+```
+
+and open the PNGs it writes to `target/snapshots/` for every screen the change touches. It draws
+the window's main screens offscreen with sample data, so it needs no window and no project of your
+own. A change that draws is not done until you have looked at the pictures and they show what was
+meant; say which ones you looked at. A change that should look the same (a refactor, a move of a
+value into the tokens) is compared pixel for pixel with the pictures from before it. Colours, type
+sizes, spacing and radii come from `theme::TOKENS` and follow DESIGN.md; a value written at the
+call site is a bug.
+
+For a state the snapshots do not reach, `bios <project or file> --shot out.png` saves a picture of
+the real window and quits (`--open <plasmid>` picks what is open, `--after <seconds>` waits first,
+so the picture can show a change made from outside while the window was up).
 
 For anything an agent can call, try it as an agent would: `bios-cli run <project> <command>
 '<json>'`, or connect a real agent to `bios-cli mcp <project>` (or `bios-cli mcp`, which serves the

@@ -12,6 +12,7 @@ pub mod binder_card;
 pub mod build_console;
 pub mod build_folder;
 pub mod build_nav;
+pub mod build_stage;
 pub mod canvas_tools;
 pub mod changes;
 pub mod contents_panel;

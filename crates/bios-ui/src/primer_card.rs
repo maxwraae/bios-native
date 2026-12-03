@@ -9,17 +9,12 @@ use bios_core::primer::{PrimerSearchOptions, find_primer_sites};
 use bios_core::primer_quality::primer_flags;
 use bios_core::seq::{DNA_TM_DEFAULTS, gc_content, tm};
 use bios_core::{Construct, Strand};
-use egui::epaint::Shadow;
 use egui::{Align2, Color32, FontId, Id, Pos2, Rect, Stroke, pos2, vec2};
 
 use crate::theme;
 
 /// Above this length a "primer" is a fragment, and its 3' design flags would be noise.
 const QUALITY_MAX: usize = 60;
-/// The primer's violet, spent only on the key dot and the direction.
-const VIOLET: Color32 = theme::hex(0x6d3bd1);
-/// `.primer-card-tag.is-warn`.
-const WARN: Color32 = theme::hex(0xb7791f);
 const MAX_W: f32 = 360.0;
 
 /// What the card says about one primer.
@@ -99,11 +94,11 @@ pub fn show(ctx: &egui::Context, facts: &PrimerFacts, rect: Rect) {
             |ui| {
                 ui.set_opacity(shown);
                 egui::Frame::new()
-                    .fill(theme::FLOAT)
-                    .stroke(Stroke::new(1.0, theme::HAIRLINE))
-                    .corner_radius(theme::RADIUS)
-                    .inner_margin(egui::Margin::symmetric(14, 9))
-                    .shadow(Shadow { offset: [0, 14], blur: 32, spread: 0, color: Color32::from_rgba_unmultiplied(45, 30, 80, 60) })
+                    .fill(theme::TOKENS.color.float)
+                    .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
+                    .corner_radius(theme::TOKENS.radius.card)
+                    .inner_margin(egui::Margin::symmetric(theme::TOKENS.space.primer_card_x as i8, theme::TOKENS.space.primer_card_y as i8))
+                    .shadow(theme::TOKENS.shadow.primer_card)
                     .show(ui, |ui| body(ui, facts));
             },
         );
@@ -119,7 +114,7 @@ fn line(painter: &egui::Painter, at: Pos2, parts: &[(String, FontId, Color32)]) 
     let mut x = at.x;
     for (i, (text, font, color)) in parts.iter().enumerate() {
         if i > 0 {
-            let dot = painter.text(pos2(x, at.y), Align2::LEFT_CENTER, "·", mono(12.0), theme::HAIRLINE_STRONG);
+            let dot = painter.text(pos2(x, at.y), Align2::LEFT_CENTER, "·", mono(theme::TOKENS.text.ui), theme::TOKENS.color.hairline_strong);
             x = dot.right() + 6.0;
         }
         let drawn = painter.text(pos2(x, at.y), Align2::LEFT_CENTER, text, font.clone(), *color);
@@ -129,44 +124,81 @@ fn line(painter: &egui::Painter, at: Pos2, parts: &[(String, FontId, Color32)]) 
 }
 
 fn body(ui: &mut egui::Ui, facts: &PrimerFacts) {
-    let row_h = 12.0 * 1.3;
+    let row_h = theme::TOKENS.text.ui * 1.3;
     let [dir, len, gc, tm_words] = facts.facts();
-    let name_font = theme::mono_weight(12.0, theme::Weight::Semibold);
+    let name_font = theme::mono_weight(theme::TOKENS.text.ui, theme::Weight::Semibold);
     // The width the first line needs, and the bases wrapped to it (at most the card's width).
     let probe = |text: &str, font: FontId| crate::primitives::text_width(ui, text, font);
     let first_w = 7.0
         + 6.0
         + probe(&facts.name, name_font.clone())
         + 6.0
-        + probe(&dir, mono(11.0))
-        + [&len, &gc, &tm_words].iter().map(|t| 6.0 + probe("·", mono(12.0)) + 6.0 + probe(t, mono(12.0))).sum::<f32>();
+        + probe(&dir, mono(theme::TOKENS.text.small))
+        + [&len, &gc, &tm_words]
+            .iter()
+            .map(|t| 6.0 + probe("·", mono(theme::TOKENS.text.ui)) + 6.0 + probe(t, mono(theme::TOKENS.text.ui)))
+            .sum::<f32>();
     let width = first_w.min(MAX_W - 28.0);
     let (r, _) = ui.allocate_exact_size(vec2(width, row_h), egui::Sense::hover());
     let painter = ui.painter().clone();
-    painter.circle_filled(pos2(r.left() + 3.5, r.center().y), 3.5, VIOLET);
-    let name = painter.text(pos2(r.left() + 13.0, r.center().y), Align2::LEFT_CENTER, &facts.name, name_font, theme::INK);
-    let dir_drawn = painter.text(pos2(name.right() + 6.0, r.center().y), Align2::LEFT_CENTER, &dir, mono(11.0), VIOLET);
-    let rest: Vec<(String, FontId, Color32)> = [len, gc, tm_words].into_iter().map(|t| (t, mono(12.0), theme::MUTED)).collect();
-    let dot = painter.text(pos2(dir_drawn.right() + 6.0, r.center().y), Align2::LEFT_CENTER, "·", mono(12.0), theme::HAIRLINE_STRONG);
+    painter.circle_filled(pos2(r.left() + 3.5, r.center().y), 3.5, theme::TOKENS.color.primer_violet);
+    let name = painter.text(pos2(r.left() + 13.0, r.center().y), Align2::LEFT_CENTER, &facts.name, name_font, theme::TOKENS.color.ink);
+    let dir_drawn = painter.text(
+        pos2(name.right() + 6.0, r.center().y),
+        Align2::LEFT_CENTER,
+        &dir,
+        mono(theme::TOKENS.text.small),
+        theme::TOKENS.color.primer_violet,
+    );
+    let rest: Vec<(String, FontId, Color32)> =
+        [len, gc, tm_words].into_iter().map(|t| (t, mono(theme::TOKENS.text.ui), theme::TOKENS.color.muted)).collect();
+    let dot = painter.text(
+        pos2(dir_drawn.right() + 6.0, r.center().y),
+        Align2::LEFT_CENTER,
+        "·",
+        mono(theme::TOKENS.text.ui),
+        theme::TOKENS.color.hairline_strong,
+    );
     line(&painter, pos2(dot.right() + 6.0, r.center().y), &rest);
 
     // `.primer-card-bases`: 5' and 3' small at the ends, the oligo spaced a little, wrapping.
-    ui.add_space(6.0);
+    ui.add_space(theme::TOKENS.space.sm);
     let mut job = egui::text::LayoutJob::default();
     let end = |job: &mut egui::text::LayoutJob, text: &str| {
-        job.append(text, 5.0, egui::TextFormat { font_id: mono(9.0), color: theme::MUTED, valign: egui::Align::Center, ..Default::default() });
+        job.append(
+            text,
+            5.0,
+            egui::TextFormat {
+                font_id: mono(theme::TOKENS.text.micro),
+                color: theme::TOKENS.color.muted,
+                valign: egui::Align::Center,
+                ..Default::default()
+            },
+        );
     };
     end(&mut job, "5'");
-    job.append(&facts.bases, 5.0, egui::TextFormat { font_id: mono(11.0), color: theme::INK, extra_letter_spacing: 0.44, ..Default::default() });
+    job.append(
+        &facts.bases,
+        5.0,
+        egui::TextFormat {
+            font_id: mono(theme::TOKENS.text.small),
+            color: theme::TOKENS.color.ink,
+            extra_letter_spacing: 0.44,
+            ..Default::default()
+        },
+    );
     end(&mut job, "3'");
     job.wrap = egui::text::TextWrapping { max_width: width, break_anywhere: true, ..Default::default() };
     let galley = ui.fonts_mut(|f| f.layout_job(job));
     let (r, _) = ui.allocate_exact_size(vec2(width, galley.size().y), egui::Sense::hover());
-    ui.painter().galley(r.min, galley, theme::INK);
-    ui.add_space(5.0);
+    ui.painter().galley(r.min, galley, theme::TOKENS.color.ink);
+    ui.add_space(theme::TOKENS.space.oligo_card_gap);
 
-    let status: Vec<(String, FontId, Color32)> =
-        facts.status().into_iter().map(|(text, warn)| (text, mono(12.0), if warn { WARN } else { theme::ACCENT })).collect();
+    let status: Vec<(String, FontId, Color32)> = facts
+        .status()
+        .into_iter()
+        .map(|(text, warn)| (text, mono(theme::TOKENS.text.ui), if warn { theme::TOKENS.color.warn_text } else { theme::TOKENS.color.accent }))
+        .collect();
     let (r, _) = ui.allocate_exact_size(vec2(width, row_h), egui::Sense::hover());
     line(ui.painter(), pos2(r.left(), r.center().y), &status);
 }

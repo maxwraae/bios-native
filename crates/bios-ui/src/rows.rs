@@ -35,8 +35,15 @@ const RULE_FIFTH: f32 = 0.11;
 const RULE_TENTH: f32 = 0.165;
 const RULE_FIFTIETH: f32 = 0.352;
 const RUNG: f32 = 0.55;
-/// The amino acids' ink (`.seq-aa { fill: #0d5334 }`): a calm extension of the CDS, not a rainbow.
-const AMINO_INK: Color32 = theme::hex(0x0d5334);
+/// The selection's blue over the row, and its two edges.
+const SELECTION: f32 = 0.13;
+const SELECTION_EDGE: f32 = 0.6;
+/// Where the caret's number sits: the middle of the gap over its row.
+const CARET_TAG_Y: f64 = -track::ROW_GAP / 2.0;
+/// How near a fiftieth's number may be to the caret's before it gives way.
+const CARET_CLEAR: f64 = 36.0;
+/// Air over the first row, the same half gap every row has below it, so the numbers over it read.
+const TOP_AIR: f64 = layout::SHEET_AIR;
 
 /// An oligo drawn in the primer lane that is not one of the construct's features: a held binder's
 /// site, or one of Find's alignments. Neither is in the file.
@@ -199,7 +206,7 @@ fn orfs_of(c: &Construct) -> Vec<Shown> {
             directional: true,
             locations: None,
             bases: None,
-            ribbon: theme::PRIMER_RIBBON,
+            ribbon: theme::TOKENS.ribbon.primer,
         })
         .collect()
 }
@@ -350,7 +357,7 @@ fn shown(index: usize, f: &Feature, sequence: &str) -> Shown {
         runs: None,
         oligo: None,
         name,
-        ribbon: theme::PRIMER_RIBBON,
+        ribbon: theme::TOKENS.ribbon.primer,
     }
 }
 
@@ -361,7 +368,7 @@ fn shown_binder(index: usize, s: &BinderSite) -> Shown {
         index: usize::MAX,
         oligo: Some(Oligo::Binder(index)),
         name: site_label(s),
-        color: theme::PRIMER_EDGE,
+        color: theme::TOKENS.color.primer_edge,
         start: s.site.start as i64,
         end: s.site.end as i64,
         forward: s.site.forward,
@@ -369,7 +376,7 @@ fn shown_binder(index: usize, s: &BinderSite) -> Shown {
         locations: None,
         bases: Some(annealed_bases(s).to_string()),
         runs: None,
-        ribbon: theme::PRIMER_RIBBON,
+        ribbon: theme::TOKENS.ribbon.primer,
     }
 }
 
@@ -382,7 +389,7 @@ fn shown_probe(index: usize, h: &AlignHit, c: &Construct) -> Shown {
         index: usize::MAX,
         oligo: Some(Oligo::Probe(index)),
         name: probe_name(h),
-        color: theme::PRIMER_EDGE,
+        color: theme::TOKENS.color.primer_edge,
         start: (h.alignment.start % n) as i64,
         end: (h.alignment.end % n) as i64,
         forward: h.alignment.forward,
@@ -390,7 +397,7 @@ fn shown_probe(index: usize, h: &AlignHit, c: &Construct) -> Shown {
         locations: None,
         bases: Some(template_aligned_bases(&runs)),
         runs: Some(runs),
-        ribbon: theme::PRIMER_RIBBON,
+        ribbon: theme::TOKENS.ribbon.primer,
     }
 }
 
@@ -402,7 +409,7 @@ fn shown_found(index: usize, m: &Found, c: &Construct) -> Shown {
         index: usize::MAX,
         oligo: Some(Oligo::Found(index)),
         name: "found".to_string(),
-        color: theme::FOUND_RIBBON.edge,
+        color: theme::TOKENS.ribbon.found.edge,
         start: m.start as i64,
         end: m.end as i64,
         forward: m.forward,
@@ -410,7 +417,7 @@ fn shown_found(index: usize, m: &Found, c: &Construct) -> Shown {
         locations: None,
         bases: Some(if m.forward { top } else { seq::revcomp(&top) }),
         runs: None,
-        ribbon: theme::FOUND_RIBBON,
+        ribbon: theme::TOKENS.ribbon.found,
     }
 }
 
@@ -425,7 +432,7 @@ fn shown_join(index: usize, j: &Join, c: &Construct) -> Shown {
         index: usize::MAX,
         oligo: Some(Oligo::Join(index)),
         name: j.tm.map_or_else(|| "overlap".to_string(), |tm| format!("overlap · {tm:.1} °C")),
-        color: theme::JOIN_RIBBON.edge,
+        color: theme::TOKENS.ribbon.join.edge,
         start: j.start as i64,
         end: j.end as i64,
         forward: true,
@@ -433,7 +440,7 @@ fn shown_join(index: usize, j: &Join, c: &Construct) -> Shown {
         locations: None,
         bases: Some(crate::selection_readout::selected_bases(c, j.start, j.end)),
         runs: None,
-        ribbon: theme::JOIN_RIBBON,
+        ribbon: theme::TOKENS.ribbon.join,
     }
 }
 
@@ -826,7 +833,7 @@ pub fn lit_feature(ctx: &egui::Context) -> Option<usize> {
 fn center_on(ui: &mut egui::Ui, plan: &Plan, viewport: Rect, base: usize) {
     let index = usize::try_from(layout::row_of_base(base as i64, plan.metrics.bps_per_row)).unwrap_or(0).min(plan.rows.len().saturating_sub(1));
     if let (Some(&top), Some(&next)) = (plan.plan.tops.get(index), plan.plan.tops.get(index + 1)) {
-        let want = (top + (next - top) / 2.0 - f64::from(viewport.height()) / 2.0).max(0.0) as f32;
+        let want = (TOP_AIR + top + (next - top) / 2.0 - f64::from(viewport.height()) / 2.0).max(0.0) as f32;
         ui.scroll_with_delta(vec2(0.0, viewport.min.y - want));
     }
 }
@@ -837,7 +844,7 @@ fn hand_back(ui: &egui::Ui, plan: &Plan, viewport: Rect, key: &str) -> Option<Ge
     if !layout::rows_hand_back(plan.metrics.char_width) || plan.rows.is_empty() {
         return None;
     }
-    let index = layout::row_at(&plan.plan, f64::from(viewport.center().y));
+    let index = layout::row_at(&plan.plan, f64::from(viewport.center().y) - TOP_AIR);
     let start = plan.rows.get(index).map_or(0, |r| r.start);
     let base = (start + plan.metrics.bps_per_row / 2).clamp(0, plan.rows.last().map_or(0, |r| r.end));
     ui.data_mut(|d| d.insert_temp(zoom_id(key), layout::DEFAULT_CHAR_WIDTH));
@@ -911,6 +918,9 @@ pub struct Options<'a> {
     /// Room kept under the last row so it can scroll out from under the floating tool row
     /// (`.seq-rows-content { padding-bottom }`).
     pub run_off: f32,
+    /// How much of the rows' bottom the floating tool row and its fade cover: a row brought into
+    /// view is kept above it.
+    pub foot: f32,
     /// The cut sites to draw, as the scissors dial chose them. `None` draws the default ones.
     pub sites: Option<&'a [CutSite]>,
     /// What the layers popover shows: the rows honour Enzyme names and the base colour.
@@ -1070,11 +1080,10 @@ pub fn show_with(ui: &mut egui::Ui, c: &Construct, revision: u64, cache: &mut Op
     let mut gesture = None;
     egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt(("rows", options.key)).show_viewport(ui, |ui, viewport| {
         ui.set_width(width);
-        // The first row starts at the top of the sheet, with no air above it: the web places row 0 at
-        // `top: 0` of `.seq-rows-content`, so the number over a fiftieth in it stands above the
-        // scroller and is clipped, as it is there (SequenceRows.tsx 1318, `.seq-rows-content`).
-        ui.set_height(plan.plan.height as f32 + options.run_off.max(0.0));
-        let origin = ui.min_rect().min;
+        // The first row gets the half gap over it that every row has below it, so the numbers
+        // over it (a fiftieth's, the caret's) are not clipped by the scroller.
+        ui.set_height((TOP_AIR + plan.plan.height) as f32 + options.run_off.max(options.foot).max(0.0));
+        let origin = ui.min_rect().min + vec2(0.0, TOP_AIR as f32);
         let left = origin.x + (plan.metrics.margin_width / 2.0) as f32;
         let sheet_rect = ui.min_rect();
         let response = ui.interact(sheet_rect, ui.scope_id().with("sheet"), egui::Sense::click_and_drag());
@@ -1182,7 +1191,7 @@ pub fn show_with(ui: &mut egui::Ui, c: &Construct, revision: u64, cache: &mut Op
             ui.data_mut(|d| d.remove::<(i64, f32)>(anchor_id(options.key)));
             let index = usize::try_from(layout::row_of_base(bp, plan.metrics.bps_per_row)).unwrap_or(0).min(plan.rows.len().saturating_sub(1));
             if let Some(&top) = plan.plan.tops.get(index) {
-                let want = top as f32 - y;
+                let want = (TOP_AIR + top) as f32 - y;
                 ui.scroll_with_delta(vec2(0.0, viewport.min.y - want));
             }
         }
@@ -1196,12 +1205,11 @@ pub fn show_with(ui: &mut egui::Ui, c: &Construct, revision: u64, cache: &mut Op
         }
         if let Some(base) = cursor.reveal {
             let index = usize::try_from(layout::row_of_base(base as i64, plan.metrics.bps_per_row)).unwrap_or(0);
-            if let (Some(&top), Some(&next)) = (plan.plan.tops.get(index), plan.plan.tops.get(index + 1)) {
-                let row = Rect::from_min_max(pos2(sheet_rect.left(), origin.y + top as f32), pos2(sheet_rect.right(), origin.y + next as f32));
-                // At once: a glide through thousands of bases is a wait, and says nothing.
-                // Only as far as it takes to bring the row into view: a caret walked down with the
-                // arrows should move the page a row at a time, not recentre it at every step.
-                ui.scroll_to_rect_animation(row, None, egui::style::ScrollAnimation::none());
+            // At once: a glide through thousands of bases is a wait, and says nothing. Clear of the
+            // tool row, where a jump used to land the row it was for.
+            let (scroll, height) = (f64::from(viewport.min.y), f64::from(viewport.height()));
+            if let Some(want) = layout::reveal_offset(&plan.plan, index, scroll, height, f64::from(options.foot)) {
+                ui.scroll_with_delta(vec2(0.0, (scroll - want) as f32));
             }
         }
         // What the pointer was on when the rows were last drawn: the bars claim the pointer as
@@ -1210,12 +1218,12 @@ pub fn show_with(ui: &mut egui::Ui, c: &Construct, revision: u64, cache: &mut Op
         let wash = hover.and_then(|_| washed(plan, &before));
         let hot_cut = hover.and_then(|_| hot_cut(plan, &before));
         let painter = ui.painter();
-        let first = layout::row_at(&plan.plan, f64::from(viewport.min.y));
+        let first = layout::row_at(&plan.plan, f64::from(viewport.min.y) - TOP_AIR);
         for index in first..plan.rows.len() {
             let (Some(&top), Some(&next)) = (plan.plan.tops.get(index), plan.plan.tops.get(index + 1)) else {
                 break;
             };
-            if top as f32 > viewport.max.y {
+            if (TOP_AIR + top) as f32 > viewport.max.y {
                 break;
             }
             let sheet = Sheet {
@@ -1425,8 +1433,8 @@ pub fn show_strip(
         pos2(left + content_w + 8.0, origin.y + (off + bands.duplex - 8.0) as f32),
         egui::Align2::LEFT_TOP,
         g.last.to_string(),
-        theme::mono(13.0),
-        theme::MUTED,
+        theme::mono(theme::TOKENS.text.body),
+        theme::TOKENS.color.muted,
     );
     // A press on a bar is about the bar. The strip is not where a primer is dragged.
     if let Some((feature, start, end)) = on_bar.get() {
@@ -1445,19 +1453,19 @@ pub fn show_strip(
 /// (lines 3317-3332). Calm greys every letter; the others colour A, T, C and G only, in either
 /// case, and leave anything else in the strands' ink (`.seq-row-bases`).
 pub fn base_color(style: BaseStyle, base: &str) -> Color32 {
-    let (a, t, c, g) = match style {
-        BaseStyle::Calm => return theme::MUTED,
-        BaseStyle::Black => return theme::INK,
-        BaseStyle::Muted => (0xa9772f, 0xb0494b, 0x4a6fb0, 0x3f8158),
-        BaseStyle::Vivid => (0xe07a00, 0xda1f22, 0x045afa, 0x00934e),
-        BaseStyle::GcAt => (0xb3a795, 0xb3a795, 0x0e7c86, 0x0e7c86),
+    let ink = match style {
+        BaseStyle::Calm => return theme::TOKENS.color.muted,
+        BaseStyle::Black => return theme::TOKENS.color.ink,
+        BaseStyle::Muted => theme::TOKENS.color.bases_muted,
+        BaseStyle::Vivid => theme::TOKENS.color.bases_vivid,
+        BaseStyle::GcAt => theme::TOKENS.color.bases_gc_at,
     };
     match base {
-        "A" | "a" => theme::hex(a),
-        "T" | "t" => theme::hex(t),
-        "C" | "c" => theme::hex(c),
-        "G" | "g" => theme::hex(g),
-        _ => theme::INK,
+        "A" | "a" => ink.a,
+        "T" | "t" => ink.t,
+        "C" | "c" => ink.c,
+        "G" | "g" => ink.g,
+        _ => theme::TOKENS.color.ink,
     }
 }
 
@@ -1555,31 +1563,28 @@ impl Sheet<'_> {
         let [primers_above, primers_below] = &content.primers;
 
         self.band(row);
+        // The selection goes down first, so the washes that say what the pointer is on stay
+        // readable on top of it.
+        let pieces = self.selected(row);
+        self.selection(&pieces, off, &bands);
         self.wash(row, off, &bands);
         self.leaving(row, off, &bands);
         self.cut_site(row, off, &bands);
-        // The selection's fill goes down first, under the scale and the letters it is showing.
-        let pieces = self.selected(row);
-        for span in &pieces {
-            let (top, bottom) = (off + track::SPACER, off + bands.after_strands);
-            let rect = Rect::from_min_max(self.at(span.x_start, top), self.at(span.x_start + span.width, bottom));
-            self.painter.rect_filled(rect, 0.0, theme::CELL_ACTIVE);
-            let mut seen = self.seen.borrow_mut();
-            if seen.selection.is_none_or(|was| rect.top() < was.top()) && rect.bottom() > self.painter.clip_rect().top() {
-                seen.selection = Some(rect);
-                seen.selection_gap = Some(self.at(0.0, -track::ROW_GAP / 2.0).y);
-            }
-        }
+        let caret = self.caret_in(row);
         if self.plan.tracks.axis {
-            self.rules(row, off + track::SPACER, off + bands.after_strands);
+            self.rules(row, off + track::SPACER, off + bands.after_strands, caret);
         }
+        // Under every bar and name, so they show in the air between the lanes and across the
+        // bases and never cut through a label.
+        self.edges(&pieces, caret);
         // The forward strand's own, above it, stacked outward from the bases: primers sit nearest
         // on both sides, so the row is symmetrical about its molecule.
         // Above, read outward from the duplex: ORFs outermost, then parts, then features, then
         // primers (`upOrfs`, `upParts`, `upFeatures`, `upPrimers`).
         let [parts_above, parts_below] = &content.parts;
         let [orfs_above, orfs_below] = &content.orfs;
-        let above_top = off - layout::lane_block_height(content.lanes.above);
+        // The enzyme names take the lanes nearest the bases; the stack stands on top of them.
+        let above_top = off - layout::names_height(content.lanes) - layout::lane_block_height(content.lanes.above);
         self.orfs(orfs_above, above_top);
         let above_top = above_top + orfs_above.height;
         self.features(&self.plan.parts, Kind::Part, parts_above, above_top);
@@ -1598,11 +1603,11 @@ impl Sheet<'_> {
         self.orfs(orfs_below, after_parts);
         let after_orfs = after_parts + orfs_below.height;
         self.residues(&content.residues, after_orfs);
-        self.edges(row, &pieces);
         self.cuts(row, &content.cuts, off);
         // The ribbons take the very top of the row, above the enzyme names: a relationship spans
         // the molecule and everything else in the row is about one place in it.
         self.interactions(&content.inter);
+        self.caret_position(caret);
     }
 
     /// Whether this feature steps back: the layer is asking what is wired to the lit feature, and
@@ -1616,7 +1621,7 @@ impl Sheet<'_> {
     fn interactions(&self, pieces: &[EdgePiece]) {
         for p in pieces {
             let lit = self.lit.is_none() || (self.plan.graph.is_lit(self.lit, p.actor) && self.plan.graph.is_lit(self.lit, p.target));
-            let base = self.c.features.get(p.actor).map_or(theme::MUTED, crate::acts_on::wire_color);
+            let base = self.c.features.get(p.actor).map_or(theme::TOKENS.color.muted, crate::acts_on::wire_color);
             let color = if lit { base } else { theme::alpha(base, 0.14) };
             let d = edge_layout::drawing(p, 0.0);
             let line: Vec<Pos2> = d.line.iter().map(|&(x, y)| self.at(x, y)).collect();
@@ -1629,7 +1634,7 @@ impl Sheet<'_> {
                 Anchor::Middle => Align::Center,
                 Anchor::End => Align::Max,
             };
-            self.text(d.label_at, anchor, &p.label, theme::sans(10.5), color);
+            self.text(d.label_at, anchor, &p.label, theme::sans(theme::TOKENS.text.caption), color);
         }
     }
 
@@ -1659,7 +1664,7 @@ impl Sheet<'_> {
         let Some((f, primer)) = self.wash else {
             return;
         };
-        let color = if primer { theme::PRIMER_WASH } else { theme::alpha(f.color, 0.22) };
+        let color = if primer { theme::TOKENS.color.primer_wash } else { theme::alpha(f.color, 0.22) };
         let (top, height) = if f.forward { (off + track::SPACER, track::SEQUENCE) } else { (off + bands.rung_bottom, track::REVERSE_SEQUENCE) };
         for (from, to) in layout::unwrap(f.start, f.end, self.c.len() as i64) {
             if let Some(span) = layout::span_in_row(from, to, row, self.plan.metrics.char_width) {
@@ -1683,8 +1688,21 @@ impl Sheet<'_> {
         for (from, to) in layout::unwrap(from as i64, to as i64, self.c.len() as i64) {
             if let Some(span) = layout::span_in_row(from, to, row, self.plan.metrics.char_width) {
                 let rect = Rect::from_min_max(self.at(span.x_start, top), self.at(span.x_start + span.width, bottom));
-                self.painter.rect_filled(rect, 0.0, theme::LEAVING);
+                self.painter.rect_filled(rect, 0.0, theme::TOKENS.color.leaving);
+                self.hatch(rect);
             }
+        }
+    }
+
+    /// Thin diagonal strokes across `rect`: the stretch a build takes out, struck through.
+    fn hatch(&self, rect: Rect) {
+        const STEP: f32 = 6.0;
+        let painter = self.painter.with_clip_rect(rect.intersect(self.painter.clip_rect()));
+        let rise = rect.height();
+        let mut x = rect.left() - rise;
+        while x < rect.right() {
+            painter.line_segment([pos2(x, rect.bottom()), pos2(x + rise, rect.top())], Stroke::new(1.0, theme::TOKENS.color.leaving_hatch));
+            x += STEP;
         }
     }
 
@@ -1698,7 +1716,13 @@ impl Sheet<'_> {
         for (from, to) in layout::unwrap(from, to, self.c.len() as i64) {
             if let Some(span) = layout::span_in_row(from, to, row, self.plan.metrics.char_width) {
                 let rect = Rect::from_min_max(self.at(span.x_start, top), self.at(span.x_start + span.width, bottom));
-                self.painter.rect(rect, 2.0, theme::CUT_SITE_WASH, Stroke::new(1.0, theme::CUT_SITE), egui::StrokeKind::Inside);
+                self.painter.rect(
+                    rect,
+                    theme::TOKENS.radius.bar,
+                    theme::TOKENS.color.cut_site_wash,
+                    Stroke::new(1.0, theme::TOKENS.color.cut_site),
+                    egui::StrokeKind::Inside,
+                );
             }
         }
     }
@@ -1733,57 +1757,113 @@ impl Sheet<'_> {
             .collect()
     }
 
-    /// Where a selection starts and ends, and the caret: one straight line the whole height of
-    /// the row, through the bars above and below, so that where you are reads against a feature or
-    /// a primer and not only against the letters. A selection that merely carries on into the next
-    /// row has no edge there.
-    fn edges(&self, row: Row, pieces: &[layout::Span]) {
+    /// The selection, the whole height of the row in the map's blue. Max, 2026-12-02: the marking
+    /// covered only the letters, and reaching up to the line would make it easier to see. As a
+    /// column through everything stacked on the bases it reads at a glance, and the blue keeps it
+    /// apart from the grey of the row bands and of the stretch a build takes out.
+    fn selection(&self, pieces: &[layout::Span], off: f64, bands: &layout::Bands) {
         let bottom = self.height - track::ROW_GAP;
         for span in pieces {
+            let column = Rect::from_min_max(self.at(span.x_start, 0.0), self.at(span.x_start + span.width, bottom));
+            self.painter.rect_filled(column, 0.0, theme::alpha(theme::TOKENS.color.sana_blue, SELECTION));
+            // The menu, the cards and the readout still stand by the bases, not the whole column.
+            let rect = Rect::from_min_max(self.at(span.x_start, off + track::SPACER), self.at(span.x_start + span.width, off + bands.after_strands));
+            let mut seen = self.seen.borrow_mut();
+            if seen.selection.is_none_or(|was| rect.top() < was.top()) && rect.bottom() > self.painter.clip_rect().top() {
+                seen.selection = Some(rect);
+                seen.selection_gap = Some(self.at(0.0, -track::ROW_GAP / 2.0).y);
+            }
+        }
+    }
+
+    /// The gap the caret stands in, and its x, when it stands in this row. A caret at a row break
+    /// belongs to the row it starts, so it is drawn once, unless it is after the very last base.
+    fn caret_in(&self, row: Row) -> Option<(i64, f64)> {
+        if self.cursor.selection.is_some() {
+            return None;
+        }
+        let caret = i64::try_from(self.cursor.caret?).ok()?;
+        let last = self.index + 1 == self.plan.rows.len();
+        let here = caret >= row.start && (caret <= row.end || (last && caret == row.end + 1));
+        here.then(|| (caret, (caret - row.start) as f64 * self.plan.metrics.char_width))
+    }
+
+    /// Where a selection starts and ends, and the caret: one straight line the whole height of
+    /// the row, so where you are reads against a feature or a primer and not only against the
+    /// letters. Drawn before the lanes, so a bar or a name covers it instead of being cut by it. A
+    /// selection that merely carries on into the next row has no edge there.
+    fn edges(&self, pieces: &[layout::Span], caret: Option<(i64, f64)>) {
+        let bottom = self.height - track::ROW_GAP;
+        let edge = theme::alpha(theme::TOKENS.color.sana_blue, SELECTION_EDGE);
+        for span in pieces {
             if !span.clipped_left {
-                self.line((span.x_start, 0.0), (span.x_start, bottom), 1.0, theme::INK);
+                self.line((span.x_start, 0.0), (span.x_start, bottom), 1.0, edge);
             }
             if !span.clipped_right {
-                self.line((span.x_start + span.width, 0.0), (span.x_start + span.width, bottom), 1.0, theme::INK);
+                self.line((span.x_start + span.width, 0.0), (span.x_start + span.width, bottom), 1.0, edge);
             }
         }
-        let Some(caret) = self.cursor.caret.map(|caret| caret as i64).filter(|_| self.caret_on && self.cursor.selection.is_none()) else {
+        if let Some((_, x)) = caret.filter(|_| self.caret_on) {
+            self.line((x, 0.0), (x, bottom), 1.5, theme::TOKENS.color.ink);
+        }
+    }
+
+    /// The caret's position, in the gap over its row where the rule numbers stand. Max,
+    /// 2026-12-02: the caret only blinked, and should say the number you are at. It counts as the
+    /// rules do, so a caret after base 1,450 reads "1,450" and stands where the rule marked 1,450
+    /// would. It does not blink: a number that comes and goes is one you have to wait for.
+    fn caret_position(&self, caret: Option<(i64, f64)>) {
+        let Some((gap, x)) = caret else {
             return;
         };
-        if caret >= row.start && caret <= row.end + 1 {
-            let x = (caret - row.start) as f64 * self.plan.metrics.char_width;
-            self.line((x, 0.0), (x, bottom), 1.5, theme::INK);
-        }
+        let text = crate::selection_readout::thousands(usize::try_from(gap).unwrap_or(0));
+        let galley = self.painter.layout_no_wrap(text, theme::mono_weight(theme::TOKENS.text.ruler, Weight::Semibold), theme::TOKENS.color.on_accent);
+        let size = galley.size() + vec2(8.0, 2.0);
+        let half = f64::from(size.x) / 2.0;
+        let cx = x.clamp(half, (self.plan.metrics.content_width - half).max(half));
+        let tag = Rect::from_center_size(self.at(cx, CARET_TAG_Y), size);
+        self.painter.rect_filled(tag, theme::TOKENS.radius.tag, theme::TOKENS.color.ink);
+        self.painter.galley(tag.center() - galley.size() / 2.0, galley, theme::TOKENS.color.on_accent);
+        self.painter.line_segment([pos2(self.at(x, 0.0).x, tag.bottom()), self.at(x, 0.0)], Stroke::new(1.5, theme::TOKENS.color.ink));
     }
 
     /// The horizontal zebra: every other row on a faint band of the ink, so a row and everything
     /// stacked on it read as one block. Paper, not a highlight; drawn under everything.
     fn band(&self, row: Row) {
         if let Some((x, y, w, h)) = layout::band_for(row, self.height, &self.plan.metrics) {
-            self.painter.rect_filled(Rect::from_min_max(self.at(x, y), self.at(x + w, y + h)), 0.0, theme::alpha(theme::INK, ROW_BAND));
+            self.painter.rect_filled(Rect::from_min_max(self.at(x, y), self.at(x + w, y + h)), 0.0, theme::alpha(theme::TOKENS.color.ink, ROW_BAND));
         }
     }
 
-    /// The scale, ranked by length the way a ruler is: a fifth stays inside the strands, a tenth
-    /// pokes a little past them, a fiftieth runs the whole row and carries its coordinate.
-    fn rules(&self, row: Row, top: f64, bottom: f64) {
+    /// The scale, ranked the way a ruler is: a fifth stays inside the strands, a tenth pokes a
+    /// little past them, a fiftieth pokes as far and is drawn heavier. A fiftieth's coordinate
+    /// stands in the gap over the row, over its own base. It used to hang from a line run the whole
+    /// height of the row, which cut through every bar and name in between and looked like the caret
+    /// one base away.
+    fn rules(&self, row: Row, top: f64, bottom: f64, caret: Option<(i64, f64)>) {
         if bottom <= top {
             return;
         }
         let row_bottom = self.height - track::ROW_GAP;
         for rule in layout::rules_for(row, self.plan.metrics.char_width) {
             let fiftieth = rule.w > 1.0;
-            let (y1, y2, strength) = if fiftieth {
-                (0.0, row_bottom, RULE_FIFTIETH)
-            } else if rule.k < 1.0 {
+            let (y1, y2, strength) = if rule.k < 1.0 {
                 (top, bottom, RULE_FIFTH)
             } else {
-                ((top - REACH).max(0.0), (bottom + REACH).min(row_bottom), RULE_TENTH)
+                ((top - REACH).max(0.0), (bottom + REACH).min(row_bottom), if fiftieth { RULE_FIFTIETH } else { RULE_TENTH })
             };
-            self.line((rule.x, y1), (rule.x, y2), rule.w as f32, theme::alpha(theme::INK, strength));
-            if fiftieth {
-                // The base the line stands before, 1-based, at the line's top right.
-                self.text((rule.x + 3.0, -2.0), Align::Min, &(rule.bp + 1).to_string(), theme::mono_weight(9.5, Weight::Regular), theme::MUTED);
+            self.line((rule.x, y1), (rule.x, y2), rule.w as f32, theme::alpha(theme::TOKENS.color.ink, strength));
+            // The caret's own number takes the place of one it would sit on.
+            if fiftieth && caret.is_none_or(|(_, x)| (x - rule.x).abs() > CARET_CLEAR) {
+                // The base the rule closes, 1-based, standing over that base.
+                let over = layout::center_of_base(rule.bp, row, self.plan.metrics.char_width);
+                self.text(
+                    (over, -2.0),
+                    Align::Center,
+                    &(rule.bp + 1).to_string(),
+                    theme::mono_weight(theme::TOKENS.text.ruler, Weight::Regular),
+                    theme::TOKENS.color.muted,
+                );
             }
         }
     }
@@ -1793,8 +1873,8 @@ impl Sheet<'_> {
         let cw = self.plan.metrics.char_width;
         let regime = layout::regime_for(cw);
         let bands = layout::bands_for(self.plan.tracks);
-        let font = theme::mono_weight(13.0, Weight::Semibold);
-        let rung = theme::alpha(theme::INK, RUNG);
+        let font = theme::mono_weight(theme::TOKENS.text.body, Weight::Semibold);
+        let rung = theme::alpha(theme::TOKENS.color.ink, RUNG);
         // In the case the construct holds them (`Strand` in SequenceRows.tsx prints `seq[bp]` as is).
         let letter = |bytes: &[u8], bp: i64| usize::try_from(bp).ok().and_then(|i| bytes.get(i)).map(|&b| char::from(b).to_string());
         for bp in row.start..=row.end {
@@ -1833,7 +1913,7 @@ impl Sheet<'_> {
             let (x, width) = annotations::bar_span(p);
             let rect = Rect::from_min_size(self.at(x, y), vec2(width as f32, bar as f32));
             self.claim(rect, f);
-            self.painter.rect_filled(rect, 2.0, fade(theme::mix(f.color, theme::CELL, theme::TINT_ROW_BAR)));
+            self.painter.rect_filled(rect, theme::TOKENS.radius.bar, fade(theme::mix(f.color, theme::TOKENS.color.cell, theme::TOKENS.tint.row_bar)));
             if p.show_head {
                 let head = annotations::head_points(p, y, kind, f.forward).map(|(x, y)| self.at(x, y));
                 self.painter.add(Shape::convex_polygon(head.to_vec(), fade(f.color), Stroke::new(1.0, fade(f.color))));
@@ -1843,8 +1923,8 @@ impl Sheet<'_> {
                     (p.x_start + p.width / 2.0, y + bar - 4.0),
                     Align::Center,
                     &f.name,
-                    theme::sans_weight(10.0, Weight::Medium),
-                    fade(theme::INK),
+                    theme::sans_weight(theme::TOKENS.text.tiny, Weight::Medium),
+                    fade(theme::TOKENS.color.ink),
                 );
             }
         }
@@ -1859,7 +1939,7 @@ impl Sheet<'_> {
             let y = top + p.y;
             let (x, width) = annotations::bar_span(p);
             let rect = Rect::from_min_size(self.at(x, y), vec2(width as f32, bar as f32));
-            self.painter.rect_filled(rect, 2.0, theme::alpha(f.color, 0.18));
+            self.painter.rect_filled(rect, theme::TOKENS.radius.bar, theme::alpha(f.color, 0.18));
             let corners = [rect.left_top(), rect.right_top(), rect.right_bottom(), rect.left_bottom(), rect.left_top()];
             self.painter.extend(Shape::dashed_line(&corners, Stroke::new(1.0, f.color), 2.0, 3.0));
             if p.show_head {
@@ -1867,7 +1947,13 @@ impl Sheet<'_> {
                 self.painter.add(Shape::convex_polygon(head.to_vec(), f.color, Stroke::new(1.0, f.color)));
             }
             if annotations::name_fits(p, &f.name) {
-                self.text((p.x_start + p.width / 2.0, y + bar - 3.0), Align::Center, &f.name, theme::sans_weight(10.0, Weight::Medium), theme::INK);
+                self.text(
+                    (p.x_start + p.width / 2.0, y + bar - 3.0),
+                    Align::Center,
+                    &f.name,
+                    theme::sans_weight(theme::TOKENS.text.tiny, Weight::Medium),
+                    theme::TOKENS.color.ink,
+                );
             }
         }
     }
@@ -1878,11 +1964,11 @@ impl Sheet<'_> {
         let baseline = top + track::TRANSLATIONS - 5.0;
         for r in residues {
             let (font, ink) = if r.stop {
-                (theme::mono(11.0), theme::SANA_SCARLET)
+                (theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.sana_scarlet)
             } else if r.start {
-                (theme::mono_weight(11.0, Weight::Bold), AMINO_INK)
+                (theme::mono_weight(theme::TOKENS.text.small, Weight::Bold), theme::TOKENS.color.amino_ink)
             } else {
-                (theme::mono(11.0), AMINO_INK)
+                (theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.amino_ink)
             };
             self.text((r.x, baseline), Align::Center, &r.aa.to_string(), font, ink);
         }
@@ -1906,7 +1992,7 @@ impl Sheet<'_> {
                 let (x, anchor) = if above { (edge - annotations::NAME_GAP, Align::Max) } else { (edge + cw + annotations::NAME_GAP, Align::Min) };
                 // Level with whatever the 5' end sits on: the tail, if there is one.
                 let level = if p.cells.iter().any(|c| c.kind == CellKind::Tail) { half_y } else { y };
-                let font = theme::sans_weight(10.0, Weight::Semibold);
+                let font = theme::sans_weight(theme::TOKENS.text.tiny, Weight::Semibold);
                 named = named.union(self.text((x, level + annotations::LETTER_BASELINE), anchor, &f.name, font, f.ribbon.ink));
             }
             self.claim_primer(ribbon, named, f);
@@ -1997,7 +2083,7 @@ impl Sheet<'_> {
             let lit =
                 ctx.animate_bool_with_time_and_easing(egui::Id::unique(("primer-handle", f.index, start)), hovered, 0.1, crate::primitives::css_ease);
             if lit > 0.0 {
-                self.painter.rect_filled(rect, 4.0, theme::alpha(theme::hex(0x6d3bd1), lit));
+                self.painter.rect_filled(rect, theme::TOKENS.radius.chip, theme::alpha(theme::TOKENS.color.primer_violet, lit));
             }
             if hovered {
                 ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
@@ -2033,7 +2119,7 @@ impl Sheet<'_> {
             if print {
                 for (k, ch) in label.chars().enumerate() {
                     let x = jx - w / 2.0 + k as f64 * cw + cw / 2.0;
-                    let font = theme::mono_weight(11.0, Weight::Semibold);
+                    let font = theme::mono_weight(theme::TOKENS.text.small, Weight::Semibold);
                     self.text((x, full_y + annotations::LETTER_BASELINE), Align::Center, &ch.to_string(), font, tone.lift_ink);
                 }
             }
@@ -2048,8 +2134,8 @@ impl Sheet<'_> {
         for cell in &p.cells {
             let Some(ch) = cell.ch else { continue };
             let (top, font, color) = match cell.kind {
-                CellKind::Paired => (y, theme::mono_weight(11.0, Weight::Medium), tone.ink),
-                CellKind::Change | CellKind::Tail => (half_y, theme::mono_weight(11.0, Weight::Semibold), tone.lift_ink),
+                CellKind::Paired => (y, theme::mono_weight(theme::TOKENS.text.small, Weight::Medium), tone.ink),
+                CellKind::Change | CellKind::Tail => (half_y, theme::mono_weight(theme::TOKENS.text.small, Weight::Semibold), tone.lift_ink),
                 CellKind::Gap => continue,
             };
             let x = annotations::col_x(p, cell.bp, cw) + cw / 2.0;
@@ -2068,12 +2154,18 @@ impl Sheet<'_> {
             // Pointing at a cut is the whole interaction, so the staircase answers first
             // (`.is-picked .seq-cut-line`: 2.25px against 1.25).
             let hot = self.hot_cut.is_some_and(|h| h.index == cut.cut);
-            self.painter.add(Shape::line(points.clone(), Stroke::new(3.75, theme::CELL)));
-            self.painter.add(Shape::line(points.clone(), Stroke::new(if hot { 2.25 } else { 1.25 }, theme::CUT_SITE)));
+            self.painter.add(Shape::line(points.clone(), Stroke::new(3.75, theme::TOKENS.color.cell)));
+            self.painter.add(Shape::line(points.clone(), Stroke::new(if hot { 2.25 } else { 1.25 }, theme::TOKENS.color.cut_site)));
             if let Some(site) = self.plan.sites.get(cut.cut).filter(|_| self.plan.cut_names) {
                 // The hovered enzyme's name takes its colour (`.is-picked .seq-cut-name`).
-                let ink = if hot { theme::CUT_SITE } else { theme::MUTED };
-                let name = self.text((mark.anchor_x, cuts::name_baseline(cut.lane, off)), Align::Min, site.enzyme, theme::sans(11.0), ink);
+                let ink = if hot { theme::TOKENS.color.cut_site } else { theme::TOKENS.color.muted };
+                let name = self.text(
+                    (mark.anchor_x, cuts::name_baseline(cut.lane, off)),
+                    Align::Min,
+                    site.enzyme,
+                    theme::sans(theme::TOKENS.text.small),
+                    ink,
+                );
                 // The name answers as readily as the hairline (`CutHoverCard.tsx`).
                 self.hover_cut(cut.cut, &points, Some(name));
             }
@@ -2122,7 +2214,7 @@ mod tests {
         let top = c.sequence.get(1500..1525).unwrap().to_string();
         let forward = shown_found(0, &Found { start: 1500, end: 1524, forward: true }, &c);
         assert_eq!(forward.bases.as_deref(), Some(top.as_str()));
-        assert_eq!(forward.ribbon, crate::theme::FOUND_RIBBON);
+        assert_eq!(forward.ribbon, crate::theme::TOKENS.ribbon.found);
         assert_eq!(forward.oligo, Some(Oligo::Found(0)));
         let minus = shown_found(1, &Found { start: 1500, end: 1524, forward: false }, &c);
         assert_eq!(minus.bases, Some(bios_core::seq::revcomp(&top)), "a minus-strand hit carries its own bases, 5' to 3'");
@@ -2139,7 +2231,7 @@ mod tests {
         assert_eq!(join.bases.as_deref(), c.sequence.get(372..402), "the parent's own bases, where the arm will land");
         assert_eq!(join.name, "overlap · 65.2 °C", "the number a person checks before believing it");
         assert_eq!(join.oligo, Some(Oligo::Join(0)));
-        assert_eq!(join.ribbon, crate::theme::JOIN_RIBBON);
+        assert_eq!(join.ribbon, crate::theme::TOKENS.ribbon.join);
         // An overlap is double-stranded and belongs to BOTH pieces. A primer has an arrow because
         // it is one strand of DNA; drawing one here would say something untrue about it.
         assert!(!join.directional, "an overlap has no strand to point along");

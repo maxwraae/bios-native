@@ -23,7 +23,7 @@ use crate::{icon, lucide};
 const SETTLE: f64 = 0.6;
 /// `.acts-pick { max-height: 214px }`.
 const PICK_MAX_H: f32 = 214.0;
-const PICK_ROW_H: f32 = 12.5 * 1.25 + 10.0;
+const PICK_ROW_H: f32 = theme::TOKENS.text.item * 1.25 + 10.0;
 
 /// A feature that can be pointed at, as the list shows it.
 #[derive(Clone, Debug, PartialEq)]
@@ -88,7 +88,7 @@ pub fn wire_color(f: &Feature) -> Color32 {
     f.note("color")
         .and_then(|v| v.first())
         .and_then(|c| c.trim().strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok()))
-        .map_or(theme::MUTED, theme::hex)
+        .map_or(theme::TOKENS.color.muted, theme::hex)
 }
 
 fn color_of(f: &Feature) -> Color32 {
@@ -109,9 +109,9 @@ impl ActsOn {
                     .targets
                     .iter()
                     .map(|t| match (t.as_str(), by_id(t)) {
-                        (FOR_CONSTRUCT, _) => ("this construct".to_string(), theme::HAIRLINE_STRONG),
+                        (FOR_CONSTRUCT, _) => ("this construct".to_string(), theme::TOKENS.color.hairline_strong),
                         (_, Some(g)) => (g.name.clone(), color_of(g)),
-                        (_, None) => ("something removed".to_string(), theme::HAIRLINE_STRONG),
+                        (_, None) => ("something removed".to_string(), theme::TOKENS.color.hairline_strong),
                     })
                     .unzip();
                 Statement { verb: a.verb, keys: a.targets, names, colors }
@@ -196,18 +196,18 @@ pub fn field_ids(base: Id) -> [Id; 2] {
 }
 
 fn label(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(theme::sans_weight(11.5, Weight::Semibold)).color(theme::MUTED));
+    ui.label(RichText::new(text).font(theme::sans_weight(theme::TOKENS.text.label, Weight::Semibold)).color(theme::TOKENS.color.muted));
 }
 
 /// `.acts-chip`: a pill on `--cell-sunken` with a dot of the feature's colour.
 fn chip(ui: &mut Ui, name: &str, color: Color32) {
-    let font = theme::sans(12.0);
+    let font = theme::sans(theme::TOKENS.text.ui);
     let width = crate::primitives::text_width(ui, name, font.clone()) + 4.0 + 7.0 + 4.0 + 6.0;
     let (r, _) = ui.allocate_exact_size(vec2(width, 18.0), Sense::hover());
     let painter = ui.painter();
-    painter.rect_filled(r, CornerRadius::same(9), theme::CELL_SUNKEN);
+    painter.rect_filled(r, CornerRadius::from(theme::TOKENS.radius.switch), theme::TOKENS.color.cell_sunken);
     painter.circle_filled(pos2(r.left() + 4.0 + 3.5, r.center().y), 3.5, color);
-    painter.text(pos2(r.left() + 4.0 + 7.0 + 4.0, r.center().y), Align2::LEFT_CENTER, name, font, theme::INK);
+    painter.text(pos2(r.left() + 4.0 + 7.0 + 4.0, r.center().y), Align2::LEFT_CENTER, name, font, theme::TOKENS.color.ink);
 }
 
 /// `.acts-drop` / `.acts-add` / `.acts-done`: a quiet text button that washes on hover.
@@ -215,7 +215,7 @@ fn quiet_button(ui: &mut Ui, at: Rect, id: Id, glyph: Option<&[icon::Node]>, tex
     let response = ui.interact(at, id, Sense::click());
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        ui.painter().rect_filled(at, CornerRadius::same(theme::RADIUS_SM as u8), theme::CELL_HOVER);
+        ui.painter().rect_filled(at, CornerRadius::same(theme::TOKENS.radius.sm as u8), theme::TOKENS.color.cell_hover);
     }
     let mut x = at.left() + 6.0;
     if let Some(glyph) = glyph {
@@ -223,7 +223,7 @@ fn quiet_button(ui: &mut Ui, at: Rect, id: Id, glyph: Option<&[icon::Node]>, tex
         x += 12.0 + 5.0;
     }
     if !text.is_empty() {
-        ui.painter().text(pos2(x, at.center().y), Align2::LEFT_CENTER, text, theme::sans(13.0), ink);
+        ui.painter().text(pos2(x, at.center().y), Align2::LEFT_CENTER, text, theme::sans(theme::TOKENS.text.body), ink);
     }
     response
 }
@@ -236,7 +236,7 @@ pub fn show(ui: &mut Ui, acts: &mut ActsOn, base: Id, editable: bool) -> Option<
     let width = ui.available_width();
     label(ui, "Acts on");
     if !acts.statements.is_empty() {
-        ui.add_space(4.0);
+        ui.add_space(theme::TOKENS.space.xs);
     }
     let open_at = acts.draft.as_ref().map(|d| d.at);
     let mut clicked_row = None;
@@ -245,8 +245,8 @@ pub fn show(ui: &mut Ui, acts: &mut ActsOn, base: Id, editable: bool) -> Option<
         let top = ui.cursor().min;
         let inner = ui.allocate_ui(vec2(width - if editable { 26.0 } else { 0.0 }, 0.0), |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(7.0, 4.0);
-                let mut verb = RichText::new(&s.verb).font(theme::sans_weight(13.0, Weight::Book)).color(theme::INK);
+                ui.spacing_mut().item_spacing = vec2(theme::TOKENS.space.acts_chip_gap, theme::TOKENS.space.xs);
+                let mut verb = RichText::new(&s.verb).font(theme::sans_weight(theme::TOKENS.text.body, Weight::Book)).color(theme::TOKENS.color.ink);
                 if open_at == Some(i) {
                     verb = verb.underline();
                 }
@@ -257,7 +257,7 @@ pub fn show(ui: &mut Ui, acts: &mut ActsOn, base: Id, editable: bool) -> Option<
             });
         });
         let body = Rect::from_min_max(top, pos2(top.x + width - if editable { 26.0 } else { 0.0 }, inner.response.rect.bottom() + 6.0));
-        ui.add_space(6.0);
+        ui.add_space(theme::TOKENS.space.sm);
         if editable {
             let row = ui.interact(body, base.with(("acts-row", i)), Sense::click());
             if row.hovered() {
@@ -267,7 +267,7 @@ pub fn show(ui: &mut Ui, acts: &mut ActsOn, base: Id, editable: bool) -> Option<
                 clicked_row = Some(i);
             }
             let drop = Rect::from_min_size(pos2(body.right() + 2.0, top.y), vec2(24.0, 22.0));
-            if quiet_button(ui, drop, base.with(("acts-drop", i)), Some(lucide::X), "", theme::MUTED).on_hover_text("Remove").clicked() {
+            if quiet_button(ui, drop, base.with(("acts-drop", i)), Some(lucide::X), "", theme::TOKENS.color.muted).on_hover_text("Remove").clicked() {
                 dropped = Some(i);
             }
         }
@@ -289,27 +289,27 @@ pub fn show(ui: &mut Ui, acts: &mut ActsOn, base: Id, editable: bool) -> Option<
             out = Some(next);
         }
     } else if editable {
-        ui.add_space(3.0);
+        ui.add_space(theme::TOKENS.space.feature_tight);
         let text = if acts.statements.is_empty() { "What does this act on?" } else { "What else does this act on?" };
-        let w = crate::primitives::text_width(ui, text, theme::sans(13.0)) + 12.0 + 5.0 + 12.0;
-        let (r, _) = ui.allocate_exact_size(vec2(width, 13.0 * 1.25 + 6.0), Sense::hover());
+        let w = crate::primitives::text_width(ui, text, theme::sans(theme::TOKENS.text.body)) + 12.0 + 5.0 + 12.0;
+        let (r, _) = ui.allocate_exact_size(vec2(width, theme::TOKENS.text.body * 1.25 + 6.0), Sense::hover());
         let at = Rect::from_min_size(pos2(r.left() - 6.0, r.top()), vec2(w, r.height()));
-        if quiet_button(ui, at, base.with("acts-add"), Some(lucide::PLUS), text, theme::INK).clicked() {
+        if quiet_button(ui, at, base.with("acts-add"), Some(lucide::PLUS), text, theme::TOKENS.color.ink).clicked() {
             acts.open(None);
         }
     }
 
     if !acts.acted_on.is_empty() {
-        ui.add_space(11.0);
+        ui.add_space(theme::TOKENS.space.feature_section);
         label(ui, "Acted on by");
-        ui.add_space(4.0);
+        ui.add_space(theme::TOKENS.space.xs);
         for (name, verb, color) in &acts.acted_on {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = vec2(7.0, 4.0);
+                ui.spacing_mut().item_spacing = vec2(theme::TOKENS.space.acts_chip_gap, theme::TOKENS.space.xs);
                 chip(ui, name, *color);
-                ui.label(RichText::new(verb).font(theme::sans(13.0)).color(theme::MUTED));
+                ui.label(RichText::new(verb).font(theme::sans(theme::TOKENS.text.body)).color(theme::TOKENS.color.muted));
             });
-            ui.add_space(6.0);
+            ui.add_space(theme::TOKENS.space.sm);
         }
     }
     out
@@ -320,8 +320,8 @@ fn draft(ui: &mut Ui, acts: &mut ActsOn, base: Id, width: f32) -> Option<Vec<Act
     let mut out = None;
     let [verb_id, filter_id] = field_ids(base);
     let now = ui.input(|i| i.time);
-    let h = 13.0 * 1.45 + 12.0;
-    ui.add_space(7.0);
+    let h = theme::TOKENS.text.body * 1.45 + 12.0;
+    ui.add_space(theme::TOKENS.space.feature_row);
     let (verb_rect, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
     let others = acts.picks.len();
     let verbs = acts.verbs.clone();
@@ -354,44 +354,67 @@ fn draft(ui: &mut Ui, acts: &mut ActsOn, base: Id, width: f32) -> Option<Vec<Act
         }
     }
 
-    ui.add_space(7.0);
+    ui.add_space(theme::TOKENS.space.feature_row);
     let (head, _) = ui.allocate_exact_size(vec2(width, h), Sense::hover());
     let d = acts.draft.as_mut()?;
     let count = format!("{} picked", d.picked.len());
-    let count_w = crate::primitives::text_width(ui, &count, theme::sans(12.0));
+    let count_w = crate::primitives::text_width(ui, &count, theme::sans(theme::TOKENS.text.ui));
     let filter_rect = Rect::from_min_max(head.min, pos2(head.right() - count_w - 8.0, head.bottom()));
     crate::feature_card::line_input(ui, filter_rect, &mut d.filter, filter_id, &format!("Search {others} features"));
-    ui.painter().text(pos2(head.right(), head.center().y), Align2::RIGHT_CENTER, count, theme::sans(12.0), theme::MUTED);
+    ui.painter().text(
+        pos2(head.right(), head.center().y),
+        Align2::RIGHT_CENTER,
+        count,
+        theme::sans(theme::TOKENS.text.ui),
+        theme::TOKENS.color.muted,
+    );
 
-    ui.add_space(7.0);
+    ui.add_space(theme::TOKENS.space.feature_row);
     let q = d.filter.trim().to_lowercase();
     let shown: Vec<Pick> =
         acts.picks.iter().filter(|p| q.is_empty() || p.name.to_lowercase().contains(&q) || p.kind.to_lowercase().contains(&q)).cloned().collect();
     let mut toggled = None;
     let picked = d.picked.clone();
-    egui::Frame::new().stroke(Stroke::new(1.0, theme::HAIRLINE)).corner_radius(theme::RADIUS_SM).inner_margin(3.0).show(ui, |ui| {
-        ui.set_width(width - 8.0);
-        egui::ScrollArea::vertical().id_salt(base.with("acts-pick")).max_height(PICK_MAX_H - 8.0).auto_shrink([false, true]).show(ui, |ui| {
-            ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            for p in &shown {
-                if pick_row(ui, base.with(("acts-pick", &p.key)), picked.contains(&p.key), Some(p.color), &p.name, &p.kind, &range(p)) {
-                    toggled = Some(p.key.clone());
+    egui::Frame::new()
+        .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
+        .corner_radius(theme::TOKENS.radius.sm)
+        .inner_margin(theme::TOKENS.space.feature_tight)
+        .show(ui, |ui| {
+            ui.set_width(width - 8.0);
+            egui::ScrollArea::vertical().id_salt(base.with("acts-pick")).max_height(PICK_MAX_H - 8.0).auto_shrink([false, true]).show(ui, |ui| {
+                ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
+                for p in &shown {
+                    if pick_row(ui, base.with(("acts-pick", &p.key)), picked.contains(&p.key), Some(p.color), &p.name, &p.kind, &range(p)) {
+                        toggled = Some(p.key.clone());
+                    }
                 }
-            }
-            if shown.is_empty() {
-                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), PICK_ROW_H + 6.0), Sense::hover());
-                ui.painter().text(pos2(r.left() + 5.0, r.center().y), Align2::LEFT_CENTER, "Nothing matches.", theme::sans(12.5), theme::MUTED);
-            }
-            // The whole molecule is not a span, so it gets the last row and a rule above it.
-            ui.add_space(3.0);
-            let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
-            ui.painter().hline(rule.x_range(), rule.top(), Stroke::new(1.0, theme::HAIRLINE));
-            if pick_row(ui, base.with(("acts-pick", FOR_CONSTRUCT)), picked.iter().any(|k| k == FOR_CONSTRUCT), None, "this whole construct", "", "")
-            {
-                toggled = Some(FOR_CONSTRUCT.to_string());
-            }
+                if shown.is_empty() {
+                    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), PICK_ROW_H + 6.0), Sense::hover());
+                    ui.painter().text(
+                        pos2(r.left() + 5.0, r.center().y),
+                        Align2::LEFT_CENTER,
+                        "Nothing matches.",
+                        theme::sans(theme::TOKENS.text.item),
+                        theme::TOKENS.color.muted,
+                    );
+                }
+                // The whole molecule is not a span, so it gets the last row and a rule above it.
+                ui.add_space(theme::TOKENS.space.feature_tight);
+                let (rule, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+                ui.painter().hline(rule.x_range(), rule.top(), Stroke::new(1.0, theme::TOKENS.color.hairline));
+                if pick_row(
+                    ui,
+                    base.with(("acts-pick", FOR_CONSTRUCT)),
+                    picked.iter().any(|k| k == FOR_CONSTRUCT),
+                    None,
+                    "this whole construct",
+                    "",
+                    "",
+                ) {
+                    toggled = Some(FOR_CONSTRUCT.to_string());
+                }
+            });
         });
-    });
     if let Some(key) = toggled
         && let Some(d) = acts.draft.as_mut()
     {
@@ -405,11 +428,18 @@ fn draft(ui: &mut Ui, acts: &mut ActsOn, base: Id, width: f32) -> Option<Vec<Act
         out = acts.commit().or(out);
     }
 
-    ui.add_space(7.0);
-    let w = crate::primitives::text_width(ui, "Done", theme::sans(13.0)) + 12.0;
-    let (r, _) = ui.allocate_exact_size(vec2(width, 13.0 * 1.25 + 6.0), Sense::hover());
-    if quiet_button(ui, Rect::from_min_size(pos2(r.left() - 6.0, r.top()), vec2(w, r.height())), base.with("acts-done"), None, "Done", theme::MUTED)
-        .clicked()
+    ui.add_space(theme::TOKENS.space.feature_row);
+    let w = crate::primitives::text_width(ui, "Done", theme::sans(theme::TOKENS.text.body)) + 12.0;
+    let (r, _) = ui.allocate_exact_size(vec2(width, theme::TOKENS.text.body * 1.25 + 6.0), Sense::hover());
+    if quiet_button(
+        ui,
+        Rect::from_min_size(pos2(r.left() - 6.0, r.top()), vec2(w, r.height())),
+        base.with("acts-done"),
+        None,
+        "Done",
+        theme::TOKENS.color.muted,
+    )
+    .clicked()
     {
         if acts.draft.as_ref().is_some_and(|d| d.typed.is_some()) {
             out = acts.commit().or(out);
@@ -428,11 +458,11 @@ fn pick_row(ui: &mut Ui, id: Id, on: bool, color: Option<Color32>, name: &str, k
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), PICK_ROW_H), Sense::hover());
     let response = ui.interact(r, id, Sense::click());
     let painter = ui.painter();
-    let corners = CornerRadius::same(theme::RADIUS_SM as u8);
+    let corners = CornerRadius::same(theme::TOKENS.radius.sm as u8);
     if on {
-        painter.rect_filled(r, corners, theme::CELL_ACTIVE);
+        painter.rect_filled(r, corners, theme::TOKENS.color.cell_active);
     } else if response.hovered() {
-        painter.rect_filled(r, corners, theme::CELL_HOVER);
+        painter.rect_filled(r, corners, theme::TOKENS.color.cell_hover);
     }
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
@@ -440,10 +470,15 @@ fn pick_row(ui: &mut Ui, id: Id, on: bool, color: Option<Color32>, name: &str, k
     let mut x = r.left() + 5.0;
     let tick = Rect::from_min_size(pos2(x, r.center().y - 6.5), vec2(13.0, 13.0));
     if on {
-        painter.rect_filled(tick, CornerRadius::same(3), theme::INK);
-        icon::paint(painter, tick.center(), 11.0, lucide::CHECK, theme::CELL);
+        painter.rect_filled(tick, CornerRadius::from(theme::TOKENS.radius.tag), theme::TOKENS.color.ink);
+        icon::paint(painter, tick.center(), 11.0, lucide::CHECK, theme::TOKENS.color.cell);
     } else {
-        painter.rect_stroke(tick, CornerRadius::same(3), Stroke::new(1.0, theme::HAIRLINE_STRONG), StrokeKind::Inside);
+        painter.rect_stroke(
+            tick,
+            CornerRadius::from(theme::TOKENS.radius.tag),
+            Stroke::new(1.0, theme::TOKENS.color.hairline_strong),
+            StrokeKind::Inside,
+        );
     }
     x = tick.right() + 7.0;
     let dot = Rect::from_min_size(pos2(x, r.center().y - 4.5), vec2(9.0, 9.0));
@@ -452,20 +487,26 @@ fn pick_row(ui: &mut Ui, id: Id, on: bool, color: Option<Color32>, name: &str, k
             painter.rect_filled(dot, corners, c);
         }
         None => {
-            painter.rect_stroke(dot, corners, Stroke::new(1.0, theme::HAIRLINE_STRONG), StrokeKind::Inside);
+            painter.rect_stroke(dot, corners, Stroke::new(1.0, theme::TOKENS.color.hairline_strong), StrokeKind::Inside);
         }
     }
     x = dot.right() + 7.0;
-    let small = theme::sans(11.5);
+    let small = theme::sans(theme::TOKENS.text.label);
     let range_w = if range.is_empty() { 0.0 } else { crate::primitives::text_width(ui, range, small.clone()) };
     let kind_w = if kind.is_empty() { 0.0 } else { crate::primitives::text_width(ui, kind, small.clone()) };
     let right = r.right() - 5.0;
-    painter.text(pos2(right, r.center().y), Align2::RIGHT_CENTER, range, small.clone(), theme::MUTED);
+    painter.text(pos2(right, r.center().y), Align2::RIGHT_CENTER, range, small.clone(), theme::TOKENS.color.muted);
     let kind_right = right - if range.is_empty() { 0.0 } else { range_w + 7.0 };
-    painter.text(pos2(kind_right, r.center().y), Align2::RIGHT_CENTER, kind, small, theme::MUTED);
+    painter.text(pos2(kind_right, r.center().y), Align2::RIGHT_CENTER, kind, small, theme::TOKENS.color.muted);
     let name_right = kind_right - if kind.is_empty() { 0.0 } else { kind_w + 7.0 };
     let clip = Rect::from_min_max(pos2(x, r.top()), pos2(name_right.max(x), r.bottom()));
-    painter.with_clip_rect(clip).text(pos2(x, r.center().y), Align2::LEFT_CENTER, name, theme::sans(12.5), theme::INK);
+    painter.with_clip_rect(clip).text(
+        pos2(x, r.center().y),
+        Align2::LEFT_CENTER,
+        name,
+        theme::sans(theme::TOKENS.text.item),
+        theme::TOKENS.color.ink,
+    );
     response.clicked()
 }
 
@@ -481,23 +522,31 @@ fn suggestions(ui: &mut Ui, under: Rect, typed: &str, verbs: &[String]) -> Optio
     egui::Area::new(Id::unique("acts-verbs")).order(egui::Order::Tooltip).fixed_pos(pos2(under.left(), under.bottom() + 2.0)).fade_in(false).show(
         ui.ctx(),
         |ui| {
-            egui::Frame::new().fill(theme::CELL).stroke(Stroke::new(1.0, theme::HAIRLINE)).corner_radius(theme::RADIUS_SM).inner_margin(4.0).show(
-                ui,
-                |ui| {
+            egui::Frame::new()
+                .fill(theme::TOKENS.color.cell)
+                .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
+                .corner_radius(theme::TOKENS.radius.sm)
+                .inner_margin(theme::TOKENS.space.xs)
+                .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     for v in matching {
                         let (r, response) = ui.allocate_exact_size(vec2(under.width() - 8.0, 24.0), Sense::click());
                         if response.hovered() {
-                            ui.painter().rect_filled(r, CornerRadius::same(6), theme::ROW_HOVER);
+                            ui.painter().rect_filled(r, CornerRadius::from(theme::TOKENS.radius.row), theme::TOKENS.color.row_hover);
                         }
-                        ui.painter().text(pos2(r.left() + 8.0, r.center().y), Align2::LEFT_CENTER, v, theme::sans(13.0), theme::INK);
+                        ui.painter().text(
+                            pos2(r.left() + 8.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            v,
+                            theme::sans(theme::TOKENS.text.body),
+                            theme::TOKENS.color.ink,
+                        );
                         // On the press: the box loses the keys before a click completes.
                         if response.is_pointer_button_down_on() {
                             chosen = Some(v.clone());
                         }
                     }
-                },
-            );
+                });
         },
     );
     chosen

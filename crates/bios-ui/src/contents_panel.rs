@@ -127,7 +127,7 @@ impl ContentsPanel {
                 egui::ScrollArea::vertical().id_salt("contents-body").auto_shrink([false, false]).show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     outcome = self.body(ui, c, selection, layers, parts, binders);
-                    ui.add_space(34.0 + 16.0);
+                    ui.add_space(theme::TOKENS.space.panel_end);
                 });
             });
         });
@@ -220,7 +220,7 @@ impl ContentsPanel {
                 side_panel::body(ui, "parts", |ui| {
                     for p in parts {
                         let face = RowFace {
-                            color: Some(theme::HAIRLINE_STRONG),
+                            color: Some(theme::TOKENS.color.hairline_strong),
                             name: &p.name,
                             range: &range(p.start, p.end),
                             reverse: !p.forward,
@@ -280,16 +280,22 @@ fn general(ui: &mut Ui, c: &Construct) {
         facts.push(("Description", description));
     }
     let width = ui.available_width();
-    let label_w = facts.iter().map(|(l, _)| crate::primitives::text_width(ui, l, theme::sans(11.5))).fold(0.0, f32::max);
-    ui.add_space(4.0);
+    let label_w = facts.iter().map(|(l, _)| crate::primitives::text_width(ui, l, theme::sans(theme::TOKENS.text.label))).fold(0.0, f32::max);
+    ui.add_space(theme::TOKENS.space.xs);
     for (label, value) in facts {
         let value_x = 14.0 + label_w + 12.0;
-        let galley = ui.painter().layout(value, theme::sans(12.5), theme::INK, (width - value_x - 12.0).max(40.0));
+        let galley = ui.painter().layout(value, theme::sans(theme::TOKENS.text.item), theme::TOKENS.color.ink, (width - value_x - 12.0).max(40.0));
         let (r, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 5.0), Sense::hover());
-        ui.painter().text(pos2(r.left() + 14.0, r.top() + 1.5), Align2::LEFT_TOP, label, theme::sans(11.5), theme::MUTED);
-        ui.painter().galley(pos2(r.left() + value_x, r.top()), galley, theme::INK);
+        ui.painter().text(
+            pos2(r.left() + 14.0, r.top() + 1.5),
+            Align2::LEFT_TOP,
+            label,
+            theme::sans(theme::TOKENS.text.label),
+            theme::TOKENS.color.muted,
+        );
+        ui.painter().galley(pos2(r.left() + value_x, r.top()), galley, theme::TOKENS.color.ink);
     }
-    ui.add_space(8.0);
+    ui.add_space(theme::TOKENS.space.md);
 }
 
 /// `.prop-inter-row`: actor, verb, target in three columns, then the features wired to nothing.
@@ -299,7 +305,7 @@ fn interactions(ui: &mut Ui, c: &Construct, edges: &[Edge], show_splice_scan: bo
     for e in edges {
         let (r, _) = ui.allocate_exact_size(vec2(width, 4.0 + 15.0 + 4.0), Sense::hover());
         let painter = ui.painter();
-        let verb = painter.layout_no_wrap(e.verb.clone(), theme::sans(11.0), theme::MUTED);
+        let verb = painter.layout_no_wrap(e.verb.clone(), theme::sans(theme::TOKENS.text.small), theme::TOKENS.color.muted);
         let mid = r.center().x;
         let verb_rect = Rect::from_center_size(pos2(mid, r.center().y), verb.size());
         let side = ((r.width() - 12.0 - verb_rect.width() - 12.0) / 2.0).max(0.0);
@@ -309,10 +315,10 @@ fn interactions(ui: &mut Ui, c: &Construct, edges: &[Edge], show_splice_scan: bo
             pos2(actor_clip.left(), r.center().y),
             Align2::LEFT_CENTER,
             name(e.actor),
-            theme::sans(12.0),
-            theme::INK,
+            theme::sans(theme::TOKENS.text.ui),
+            theme::TOKENS.color.ink,
         );
-        painter.galley(verb_rect.min, verb, theme::MUTED);
+        painter.galley(verb_rect.min, verb, theme::TOKENS.color.muted);
         let target = match e.target {
             Target::Feature(i) => name(i),
             Target::Construct => "this construct",
@@ -321,8 +327,8 @@ fn interactions(ui: &mut Ui, c: &Construct, edges: &[Edge], show_splice_scan: bo
             pos2(target_clip.right(), r.center().y),
             Align2::RIGHT_CENTER,
             target,
-            theme::sans(12.0),
-            theme::INK,
+            theme::sans(theme::TOKENS.text.ui),
+            theme::TOKENS.color.ink,
         );
     }
     let idle = idle(c, edges, show_splice_scan);
@@ -336,11 +342,11 @@ fn interactions(ui: &mut Ui, c: &Construct, edges: &[Edge], show_splice_scan: bo
 
 fn idle_line(ui: &mut Ui, text: &str) {
     let width = ui.available_width();
-    ui.add_space(4.0);
-    let galley = ui.painter().layout(text.to_string(), theme::sans(11.5), theme::MUTED, width - 12.0);
+    ui.add_space(theme::TOKENS.space.xs);
+    let galley = ui.painter().layout(text.to_string(), theme::sans(theme::TOKENS.text.label), theme::TOKENS.color.muted, width - 12.0);
     let (r, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 12.0), Sense::hover());
-    ui.painter().hline(r.left()..=r.right(), r.top() + 0.5, egui::Stroke::new(1.0, theme::HAIRLINE));
-    ui.painter().galley(pos2(r.left() + 6.0, r.top() + 6.0), galley, theme::MUTED);
+    ui.painter().hline(r.left()..=r.right(), r.top() + 0.5, egui::Stroke::new(1.0, theme::TOKENS.color.hairline));
+    ui.painter().galley(pos2(r.left() + 6.0, r.top() + 6.0), galley, theme::TOKENS.color.muted);
 }
 
 enum BinderPress {
@@ -361,21 +367,27 @@ fn binder(ui: &mut Ui, b: &BinderRow, selection: Option<(usize, usize)>) -> Opti
     };
     let mut pressed = side_panel::row(ui, &face).clicked().then_some(BinderPress::Row);
     let width = ui.available_width();
-    let galley = ui.painter().layout(b.bases.clone(), theme::mono(11.0), theme::MUTED, width - 34.0);
+    let galley = ui.painter().layout(b.bases.clone(), theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.muted, width - 34.0);
     let (r, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 2.0), Sense::hover());
-    ui.painter().galley(pos2(r.left() + 26.0, r.top()), galley, theme::MUTED);
+    ui.painter().galley(pos2(r.left() + 26.0, r.top()), galley, theme::TOKENS.color.muted);
     let (meta, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
     if b.strays > 0 {
         let said = format!("also binds {} other place{}", b.strays, if b.strays > 1 { "s" } else { "" });
-        ui.painter().text(pos2(meta.left() + 26.0, meta.center().y), Align2::LEFT_CENTER, said, theme::sans(11.0), theme::DANGER_TEXT);
+        ui.painter().text(
+            pos2(meta.left() + 26.0, meta.center().y),
+            Align2::LEFT_CENTER,
+            said,
+            theme::sans(theme::TOKENS.text.small),
+            theme::TOKENS.color.danger_text,
+        );
     }
     let remove = Rect::from_min_max(pos2(meta.right() - 60.0, meta.top()), meta.max);
     let response = ui.interact(remove, ui.scope_id().with(("binder-remove", &b.name)), Sense::click());
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    let ink = if response.hovered() { theme::INK } else { theme::MUTED };
-    ui.painter().text(pos2(meta.right() - 12.0, meta.center().y), Align2::RIGHT_CENTER, "remove", theme::sans(11.0), ink);
+    let ink = if response.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+    ui.painter().text(pos2(meta.right() - 12.0, meta.center().y), Align2::RIGHT_CENTER, "remove", theme::sans(theme::TOKENS.text.small), ink);
     if response.clicked() {
         pressed = Some(BinderPress::Remove);
     }

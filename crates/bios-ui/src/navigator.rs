@@ -23,7 +23,7 @@ use bios_layout::overview::viewport::Viewport;
 use egui::{Color32, CornerRadius, CursorIcon, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::primitives::shadow;
-use crate::theme::{self, Shadow, Weight};
+use crate::theme::{self, Weight};
 
 /// A feature on the rail, with the colour its arc is drawn in.
 #[derive(Clone, Copy, Debug)]
@@ -67,18 +67,15 @@ struct Held {
     width: f64,
 }
 
-/// `.navigator-pane`'s lift: `0 1px 2px rgb(30 35 40 / 6%)`.
-const PANE_SHADOW: &[Shadow] = &[Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: Color32::from_rgba_unmultiplied_const(30, 35, 40, 15) }];
-
 /// Draws the seam in `rect` (the full-bleed band at the pane's floor, `--navigator-h` tall) and
 /// moves `vp` as the hand asks. `ring` is the map style's choice, which decides ring or line as
 /// the width changes.
 pub fn show(ui: &mut Ui, rect: Rect, l: i64, rail: Rail<'_>, vp: &mut Viewport, ring: bool) {
     let Rail { features, primers, cuts } = rail;
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, theme::CELL_SUNKEN);
-    painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, theme::HAIRLINE));
-    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::HAIRLINE));
+    painter.rect_filled(rect, 0.0, theme::TOKENS.color.cell_sunken);
+    painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
     if l <= 0 {
         return;
     }
@@ -97,30 +94,35 @@ pub fn show(ui: &mut Ui, rect: Rect, l: i64, rail: Rail<'_>, vp: &mut Viewport, 
     let win = minimap::window(*vp);
     if let Some(w) = &win {
         let r = band(0.0, FRAME_H, w.left, w.width);
-        shadow(&painter, r, 4.0, PANE_SHADOW);
-        painter.rect_filled(r, CornerRadius::same(4), Color32::from_rgba_unmultiplied(255, 255, 255, 148));
+        shadow(&painter, r, theme::TOKENS.radius.chip, theme::TOKENS.shadow.one);
+        painter.rect_filled(r, CornerRadius::from(theme::TOKENS.radius.chip), theme::TOKENS.color.glass_window);
     }
-    painter.rect_filled(band(BAND_TOP, BAND, 0.0, 1.0), CornerRadius::same(5), Color32::from_rgba_unmultiplied(14, 14, 16, 18));
+    painter.rect_filled(band(BAND_TOP, BAND, 0.0, 1.0), CornerRadius::from(theme::TOKENS.radius.chip_lg), theme::TOKENS.color.track);
     let feature_clip = painter.with_clip_rect(band(BAND_TOP, BAND, 0.0, 1.0).intersect(rect));
     let navs: Vec<NavFeature> = features.iter().map(|f| f.nav).collect();
     for seg in minimap::segments(&navs, l) {
         let Some(f) = features.get(seg.feature) else { continue };
         let mut r = band(BAND_TOP, BAND, seg.left, seg.width);
         r.max.x = r.max.x.max(r.min.x + 2.0);
-        feature_clip.rect_filled(r, CornerRadius::same(2), theme::mix(f.color, theme::CELL, theme::TINT_RING));
+        feature_clip.rect_filled(
+            r,
+            CornerRadius::from(theme::TOKENS.radius.bar),
+            theme::mix(f.color, theme::TOKENS.color.cell, theme::TOKENS.tint.ring),
+        );
         let cap = Rect::from_min_max(r.min, pos2(r.min.x + 2.0, r.max.y));
-        feature_clip.rect_filled(cap, CornerRadius { nw: 2, sw: 2, ne: 0, se: 0 }, f.color);
+        let round = theme::TOKENS.radius.bar as u8;
+        feature_clip.rect_filled(cap, CornerRadius { nw: round, sw: round, ne: 0, se: 0 }, f.color);
     }
     for &c in cuts {
         let cx = x(minimap::cut_at(c, l));
         painter.rect_filled(
             Rect::from_min_size(pos2(cx, track.top() + CUT_TOP as f32), vec2(1.0, CUT_H as f32)),
             0.0,
-            theme::alpha(theme::CUT_SITE, 0.5),
+            theme::alpha(theme::TOKENS.color.cut_site, 0.5),
         );
     }
     if let Some(w) = &win {
-        let scrim = theme::alpha(theme::CELL_SUNKEN, 0.72);
+        let scrim = theme::alpha(theme::TOKENS.color.cell_sunken, 0.72);
         painter.rect_filled(band(CUT_TOP, CUT_H, 0.0, w.left.max(0.0)), 0.0, scrim);
         let right = w.left + w.width;
         painter.rect_filled(band(CUT_TOP, CUT_H, right, 1.0 - right), 0.0, scrim);
@@ -131,30 +133,34 @@ pub fn show(ui: &mut Ui, rect: Rect, l: i64, rail: Rail<'_>, vp: &mut Viewport, 
     // bottom reading reverse, the way the rows hang their primer lanes off the duplex.
     for t in minimap::primer_ticks(primers, l, PRIMER_TICK_W / f64::from(tw)) {
         let top = if t.forward { BAND_TOP } else { BAND_TOP + BAND - PRIMER_TICK_H };
-        feature_clip.rect_filled(band(top, PRIMER_TICK_H, t.left, t.width), CornerRadius::same(1), theme::PRIMER_EDGE);
+        feature_clip.rect_filled(
+            band(top, PRIMER_TICK_H, t.left, t.width),
+            CornerRadius::from(theme::TOKENS.radius.hair),
+            theme::TOKENS.color.primer_edge,
+        );
     }
     for m in minimap::marks(l) {
         let (h, a) = if m.major { (MARK_MAJOR_H, 1.0) } else { (MARK_MINOR_H, 0.65) };
         painter.rect_filled(
             Rect::from_min_size(pos2(x(m.at), track.top() + MARK_TOP as f32), vec2(1.0, h as f32)),
             0.0,
-            theme::alpha(theme::HAIRLINE_STRONG, a),
+            theme::alpha(theme::TOKENS.color.hairline_strong, a),
         );
     }
-    let extent = theme::sans(9.5);
+    let extent = theme::sans(theme::TOKENS.text.ruler);
     let text_top = track.top() + TEXT_TOP as f32;
-    painter.text(pos2(track.left(), text_top), egui::Align2::LEFT_TOP, "1", extent.clone(), theme::MUTED);
-    painter.text(pos2(track.right(), text_top), egui::Align2::RIGHT_TOP, minimap::end_extent(l), extent, theme::MUTED);
+    painter.text(pos2(track.left(), text_top), egui::Align2::LEFT_TOP, "1", extent.clone(), theme::TOKENS.color.muted);
+    painter.text(pos2(track.right(), text_top), egui::Align2::RIGHT_TOP, minimap::end_extent(l), extent, theme::TOKENS.color.muted);
     if win.is_some() {
         let read = minimap::readout(*vp, l);
-        let strong = painter.layout_no_wrap(read.range, theme::sans_weight(11.0, Weight::Heavy), theme::INK);
-        let quiet = painter.layout_no_wrap(read.span, theme::sans_weight(11.0, Weight::Medium), theme::MUTED);
+        let strong = painter.layout_no_wrap(read.range, theme::sans_weight(theme::TOKENS.text.small, Weight::Heavy), theme::TOKENS.color.ink);
+        let quiet = painter.layout_no_wrap(read.span, theme::sans_weight(theme::TOKENS.text.small, Weight::Medium), theme::TOKENS.color.muted);
         let lw = strong.size().x + quiet.size().x;
         let cx = track.left() + minimap::label_x(*vp, f64::from(tw), f64::from(lw)) as f32;
         let left = cx - lw / 2.0;
         let sw = strong.size().x;
-        painter.galley(pos2(left, text_top), strong, theme::INK);
-        painter.galley(pos2(left + sw, text_top), quiet, theme::MUTED);
+        painter.galley(pos2(left, text_top), strong, theme::TOKENS.color.ink);
+        painter.galley(pos2(left + sw, text_top), quiet, theme::TOKENS.color.muted);
     }
     if let Some(w) = &win {
         let held = ui.data(|d| d.get_temp::<Held>(response.id)).is_some();
@@ -173,17 +179,18 @@ pub fn show(ui: &mut Ui, rect: Rect, l: i64, rail: Rail<'_>, vp: &mut Viewport, 
             } else {
                 0.40
             };
+            let round = theme::TOKENS.radius.chip as u8;
             let corner = CornerRadius {
-                nw: if p.cut_left { 0 } else { 4 },
-                sw: if p.cut_left { 0 } else { 4 },
-                ne: if p.cut_right { 0 } else { 4 },
-                se: if p.cut_right { 0 } else { 4 },
+                nw: if p.cut_left { 0 } else { round },
+                sw: if p.cut_left { 0 } else { round },
+                ne: if p.cut_right { 0 } else { round },
+                se: if p.cut_right { 0 } else { round },
             };
-            painter.rect_stroke(r, corner, Stroke::new(1.0, theme::alpha(theme::INK, edge)), StrokeKind::Inside);
-            let grip_ink = theme::alpha(theme::INK, if hovered { 0.72 } else { 0.52 });
+            painter.rect_stroke(r, corner, Stroke::new(1.0, theme::alpha(theme::TOKENS.color.ink, edge)), StrokeKind::Inside);
+            let grip_ink = theme::alpha(theme::TOKENS.color.ink, if hovered { 0.72 } else { 0.52 });
             let grip = |cx: f32| {
                 let bar = Rect::from_center_size(pos2(cx, r.center().y), vec2(4.0, r.height() + 2.0));
-                painter.rect_filled(bar, CornerRadius::same(2), grip_ink);
+                painter.rect_filled(bar, CornerRadius::from(theme::TOKENS.radius.bar), grip_ink);
             };
             if single || p.left_edge {
                 grip(r.left());

@@ -126,7 +126,8 @@ pub enum Place {
     /// `feature:MCS` — the named feature leaves.
     Feature(String),
     /// `EcoRI..HindIII` — cut here.
-    Enzymes(String, String),
+    /// Two enzymes, and which of the two arcs they define leaves. `None` leaves it to the method.
+    Enzymes(String, String, Option<crate::gibson::OpeningArc>),
     /// `whole` — nothing is cut out; the molecule is the template.
     Whole,
 }
@@ -147,7 +148,7 @@ impl Place {
             Place::Between(n) => Some(Where::After(*n)),
             Place::Span(a, b) => Some(Where::Span { from: *a, to: *b }),
             Place::Whole => Some(Where::Whole),
-            Place::Enzymes(a, b) => Some(Where::Enzymes { names: [a.clone(), b.clone()], arc: None, keep_sites: true }),
+            Place::Enzymes(a, b, arc) => Some(Where::Enzymes { names: [a.clone(), b.clone()], arc: *arc, keep_sites: true }),
             Place::Feature(_) => None,
         }
     }
@@ -175,7 +176,22 @@ pub fn read_place(cell: &str, line: usize) -> Result<Place, RowError> {
         let (a, b) = (a.trim(), b.trim());
         return match (a.parse::<i64>(), b.parse::<i64>()) {
             (Ok(from), Ok(to)) => Ok(Place::Span(from, to)),
-            (Err(_), Err(_)) if !a.is_empty() && !b.is_empty() => Ok(Place::Enzymes(a.to_string(), b.to_string())),
+            // TWO CUTS ON A CIRCLE DEFINE TWO STRETCHES, and the pair says nothing about which
+            // one you meant to take out. A cell may say, by naming it after the enzymes:
+            // "EcoRI..HindIII origin" takes out the way round through the origin instead of the
+            // stretch between the sites, which on most plasmids is the difference between
+            // losing a polylinker and losing the marker. Unsaid, the method chooses.
+            (Err(_), Err(_)) if !a.is_empty() && !b.is_empty() => {
+                let (b, arc) = match b.rsplit_once(char::is_whitespace) {
+                    Some((name, "origin")) => (name.trim(), Some(crate::gibson::OpeningArc::Origin)),
+                    Some((name, "between")) => (name.trim(), Some(crate::gibson::OpeningArc::Between)),
+                    _ => (b, None),
+                };
+                if b.is_empty() {
+                    return bad(line, format!("{cell:?} names an arc but not a second enzyme"));
+                }
+                Ok(Place::Enzymes(a.to_string(), b.to_string(), arc))
+            }
             _ => bad(line, format!("{cell:?} is neither two positions nor two enzymes")),
         };
     }

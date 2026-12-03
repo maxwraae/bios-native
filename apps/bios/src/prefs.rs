@@ -36,7 +36,7 @@ pub struct Layout {
 
 impl Default for Layout {
     fn default() -> Self {
-        Layout { panel_width: bios_ui::theme::NAV_FULL_W, panel_hidden: false, changes_shown: false }
+        Layout { panel_width: bios_ui::theme::TOKENS.sidebar.width, panel_hidden: false, changes_shown: false }
     }
 }
 

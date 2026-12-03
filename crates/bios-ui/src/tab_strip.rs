@@ -64,7 +64,7 @@ const MAX_W: f32 = 200.0;
 const PAD_LEFT: f32 = 0.0;
 
 fn font(active: bool) -> egui::FontId {
-    theme::sans_weight(12.5, if active { Weight::Semibold } else { Weight::Book })
+    theme::sans_weight(theme::TOKENS.text.item, if active { Weight::Semibold } else { Weight::Book })
 }
 
 /// A tab's natural width: padding 10, the 14px mark, a 6 gap, the name, a 6 gap, the 16px slot
@@ -82,10 +82,10 @@ impl TabStrip {
     /// sidebar's toggle.
     pub fn show(&mut self, ui: &mut Ui, rect: Rect, lead: f32, tabs: &[Tab<'_>], active: Option<usize>, place: Color32) -> Option<Pressed> {
         let painter = ui.painter().with_clip_rect(rect);
-        painter.rect_filled(rect, 0.0, theme::CANVAS);
+        painter.rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
         // The strip's own line along the foot, which closes the row.
         let foot = rect.bottom() - 0.5;
-        painter.line_segment([pos2(rect.left(), foot), pos2(rect.right(), foot)], Stroke::new(1.0, theme::HAIRLINE_STRONG));
+        painter.line_segment([pos2(rect.left(), foot), pos2(rect.right(), foot)], Stroke::new(1.0, theme::TOKENS.color.hairline_strong));
         // Tabs give width up before the strip runs out, down to their least.
         let wants: Vec<f32> = tabs.iter().enumerate().map(|(i, tab)| natural(ui, tab, active == Some(i))).collect();
         let room = rect.width() - PAD_LEFT - lead;
@@ -184,16 +184,16 @@ impl TabStrip {
         let drag = response.drag_started();
         let hovered = response.hovered();
         let ground = if active {
-            theme::CELL
+            theme::TOKENS.color.cell
         } else if hovered {
-            theme::alpha(theme::INK, 0.09)
+            theme::alpha(theme::TOKENS.color.ink, 0.09)
         } else {
-            theme::alpha(theme::INK, 0.05)
+            theme::alpha(theme::TOKENS.color.ink, 0.05)
         };
         // The front tab's paper covers the strip's foot line, so it opens into the sheet.
         let fill = if active { r } else { Rect::from_min_max(r.min, pos2(r.max.x, r.max.y - 1.0)) };
         painter.rect_filled(fill, 0.0, ground);
-        let edge = Stroke::new(1.0, theme::HAIRLINE_STRONG);
+        let edge = Stroke::new(1.0, theme::TOKENS.color.hairline_strong);
         let (l, rt, t, b) = (r.left() + 0.5, r.right() - 0.5, r.top(), r.bottom());
         // The first tab meets the panel's own divider, so it draws no left edge of its own; the
         // window's top edge is the tabs' top, so they draw no top line either.
@@ -206,29 +206,29 @@ impl TabStrip {
             painter.rect_filled(Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + 2.0)), 0.0, place);
         }
         let mid = r.center().y;
-        let mark_ink = theme::alpha(theme::INK, 0.6);
+        let mark_ink = theme::alpha(theme::TOKENS.color.ink, 0.6);
         let mark_at = pos2(r.left() + 10.0 + 7.0, mid);
         icon::paint(painter, mark_at, 14.0, if tab.circular { lucide::CIRCLE } else { lucide::MINUS }, mark_ink);
         let slot = Rect::from_center_size(pos2(r.right() - 6.0 - 8.0, mid), vec2(16.0, 16.0));
         let dot = tab.dirty && !hovered;
         let name_left = r.left() + 10.0 + 14.0 + 6.0;
         let name_right = slot.left() - 6.0 - if dot { 16.0 + 6.0 } else { 0.0 };
-        let ink = if active || hovered { theme::INK } else { theme::alpha(theme::INK, 0.72) };
+        let ink = if active || hovered { theme::TOKENS.color.ink } else { theme::alpha(theme::TOKENS.color.ink, 0.72) };
         let shown = clip(ui, tab.name, &font(active), (name_right - name_left).max(0.0));
         painter.with_clip_rect(r).text(pos2(name_left, mid), Align2::LEFT_CENTER, shown, font(active), ink);
         if dot {
             // Where the close button goes, yielding to it on hover.
             let at = Rect::from_center_size(pos2(slot.center().x - 16.0 - 6.0, mid), vec2(16.0, 16.0));
-            painter.circle_filled(at.center(), 3.0, theme::DIRTY);
+            painter.circle_filled(at.center(), 3.0, theme::TOKENS.color.dirty);
         }
         let mut close = false;
         if active || hovered {
             let x = ui.interact(slot, ui.scope_id().with(("tab-close", r.left() as i32)), Sense::click());
             let on = x.hovered();
             if on {
-                painter.circle_filled(slot.center(), 8.0, theme::CELL_ACTIVE);
+                painter.circle_filled(slot.center(), 8.0, theme::TOKENS.color.cell_active);
             }
-            icon::paint(painter, slot.center(), 13.0, lucide::X, if on { theme::INK } else { theme::MUTED });
+            icon::paint(painter, slot.center(), 13.0, lucide::X, if on { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
             close = x.on_hover_text(format!("Close {}", tab.name)).clicked();
         }
         if hovered {

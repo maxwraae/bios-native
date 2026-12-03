@@ -9,7 +9,7 @@
 
 use bios_core::binders::BinderSite;
 use egui::text::{LayoutJob, TextFormat};
-use egui::{Align2, Color32, CornerRadius, Id, Margin, Rect, Stroke, pos2};
+use egui::{Align2, CornerRadius, Id, Margin, Rect, Stroke, pos2};
 
 use crate::theme::{self, Weight};
 
@@ -48,25 +48,25 @@ pub fn show(ctx: &egui::Context, sites: &[BinderSite], anchor: Rect) {
     let area = egui::Area::new(Id::unique("binder-card")).order(egui::Order::Tooltip).interactable(false).fade_in(false).pivot(pivot).fixed_pos(at);
     area.show(ctx, |ui| {
         let frame = egui::Frame::NONE
-            .fill(theme::CELL)
-            .stroke(Stroke::new(1.0, theme::HAIRLINE_STRONG))
-            .corner_radius(CornerRadius::same(theme::RADIUS as u8))
-            .inner_margin(Margin::symmetric(10, 8))
-            .shadow(egui::epaint::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(41) });
+            .fill(theme::TOKENS.color.cell)
+            .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline_strong))
+            .corner_radius(CornerRadius::same(theme::TOKENS.radius.card as u8))
+            .inner_margin(Margin::symmetric(theme::TOKENS.space.binder_card_x as i8, theme::TOKENS.space.md as i8))
+            .shadow(theme::TOKENS.shadow.binder_card);
         frame.show(ui, |ui| {
             ui.set_min_width(220.0 - 20.0);
             ui.set_max_width(340.0 - 20.0);
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.label(egui::RichText::new(&b.name).font(theme::sans_weight(12.0, Weight::Semibold)).color(theme::INK));
-            ui.add_space(4.0);
+            ui.label(egui::RichText::new(&b.name).font(theme::sans_weight(theme::TOKENS.text.ui, Weight::Semibold)).color(theme::TOKENS.color.ink));
+            ui.add_space(theme::TOKENS.space.xs);
             // The tail is drawn apart from the annealing bases: bases you are INSTALLING, not bases
             // that find anything. It recedes rather than alarms.
-            let mono = theme::mono(11.0);
+            let mono = theme::mono(theme::TOKENS.text.small);
             let mut job =
                 LayoutJob { wrap: egui::text::TextWrapping { max_width: 320.0, break_anywhere: true, ..Default::default() }, ..Default::default() };
-            let muted = TextFormat { font_id: mono.clone(), color: theme::MUTED, extra_letter_spacing: 0.44, ..Default::default() };
-            let ink = TextFormat { color: theme::INK, ..muted.clone() };
-            let tail = TextFormat { underline: Stroke::new(1.0, theme::HAIRLINE_STRONG), ..muted.clone() };
+            let muted = TextFormat { font_id: mono.clone(), color: theme::TOKENS.color.muted, extra_letter_spacing: 0.44, ..Default::default() };
+            let ink = TextFormat { color: theme::TOKENS.color.ink, ..muted.clone() };
+            let tail = TextFormat { underline: Stroke::new(1.0, theme::TOKENS.color.hairline_strong), ..muted.clone() };
             let tail_len = b.site.tail_length.min(b.bases.len());
             job.append("5'", 0.0, muted.clone());
             if tail_len > 0 {
@@ -75,12 +75,12 @@ pub fn show(ctx: &egui::Context, sites: &[BinderSite], anchor: Rect) {
             job.append(b.bases.get(tail_len..).unwrap_or_default(), if tail_len > 0 { 0.0 } else { 4.0 }, ink);
             job.append("3'", 4.0, muted);
             ui.label(job);
-            ui.add_space(5.0);
+            ui.add_space(theme::TOKENS.space.oligo_card_gap);
             let mut facts = vec![format!("{} nt", b.bases.len()), format!("{:.0}% GC", b.gc)];
             if b.site.tail_length > 0 {
                 facts.push(format!("{} annealed", b.site.anneal_length));
             }
-            ui.label(egui::RichText::new(facts.join("    ")).font(theme::sans(12.0)).color(theme::MUTED));
+            ui.label(egui::RichText::new(facts.join("    ")).font(theme::sans(theme::TOKENS.text.ui)).color(theme::TOKENS.color.muted));
             rule(ui);
             let mut first = true;
             for s in ordered(sites) {
@@ -89,13 +89,17 @@ pub fn show(ctx: &egui::Context, sites: &[BinderSite], anchor: Rect) {
                     rule(ui);
                 }
                 first = false;
-                let color = if s.on_target { theme::MUTED } else { theme::SANA_SCARLET };
-                ui.add(egui::Label::new(egui::RichText::new(site_line(s)).font(theme::sans(12.0)).color(color)).wrap());
-                ui.add_space(2.0);
+                let color = if s.on_target { theme::TOKENS.color.muted } else { theme::TOKENS.color.sana_scarlet };
+                ui.add(egui::Label::new(egui::RichText::new(site_line(s)).font(theme::sans(theme::TOKENS.text.ui)).color(color)).wrap());
+                ui.add_space(theme::TOKENS.space.xxs);
             }
             if sites.iter().any(|s| !s.on_target) {
                 rule(ui);
-                ui.label(egui::RichText::new("this oligo doesn't only go where you put it").font(theme::sans(12.0)).color(theme::MUTED));
+                ui.label(
+                    egui::RichText::new("this oligo doesn't only go where you put it")
+                        .font(theme::sans(theme::TOKENS.text.ui))
+                        .color(theme::TOKENS.color.muted),
+                );
             }
         });
     });
@@ -103,10 +107,10 @@ pub fn show(ctx: &egui::Context, sites: &[BinderSite], anchor: Rect) {
 
 /// `border-top: 1px solid var(--hairline)` with 5px either side.
 fn rule(ui: &mut egui::Ui) {
-    ui.add_space(5.0);
+    ui.add_space(theme::TOKENS.space.oligo_card_gap);
     let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
-    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, theme::HAIRLINE));
-    ui.add_space(5.0);
+    ui.painter().hline(r.x_range(), r.center().y, Stroke::new(1.0, theme::TOKENS.color.hairline));
+    ui.add_space(theme::TOKENS.space.oligo_card_gap);
 }
 
 #[cfg(test)]

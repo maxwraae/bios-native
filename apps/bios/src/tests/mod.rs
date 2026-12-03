@@ -19,4 +19,5 @@ mod restore;
 mod settings;
 mod share;
 mod shell;
+mod snapshot;
 mod window;

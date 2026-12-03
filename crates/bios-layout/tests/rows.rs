@@ -466,10 +466,10 @@ fn a_rule_falls_every_fifth_base_and_the_tenth_and_fiftieth_outrank_it() {
     let row = Row { index: 0, start: 0, end: 99 };
     let rules = rules_for(row, 10.0);
     assert_eq!(rules.len(), 20, "one every five across a hundred bases, and no more");
-    // 1-based for the reader: the first rule falls before base 5, so at bp index 4, and it is faint.
+    // 1-based for the reader: the first rule closes base 5, bp index 4, and it is faint.
     assert_eq!(rules[0].bp, 4);
     assert!(rules[0].k < 1.0, "a fifth is fainter than a tenth");
-    // The tenth falls before base 10, so at bp index 9, at full strength.
+    // The tenth closes base 10, bp index 9, at full strength.
     assert_eq!(rules[1].bp, 9);
     assert_eq!(rules[1].w, 1.0, "a plain tenth");
     assert_eq!(rules[1].k, 1.0);
@@ -479,15 +479,19 @@ fn a_rule_falls_every_fifth_base_and_the_tenth_and_fiftieth_outrank_it() {
     assert_eq!(rules.iter().filter(|r| r.bp == 49).count(), 1, "the heaviest level wins outright");
 }
 
-/// a rule stands on a base's left edge, so ten bases sit between two of them
+/// a rule stands on a base's right edge, so ten bases sit between two of them
 #[test]
-fn a_rule_stands_on_a_bases_left_edge_so_ten_bases_sit_between_two_of_them() {
+fn a_rule_stands_on_a_bases_right_edge_so_ten_bases_sit_between_two_of_them() {
     let row = Row { index: 0, start: 0, end: 99 };
     let rules = rules_for(row, 10.0);
-    // The boundary BEFORE base 10, not the middle of base 10 — otherwise every rule sits half a base
-    // off the block it bounds, and a run of ten does not measure ten.
-    assert_eq!(rules[1].x, 90.0);
+    // The boundary AFTER base 10, so the first block is bases 1 to 10. The port recorded 90.0 here,
+    // the boundary before base 10, which made every row open on a block of four and end on a lone
+    // base, and put a caret after base 50 one letter away from the rule labelled 50. Still a
+    // boundary, never the middle of a base: a run of ten measures ten.
+    assert_eq!(rules[1].x, 100.0);
     assert_eq!(rules[3].x - rules[1].x, 100.0, "ten bases at ten pixels each");
+    let last = rules.last().map(|r| r.x);
+    assert_eq!(last, Some(1000.0), "the hundredth base's rule closes the row on its right edge");
 }
 
 /// a row shorter than the first rule draws none

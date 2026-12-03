@@ -19,8 +19,8 @@ use super::labels::{
 use super::presence::{MIN_MARK_PX, SEAM_PX, arc_mark, arc_seam};
 use super::projection::{NAV_RESERVE, Point, RingGeom, TAU, ring_geom, ring_point};
 use super::scene::{
-    CUT_FONT, Flag, Frame, MapScene, PRIMER_HEAD_PX, PRIMER_NAME_GAP, flag_font, flag_row, group_thousands, lane_depth, lane_inset, nice_step,
-    primer_block, primer_font, primer_inset, primer_step, primer_thickness,
+    CUT_FONT, Flag, Frame, MapScene, PRIMER_HEAD_PX, PRIMER_NAME_GAP, SCALE_FONT, flag_font, flag_row, group_thousands, lane_depth, lane_inset,
+    nice_step, primer_block, primer_font, primer_inset, primer_step, primer_thickness,
 };
 
 /// Which way a number on the scale is set against its tick.
@@ -142,6 +142,40 @@ pub struct RingMap {
     pub primer_labels: Vec<ArcLabel>,
     pub flags: Vec<Flag>,
     pub cuts: Vec<RingCut>,
+    /// Features on the visible arc whose name found no place, along their arc or on a flag, in the
+    /// order they sit round the ring. Indices into [`MapScene::features`]. A ring that drops a
+    /// dozen names without a word looks complete when it is not, so what was dropped is kept.
+    pub hidden_features: Vec<usize>,
+    /// Enzyme names that found no row in a column while enzyme names are on, in the order they
+    /// sit round the ring. Their hashes are still drawn.
+    pub hidden_cuts: Vec<String>,
+    /// Where the map says how many names it left out, when it left any out.
+    pub more: Option<RingMore>,
+}
+
+/// A small chip at the foot of the side column that shed the most names, saying how many it shed.
+///
+/// It is set flush with the column's outer edge, as one more member of the stack, but never in over
+/// the ring. Its width is the window's to measure, so it is placed by its two limits.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RingMore {
+    /// 1 for the column on the right, -1 for the one on the left.
+    pub side: f64,
+    /// Its middle.
+    pub y: f64,
+    pub h: f64,
+    pub font: f64,
+    /// The column's outer edge, where the chip would like its own.
+    pub outer: f64,
+    /// The nearest the chip's inner edge may come to the ring.
+    pub inner: f64,
+}
+
+impl RingMore {
+    /// The chip's left edge, for a chip `w` wide.
+    pub fn left(&self, w: f64) -> f64 {
+        if self.side > 0.0 { self.outer.max(self.inner + w) - w } else { self.outer.min(self.inner - w) }
+    }
 }
 
 /// The ring has to leave room for what floats beside it. With no cut names to make room for, the
@@ -274,6 +308,9 @@ pub fn layout_ring(scene: &MapScene, frame: Frame, mut measure: impl FnMut(&str,
         primer_labels: Vec::new(),
         flags: Vec::new(),
         cuts: Vec::new(),
+        hidden_features: Vec::new(),
+        hidden_cuts: Vec::new(),
+        more: None,
     };
     if scene.length <= 0 {
         return map;
@@ -287,9 +324,86 @@ pub fn layout_ring(scene: &MapScene, frame: Frame, mut measure: impl FnMut(&str,
     map.arcs = ring_arcs(&ring, scene, &lanes);
     (map.primers, map.primer_labels) = ring_primers(&ring, scene, &mut measure);
     let named = name_on_arcs(&ring, scene, &lanes, &mut measure);
-    (map.flags, map.cuts) = ring_flags(&ring, scene, &lanes, &named, &mut measure);
+    let columns = ring_flags(&ring, scene, &lanes, &named, &mut measure);
+    (map.flags, map.cuts, map.hidden_features, map.hidden_cuts, map.more) =
+        (columns.flags, columns.cuts, columns.hidden_features, columns.hidden_cuts, columns.more);
     map.arc_labels = named.labels;
+    yield_numbers(&mut map.ticks, &map.cuts, &mut measure);
     map
+}
+
+/// The room a line of text takes, set from `x` as `anchor` says and centred on `y`.
+#[derive(Clone, Copy)]
+struct TextBox {
+    x0: f64,
+    x1: f64,
+    y0: f64,
+    y1: f64,
+}
+
+impl TextBox {
+    fn of(x: f64, y: f64, anchor: Anchor, w: f64, font: f64) -> TextBox {
+        let x0 = match anchor {
+            Anchor::Start => x,
+            Anchor::Middle => x - w / 2.0,
+            Anchor::End => x - w,
+        };
+        TextBox { x0, x1: x0 + w, y0: y - font / 2.0, y1: y + font / 2.0 }
+    }
+
+    fn meets(&self, o: &TextBox) -> bool {
+        self.x0 < o.x1 && o.x0 < self.x1 && self.y0 < o.y1 && o.y0 < self.y1
+    }
+
+    /// Whether the segment from `a` to `b` passes through the box: whether anything of it is left
+    /// once it is clipped at each of the four sides.
+    fn crossed_by(&self, a: Point, b: Point) -> bool {
+        let (dx, dy) = (b.x - a.x, b.y - a.y);
+        let (mut t0, mut t1) = (0.0f64, 1.0f64);
+        for (p, q) in [(-dx, a.x - self.x0), (dx, self.x1 - a.x), (-dy, a.y - self.y0), (dy, self.y1 - a.y)] {
+            if p == 0.0 {
+                if q < 0.0 {
+                    return false;
+                }
+                continue;
+            }
+            let t = q / p;
+            if p < 0.0 {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+            if t0 > t1 {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+/// A number on the scale gives way to an enzyme's name set beside the ring, and to the leader that
+/// carries it: the name is the one thing there that cannot be read off its neighbours, and a
+/// coordinate can.
+///
+/// A feature's flag does not, though the same holds for it: the recorded drawings this layout is
+/// checked against have numbers under flags (wrap_demo's 600 under MCS), and a number given way
+/// to a flag here would no longer match them.
+fn yield_numbers(ticks: &mut [RingTick], cuts: &[RingCut], measure: &mut impl FnMut(&str, f64) -> f64) {
+    let names: Vec<(TextBox, (Point, Point))> = cuts
+        .iter()
+        .filter_map(|c| c.label.as_ref())
+        .map(|label| (TextBox::of(label.x, label.y, label.anchor, measure(&label.text, CUT_FONT), CUT_FONT), label.leader))
+        .collect();
+    if names.is_empty() {
+        return;
+    }
+    for tick in ticks {
+        let Some(n) = &tick.number else { continue };
+        let at = TextBox::of(n.at.x, n.at.y, n.anchor, measure(&n.text, SCALE_FONT), SCALE_FONT);
+        if names.iter().any(|(name, (a, b))| name.meets(&at) || at.crossed_by(*a, *b)) {
+            tick.number = None;
+        }
+    }
 }
 
 /// The coordinate ring: an axis outside the annotations, ticked and numbered. The step comes from
@@ -595,23 +709,36 @@ impl Prioritised for Cand {
 /// A feature that could not write its name on its own arc says it on a flag, if it is drawn wide
 /// enough to see: if you can see it, you can read what it is. A feature narrower than a mark is a
 /// tick whose extent you cannot see, and aiming a leader at it says more about the leader.
-fn flag_candidates(ring: &Ring, scene: &MapScene, lanes: &[usize], flagged: &[usize], measure: &mut impl FnMut(&str, f64) -> f64) -> Vec<Cand> {
+///
+/// Also the features that will not be named anywhere, each with the side of the ring it is on.
+fn flag_candidates(
+    ring: &Ring,
+    scene: &MapScene,
+    lanes: &[usize],
+    flagged: &[usize],
+    measure: &mut impl FnMut(&str, f64) -> f64,
+) -> (Vec<Cand>, Vec<(usize, f64)>) {
     let sp = ring.sp;
     let font = flag_font(sp);
     let mut cand = Vec::new();
+    let mut unnamed = Vec::new();
     for &i in flagged {
         let Some(f) = scene.features.get(i) else { continue };
         let fr = ring.lane_r(lanes.get(i).copied().unwrap_or(0));
         // Measured at the feature's OWN lane radius: a lane nested inward has a shorter circumference.
         let drawn_px = feature_pieces(f, ring.l).iter().fold(0.0, |m: f64, q| m.max(q.width_frac)) * TAU * fr;
-        if drawn_px < MIN_MARK_PX {
-            continue;
-        }
         let frac = feature_anchor(f, ring.l);
         let out = ring.point(frac, ring.feature_r + sp.feature_pad);
         let side = ring.side_of(out.x);
+        if drawn_px < MIN_MARK_PX {
+            unnamed.push((i, side));
+            continue;
+        }
         // Capped at a share of the frame so one pathological name can't take the whole column.
-        let Some(text) = fit_label(&f.name, ring.w * 0.32, font, &mut *measure) else { continue };
+        let Some(text) = fit_label(&f.name, ring.w * 0.32, font, &mut *measure) else {
+            unnamed.push((i, side));
+            continue;
+        };
         let w = flag_width(measure(&text, font), font);
         cand.push(Cand {
             feature: i,
@@ -652,7 +779,7 @@ fn flag_candidates(ring: &Ring, scene: &MapScene, lanes: &[usize], flagged: &[us
             side,
         });
     }
-    cand
+    (cand, unnamed)
 }
 
 /// One column per side holds every flag. A crowd is spread around its own centre of gravity
@@ -707,16 +834,67 @@ fn align_columns(ring: &Ring, shown: &[Cand], settled: &HashMap<String, f64>) ->
     col_x
 }
 
-fn ring_flags(
-    ring: &Ring,
-    scene: &MapScene,
-    lanes: &[usize],
-    named: &Named,
-    measure: &mut impl FnMut(&str, f64) -> f64,
-) -> (Vec<Flag>, Vec<RingCut>) {
+/// What the side columns hold, and what found no place in them.
+struct Columns {
+    flags: Vec<Flag>,
+    cuts: Vec<RingCut>,
+    hidden_features: Vec<usize>,
+    hidden_cuts: Vec<String>,
+    more: Option<RingMore>,
+}
+
+/// One label settled in a column: its middle, the row it claims and its outer edge.
+#[derive(Clone, Copy)]
+struct Settled {
+    y: f64,
+    row: f64,
+    outer: f64,
+}
+
+/// The type the "+N more" chip is set in: an enzyme name's, as quiet as the names it stands for.
+const MORE_FONT: f64 = CUT_FONT;
+
+/// Where the chip saying how many names were left out goes: at the foot of the column on the side
+/// that shed the most, below its last label. A column full to the floor has it above its first
+/// label instead. One full from top to bottom has no free row, so the chip stands beside its last
+/// label, further out. A side with no labels starts its column at the ring's widest point, as a
+/// first label would.
+fn more_at(ring: &Ring, shed: [usize; 2], placed: &[(f64, Settled)]) -> Option<RingMore> {
+    if shed == [0, 0] {
+        return None;
+    }
+    let side = if shed[0] > shed[1] { -1.0 } else { 1.0 };
+    let h = flag_height(MORE_FONT);
+    let (top, bottom) = (10.0, ring.h - NAV_RESERVE);
+    let hug = |y: f64| ring.hug_x(y, side, ring.sp.feature_pad);
+    let column = placed.iter().filter(|(s, _)| *s == side).map(|(_, p)| *p);
+    let foot = column.clone().max_by(|a, b| a.y.total_cmp(&b.y));
+    let head = column.min_by(|a, b| a.y.total_cmp(&b.y));
+    let (y, outer, inner) = match (foot, head) {
+        (Some(foot), Some(head)) => {
+            let below = foot.y + foot.row / 2.0 + ring.sp.gap + h / 2.0;
+            let above = head.y - head.row / 2.0 - ring.sp.gap - h / 2.0;
+            if below + h / 2.0 <= bottom {
+                (below, foot.outer, hug(below))
+            } else if above - h / 2.0 >= top {
+                (above, head.outer, hug(above))
+            } else {
+                let beside = foot.outer + side * ring.sp.gap;
+                (foot.y, beside, beside)
+            }
+        }
+        _ => {
+            let y = ring.geom.cyc.min(bottom - h / 2.0).max(top + h / 2.0);
+            (y, hug(y), hug(y))
+        }
+    };
+    Some(RingMore { side, y, h, font: MORE_FONT, outer, inner })
+}
+
+fn ring_flags(ring: &Ring, scene: &MapScene, lanes: &[usize], named: &Named, measure: &mut impl FnMut(&str, f64) -> f64) -> Columns {
     let sp = ring.sp;
     let font = flag_font(sp);
-    let cand = flag_candidates(ring, scene, lanes, &named.flagged, measure);
+    let (cand, unnamed) = flag_candidates(ring, scene, lanes, &named.flagged, measure);
     // A ceiling with a name on it: past this many, packing would only shed the tail by accident.
     let shown = cap_by_priority(&cand, sp.max_labels);
     let settled = settle_columns(ring, &shown, &named.obstacles);
@@ -724,11 +902,21 @@ fn ring_flags(
 
     let mut flags = Vec::new();
     let mut cuts = Vec::new();
+    let mut hidden_features = unnamed;
+    let mut hidden_cuts = Vec::new();
+    let mut placed = Vec::new();
     for c in &cand {
         let Some(&y) = settled.get(&c.id()) else {
-            // The column was genuinely full. A cut keeps its hash; a flag is not drawn.
+            // Over the ceiling, or the column was genuinely full. A cut keeps its hash; a flag is
+            // not drawn. Either way the name is missing and the map has to say so, unless enzyme
+            // names are off, when a bare hash is what was asked for.
             if let Some((tin, tout)) = c.cut {
                 cuts.push(RingCut { tin, tout, label: None });
+                if ring.cut_names {
+                    hidden_cuts.push((c.text.clone(), c.side));
+                }
+            } else {
+                hidden_features.push((c.feature, c.side));
             }
             continue;
         };
@@ -741,6 +929,7 @@ fn ring_flags(
         // margin, so a short name in a wide column still gets a leader that reaches it.
         let inner = outer - c.side * c.w;
         let leader_x = inner - c.side * 4.0;
+        placed.push((c.side, Settled { y, row: c.row, outer }));
         if let Some((tin, tout)) = c.cut {
             let anchor = if c.side > 0.0 { Anchor::End } else { Anchor::Start };
             let label = RingCutLabel { text: c.text.clone(), x: outer, y, anchor, leader: (tout, Point { x: leader_x, y }) };
@@ -758,5 +947,15 @@ fn ring_flags(
             leader: (c.anchor, Point { x: leader_x, y }),
         });
     }
-    (flags, cuts)
+    let shed = |side: f64| hidden_features.iter().filter(|h| h.1 == side).count() + hidden_cuts.iter().filter(|h| h.1 == side).count();
+    let more = more_at(ring, [shed(-1.0), shed(1.0)], &placed);
+    // Listed as they sit round the ring, which is how a reader looks for them.
+    hidden_features.sort_by_key(|&(i, _)| (scene.features.get(i).map_or(0, |f| f.start), i));
+    Columns {
+        flags,
+        cuts,
+        hidden_features: hidden_features.into_iter().map(|(i, _)| i).collect(),
+        hidden_cuts: hidden_cuts.into_iter().map(|(text, _)| text).collect(),
+        more,
+    }
 }

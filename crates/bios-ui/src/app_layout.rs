@@ -19,13 +19,10 @@ use egui::{CursorIcon, Rect, Sense, Stroke, pos2};
 
 use crate::theme;
 
-/// How wide the sidebar may be dragged (`layout/railWidth.ts`, `RAIL`).
-pub const NAV_MIN: f32 = 168.0;
-pub const NAV_MAX: f32 = 420.0;
-
 /// The panel's width, within its bounds (`clampWidth`).
 pub fn clamp_nav(width: f32) -> f32 {
-    if width.is_finite() { width.round().clamp(NAV_MIN, NAV_MAX) } else { theme::NAV_FULL_W }
+    let sidebar = theme::TOKENS.sidebar;
+    if width.is_finite() { width.round().clamp(sidebar.min_width, sidebar.max_width) } else { sidebar.width }
 }
 
 /// The window, cut into its columns.
@@ -49,7 +46,7 @@ pub fn columns(full: Rect, nav: Option<f32>, tabs: bool, changes: Option<f32>) -
     let changes = changes.map(|w| Rect::from_min_max(pos2((full.right() - w).max(left), full.top()), full.max));
     let right = changes.map_or(full.right(), |c| c.left());
     let work = Rect::from_min_max(pos2(left, full.top()), pos2(right.max(left), full.bottom()));
-    let tabs = tabs.then(|| Rect::from_min_max(work.min, pos2(work.right(), (work.top() + theme::HEAD_H).min(work.bottom()))));
+    let tabs = tabs.then(|| Rect::from_min_max(work.min, pos2(work.right(), (work.top() + theme::TOKENS.size.head_h).min(work.bottom()))));
     let cell = Rect::from_min_max(pos2(work.left(), tabs.map_or(work.top(), |t| t.bottom())), work.max);
     Columns { nav, tabs, cell, changes }
 }
@@ -79,13 +76,13 @@ pub fn sides(work: Rect, frac: f32) -> (Rect, Rect) {
 pub fn split_divider(ui: &mut egui::Ui, work: Rect, right: Rect) -> Option<(f32, bool)> {
     let x = right.left() + 0.5;
     let painter = ui.painter().with_clip_rect(work);
-    painter.line_segment([pos2(x, work.top()), pos2(x, work.bottom())], Stroke::new(1.0, theme::HAIRLINE_STRONG));
+    painter.line_segment([pos2(x, work.top()), pos2(x, work.bottom())], Stroke::new(1.0, theme::TOKENS.color.hairline_strong));
     // Clear of the head band, which moves the window and holds the tabs.
-    let grip = Rect::from_min_max(pos2(x - 4.0, work.top() + theme::HEAD_H), pos2(x + 4.0, work.bottom()));
+    let grip = Rect::from_min_max(pos2(x - 4.0, work.top() + theme::TOKENS.size.head_h), pos2(x + 4.0, work.bottom()));
     let response = ui.interact(grip, ui.scope_id().with("split-divider"), Sense::click_and_drag());
     if response.hovered() || response.dragged() {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeColumn);
-        painter.line_segment([pos2(x, work.top()), pos2(x, work.bottom())], Stroke::new(1.0, theme::ACCENT));
+        painter.line_segment([pos2(x, work.top()), pos2(x, work.bottom())], Stroke::new(1.0, theme::TOKENS.color.accent));
     }
     let frac = if response.double_clicked() {
         Some((0.5, true))
@@ -138,6 +135,6 @@ mod tests {
         assert_eq!(clamp_nav(10.0), 168.0);
         assert_eq!(clamp_nav(1000.0), 420.0);
         assert_eq!(clamp_nav(233.4), 233.0);
-        assert_eq!(clamp_nav(f32::NAN), crate::theme::NAV_FULL_W);
+        assert_eq!(clamp_nav(f32::NAN), crate::theme::TOKENS.sidebar.width);
     }
 }

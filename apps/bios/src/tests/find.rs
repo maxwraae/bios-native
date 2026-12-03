@@ -65,6 +65,24 @@ fn command_f_finds_in_the_open_plasmid_and_goes_to_the_first_hit() {
 }
 
 #[test]
+fn a_query_too_short_to_align_is_found_exactly_in_alignment_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new(None, Duration::ZERO);
+    app.answered(Then::NewProject, Answer::Paths(vec![dir.path().join("Lab")]));
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/bios-core/tests/fixtures/pUC19.gb");
+    app.answered(Then::Import, Answer::Paths(vec![file]));
+    // The aligner takes six bases or more; GCGC is in pUC19 seventeen times, and Alignment said
+    // "No matches".
+    app.open_find(Some("GCGC".into()));
+    let (bar, matches, _) = app.ed.find.clone().unwrap();
+    assert_eq!(bar.mode, bios_ui::find_bar::Mode::Alignment);
+    assert_eq!(matches.len(), 17);
+    assert_eq!(bar.count(&matches, &bios_ui::find_bar::Aligning::default()), "1 / 17 · exact under 6 bases");
+    assert_eq!(app.ed.cursor.selection, Some((matches[0].start, matches[0].end)));
+    assert_eq!(crate::found_of(app.ed.find.as_ref()).len(), 17, "drawn as Exact draws them");
+}
+
+#[test]
 fn alignment_is_worked_out_off_the_window_and_its_first_fit_selected_and_kept_as_a_binder() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(None, Duration::ZERO);

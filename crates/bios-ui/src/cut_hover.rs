@@ -48,8 +48,8 @@ pub fn describe(enzyme: &str) -> Option<Vec<String>> {
 pub fn show(ctx: &egui::Context, parts: &[String], cut: Rect) {
     let screen = ctx.content_rect();
     let above = cut.top() - screen.top() > 130.0;
-    let font = theme::mono(12.0);
-    let bold = theme::mono_weight(12.0, theme::Weight::Semibold);
+    let font = theme::mono(theme::TOKENS.text.ui);
+    let bold = theme::mono_weight(theme::TOKENS.text.ui, theme::Weight::Semibold);
     let measure = |text: &str, font: egui::FontId| ctx.fonts_mut(|f| f.layout_no_wrap(text.to_string(), font, Color32::WHITE).size().x);
     let inner: f32 = parts.iter().enumerate().map(|(i, p)| measure(p, if i == 0 { bold.clone() } else { font.clone() })).sum::<f32>()
         + (parts.len().saturating_sub(1)) as f32 * (7.0 + measure("·", font.clone()) + 7.0);
@@ -59,24 +59,24 @@ pub fn show(ctx: &egui::Context, parts: &[String], cut: Rect) {
     area.fixed_pos(pos2(left, if above { cut.top() - 8.0 - 30.0 } else { cut.bottom() + 8.0 })).show(ctx, |ui| {
         let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let painter = ui.painter();
-        crate::primitives::shadow(
-            painter,
+        crate::primitives::shadow(painter, r, 15.0, theme::TOKENS.shadow.hover_card);
+        painter.rect_filled(r, egui::CornerRadius::from(theme::TOKENS.radius.hover_card), theme::TOKENS.color.float);
+        painter.rect_stroke(
             r,
-            15.0,
-            &[theme::Shadow { y: 12.0, blur: 28.0, spread: -10.0, color: Color32::from_rgba_unmultiplied(30, 35, 40, 82) }],
+            egui::CornerRadius::from(theme::TOKENS.radius.hover_card),
+            egui::Stroke::new(1.0, theme::TOKENS.color.hairline),
+            egui::StrokeKind::Inside,
         );
-        painter.rect_filled(r, egui::CornerRadius::same(15), theme::FLOAT);
-        painter.rect_stroke(r, egui::CornerRadius::same(15), egui::Stroke::new(1.0, theme::HAIRLINE), egui::StrokeKind::Inside);
         let mut x = r.left() + 14.0;
         for (i, part) in parts.iter().enumerate() {
             if i > 0 {
-                let dot = painter.text(pos2(x, r.center().y), Align2::LEFT_CENTER, "·", font.clone(), theme::HAIRLINE_STRONG);
+                let dot = painter.text(pos2(x, r.center().y), Align2::LEFT_CENTER, "·", font.clone(), theme::TOKENS.color.hairline_strong);
                 x = dot.right() + 7.0;
             }
             let (f, ink) = match i {
-                0 => (bold.clone(), theme::INK),
-                1 => (font.clone(), theme::INK),
-                _ => (font.clone(), theme::MUTED),
+                0 => (bold.clone(), theme::TOKENS.color.ink),
+                1 => (font.clone(), theme::TOKENS.color.ink),
+                _ => (font.clone(), theme::TOKENS.color.muted),
             };
             x = painter.text(pos2(x, r.center().y), Align2::LEFT_CENTER, part, f, ink).right() + 7.0;
         }

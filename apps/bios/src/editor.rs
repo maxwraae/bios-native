@@ -372,7 +372,7 @@ impl App {
             .collect();
         let active = self.opened.as_ref().and_then(|o| self.ed.tabs.iter().position(|t| *t == o.id));
         // The side not being worked on marks its tab in front in grey, not in the place's colour.
-        let mark = if focused { theme::PLACE_EDIT } else { theme::HAIRLINE_STRONG };
+        let mark = if focused { theme::TOKENS.color.place_edit } else { theme::TOKENS.color.hairline_strong };
         let pressed = self.ed.tab_strip.show(ui, rect, lead, &tabs, active, mark);
         match pressed {
             // A tab's click lands in Edit (TabStrip.tsx: `selectTab`, then `setMode("edit")`).

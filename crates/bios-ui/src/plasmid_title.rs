@@ -15,8 +15,8 @@ use std::sync::Arc;
 use crate::theme;
 
 /// `.plasmid-title`: `top: 8px; left: 16px; max-width: min(420px, 38%)`.
-const TOP: f32 = 8.0;
-const LEFT: f32 = 16.0;
+const TOP: f32 = theme::TOKENS.space.md;
+const LEFT: f32 = theme::TOKENS.space.xl;
 const MAX_W: f32 = 420.0;
 /// `.plasmid-title-desc`'s `max-width`, the same open and shut.
 const DESC_W: f32 = 200.0;
@@ -90,12 +90,17 @@ struct Face {
 
 /// `.plasmid-title-name`: the display face at 15/1.15, in ink.
 fn name_face() -> Face {
-    Face { font: theme::serif(15.0), line_height: 15.0 * 1.15, color: theme::INK, anywhere: true }
+    Face {
+        font: theme::serif(theme::TOKENS.text.large),
+        line_height: theme::TOKENS.text.large * 1.15,
+        color: theme::TOKENS.color.ink,
+        anywhere: true,
+    }
 }
 
 /// `.plasmid-title-desc`: the interface face at 12/1.35, muted.
 fn desc_face() -> Face {
-    Face { font: theme::sans(12.0), line_height: 12.0 * 1.35, color: theme::MUTED, anywhere: false }
+    Face { font: theme::sans(theme::TOKENS.text.ui), line_height: theme::TOKENS.text.ui * 1.35, color: theme::TOKENS.color.muted, anywhere: false }
 }
 
 fn wrapped(ui: &Ui, text: &str, face: Face, width: f32, rows: usize) -> Arc<Galley> {
@@ -111,7 +116,11 @@ fn wrapped(ui: &Ui, text: &str, face: Face, width: f32, rows: usize) -> Arc<Gall
 /// The hover ground: the map's own canvas behind the unrolled lines, padding cancelled by a
 /// negative margin so the words do not move under the pointer.
 fn ground(painter: &Painter, rect: Rect) {
-    painter.rect_filled(rect.expand2(vec2(6.0, 2.0)), CornerRadius::same(theme::RADIUS_SM as u8), theme::CANVAS);
+    painter.rect_filled(
+        rect.expand2(vec2(theme::TOKENS.space.sm, theme::TOKENS.space.xxs)),
+        CornerRadius::same(theme::TOKENS.radius.sm as u8),
+        theme::TOKENS.color.canvas,
+    );
 }
 
 /// Draws the title in the corner of `rect`, the work's cell.
@@ -135,9 +144,9 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
             // Unrolled over what is below it, so it is drawn last, on its own layer.
             let top = ui.painter().clone().with_layer_id(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("plasmid-title-open")));
             ground(&top, open_rect);
-            top.galley(open_rect.min, open, theme::INK);
+            top.galley(open_rect.min, open, theme::TOKENS.color.ink);
         } else {
-            painter.galley(shut_rect.min, shut.clone(), theme::INK);
+            painter.galley(shut_rect.min, shut.clone(), theme::TOKENS.color.ink);
         }
         y = shut_rect.bottom();
     }
@@ -146,8 +155,8 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
         let shape = if construct.circular { "circular" } else { "linear" };
         let line = format!("{} bp · {shape}", grouped(construct.len()));
         // `margin-top: 1px`, at the mono face's own line.
-        let galley = painter.layout_no_wrap(line, theme::mono(10.0), theme::MUTED);
-        painter.galley(pos2(left, y + 1.0), galley.clone(), theme::MUTED);
+        let galley = painter.layout_no_wrap(line, theme::mono(theme::TOKENS.text.tiny), theme::TOKENS.color.muted);
+        painter.galley(pos2(left, y + 1.0), galley.clone(), theme::TOKENS.color.muted);
         y += 1.0 + galley.size().y;
     }
 
@@ -175,9 +184,9 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
         let open_rect = Rect::from_min_size(at, open.size());
         let top = ui.painter().clone().with_layer_id(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("plasmid-title-desc-open")));
         ground(&top, open_rect);
-        top.galley(open_rect.min, open, theme::MUTED);
+        top.galley(open_rect.min, open, theme::TOKENS.color.muted);
     } else {
-        painter.galley(shut_rect.min, shut, theme::MUTED);
+        painter.galley(shut_rect.min, shut, theme::TOKENS.color.muted);
     }
 }
 

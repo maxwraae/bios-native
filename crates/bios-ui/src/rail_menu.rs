@@ -4,7 +4,7 @@
 //! red, an entry that cannot run greyed with the reason on hover, and one level of submenu.
 //! It closes on a pick, on Escape, and on a press anywhere outside it.
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::primitives::text_width;
 use crate::theme;
@@ -120,29 +120,31 @@ fn panel<T: Clone>(
     hovering_sub: &mut Option<Option<(usize, usize)>>,
 ) -> Panel {
     let mut subs = Vec::new();
-    let shadow = egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_rgba_unmultiplied(30, 35, 40, 20) };
+    let shadow = theme::TOKENS.shadow.menu;
     let area = egui::Area::new(egui::Id::unique(salt)).order(egui::Order::Foreground).fixed_pos(at).fade_in(false);
-    let radius = CornerRadius::same(theme::RADIUS_SM as u8);
+    let radius = CornerRadius::same(theme::TOKENS.radius.sm as u8);
     let response = area.show(ui.ctx(), |ui| {
         egui::Frame::new()
-            .fill(theme::CELL)
-            .stroke(Stroke::new(1.0, theme::HAIRLINE))
-            .corner_radius(theme::RADIUS)
-            .inner_margin(4.0)
+            .fill(theme::TOKENS.color.cell)
+            .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
+            .corner_radius(theme::TOKENS.radius.card)
+            .inner_margin(theme::TOKENS.space.xs)
             .shadow(shadow)
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 let width = groups
                     .iter()
                     .flatten()
-                    .map(|item| text_width(ui, &item.text, theme::sans(13.0)) + 20.0 + if item.children.is_empty() { 0.0 } else { 24.0 })
+                    .map(|item| {
+                        text_width(ui, &item.text, theme::sans(theme::TOKENS.text.body)) + 20.0 + if item.children.is_empty() { 0.0 } else { 24.0 }
+                    })
                     .fold(212.0f32, f32::max);
                 for (g, group) in groups.iter().enumerate() {
                     if g > 0 {
                         let (r, _) = ui.allocate_exact_size(vec2(width, RULE_H), Sense::hover());
                         ui.painter().line_segment(
                             [pos2(r.left() + 6.0, r.center().y), pos2(r.right() - 6.0, r.center().y)],
-                            Stroke::new(1.0, theme::HAIRLINE),
+                            Stroke::new(1.0, theme::TOKENS.color.hairline),
                         );
                     }
                     for (i, item) in group.iter().enumerate() {
@@ -151,18 +153,30 @@ fn panel<T: Clone>(
                         let has_sub = !item.children.is_empty();
                         let lit = (enabled && response.hovered()) || (has_sub && open_sub == Some((g, i)));
                         if lit {
-                            ui.painter().rect_filled(r, radius, theme::ROW_HOVER);
+                            ui.painter().rect_filled(r, radius, theme::TOKENS.color.row_hover);
                         }
                         let ink = if !enabled {
-                            theme::MUTED
+                            theme::TOKENS.color.muted
                         } else if item.danger {
-                            theme::SANA_SCARLET
+                            theme::TOKENS.color.sana_scarlet
                         } else {
-                            theme::INK
+                            theme::TOKENS.color.ink
                         };
-                        ui.painter().text(pos2(r.left() + 10.0, r.center().y), Align2::LEFT_CENTER, &item.text, theme::sans(13.0), ink);
+                        ui.painter().text(
+                            pos2(r.left() + 10.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            &item.text,
+                            theme::sans(theme::TOKENS.text.body),
+                            ink,
+                        );
                         if has_sub {
-                            ui.painter().text(pos2(r.right() - 10.0, r.center().y), Align2::RIGHT_CENTER, "›", theme::sans(13.0), theme::MUTED);
+                            ui.painter().text(
+                                pos2(r.right() - 10.0, r.center().y),
+                                Align2::RIGHT_CENTER,
+                                "›",
+                                theme::sans(theme::TOKENS.text.body),
+                                theme::TOKENS.color.muted,
+                            );
                             subs.push(((g, i), r));
                             if response.hovered() || response.clicked() {
                                 *hovering_sub = Some(Some((g, i)));

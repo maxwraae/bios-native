@@ -22,7 +22,7 @@ use bios_core::enzymes::find_cut_sites;
 use bios_engine::Session;
 use bios_layout::overview::bands::{BandSeam, BandSegment, OuterBand};
 use bios_project::{Actor, ConstructId, Listed, Project, Who};
-use bios_ui::build_console::{self as console, Action, Arc, CutMode, EnzymePick, Inputs, Phase, Row, Stage};
+use bios_ui::build_console::{self as console, Action, Arc, CutMode, EnzymePick, Inputs, Phase, Row};
 use bios_ui::build_folder::{self as folder_page, DesignRow, PieceRow};
 use bios_ui::job_panel;
 use bios_ui::rail_menu::{Item, Menu, Shown};
@@ -52,9 +52,24 @@ pub enum Request {
     /// a question asked of the parent's own sequence, which is what a binder is. Nothing is
     /// written: a binder is window state, like the selection.
     Hold(Vec<(String, String)>),
+    /// Open this plasmid AT the stretch the build takes out, with it selected.
+    ///
+    /// Opening a 6 kb parent at base 1 to show an opening twelve hundred bases away is the thing
+    /// Max pressed and did not see (2026-12-01). Selecting it is the honest answer to "what am I
+    /// replacing": it is highlighted, it can be copied, and find works from there.
+    OpenAt(bios_project::ConstructId, usize, usize),
     /// Ask which plasmid to put into the build whose page is open. The window owns the palette,
     /// and the palette is the project's plasmids — which the Build place's own column is not.
     AskWhatGoesIn,
+}
+
+/// One way a parent could be cut open: the pair, the arc, and what it would cost.
+#[derive(Clone, Debug, Default)]
+pub struct Way {
+    said: String,
+    from: i64,
+    to: i64,
+    costs: String,
 }
 
 /// One thing to put in the opening. ONE PLASMID EACH: five inserts is five designs.
@@ -197,6 +212,160 @@ pub struct Build {
     /// The same build's junctions, where they land on the parent's own bases, for the rows to
     /// draw once the map has handed over to them.
     joins_on: Option<(ConstructId, Vec<bios_ui::rows::Join>)>,
+    /// WHAT BUILD'S OWN SURFACE IS SHOWING, on the side of the window a plasmid editor used to
+    /// have. One stage at a time: the questions asked here are about pieces, and a view that
+    /// knows only whole molecules cannot answer them.
+    pub stage: Stage,
+    /// WHERE THE MOTION HAS GOT TO, and the clock it was last stepped against. The assembly
+    /// opens with the parent whole and the stretch that leaves still in place, then closes over
+    /// it — which is the method, shown rather than written out.
+    motion: Option<(f32, f64)>,
+    /// Where the stage is looking, once somebody has panned or zoomed it. `None` is the view the
+    /// stage chooses for itself, which is what every stage opens on.
+    pub look: Option<bios_layout::overview::stage::Window>,
+    /// EVERY OTHER WAY THE OPEN PARENT COULD BE CUT, in the order `find_openings` ranks them,
+    /// with which one is being looked at. Max asked to "shift through" the cuts and see what
+    /// each one loses; this is that list. Worked out once when a parent opens, because it is a
+    /// question about one plasmid and not about the job.
+    ways: Vec<Way>,
+    way_at: usize,
+    /// Whose ways those are, so another parent's are not shown against this one.
+    ways_of: Option<String>,
+    /// THE ASSEMBLY, WORKED OUT ONCE PER PRESS. Planning one child is a melting-temperature
+    /// walk, a uniqueness scan over the whole child and a rebuild to check it against — tens of
+    /// milliseconds, which is nothing on a press and ruinous sixty times a second. The stage
+    /// draws every frame, so without this it asked the engine every frame, and the animation
+    /// that opens it made that worst exactly when it was already busiest.
+    ///
+    /// Keyed by the child it is of, and thrown away when the project changes under it.
+    made: Option<(String, Assembly)>,
+    /// Narrow whatever the stage chose to this many bases, about its own middle. For a picture
+    /// of the stage zoomed in, which is otherwise only reachable by hand.
+    pub zoom_to: Option<f64>,
+    /// A plasmid was asked for by name, so the editor stands on that side until it is shut. The
+    /// stage is the place; an editor is somewhere you went from it.
+    pub editor_on: bool,
+}
+
+/// One child drawn as what it is made of.
+#[derive(Debug, PartialEq)]
+pub struct Assembly {
+    pub pieces: Vec<Shape>,
+    pub seams: Vec<Seam>,
+    pub says: String,
+    /// The stretch of the ruler worth looking at first: everything going in, and its arms.
+    pub focus: (i64, i64),
+    /// How far the pieces travel while the gap closes. The view has to travel with them, or the
+    /// motion carries what you are looking at off the side of the screen.
+    pub closes: i64,
+    /// What this opening costs the parent's own annotation, in words. Empty when it costs none.
+    pub costs: String,
+}
+
+/// One piece of an assembly, placed on the shared ruler.
+#[derive(Debug, PartialEq)]
+pub struct Shape {
+    pub label: String,
+    pub note: String,
+    pub bases: String,
+    /// Where its first base sits on the ruler. Negative for the head of a piece whose tail ran
+    /// off the other end: the same piece, seen on both sides of the cut.
+    pub at: i64,
+    /// Which hue it wears, so a piece is the same colour wherever it is drawn.
+    pub hue: usize,
+    /// How far along the ruler this piece starts before it closes over the gap: the bases the
+    /// opening took out, for a piece on the far side of it, and nothing for one that stays put.
+    pub closes: i64,
+}
+
+/// Three named and a count. A dozen names is a sentence nobody reads to the end of.
+fn listed_few(names: &[String]) -> String {
+    match names.len() {
+        n if n <= 3 => names.join(", "),
+        n => format!("{} and {} more", names[..3].join(", "), n - 3),
+    }
+}
+
+/// "one line", "three lines": a count said the way a person says it.
+fn many(n: usize, thing: &str) -> String {
+    if n == 1 { format!("1 {thing}") } else { format!("{n} {thing}s") }
+}
+
+/// Another way the same parent could be opened.
+struct Other {
+    enzymes: Vec<String>,
+    from: i64,
+    to: i64,
+    bp: i64,
+    removes: Vec<String>,
+}
+
+/// An oligo on the plasmid it primes.
+pub struct Primer {
+    pub name: String,
+    /// 1-based inclusive, as the plan reports it.
+    pub from: i64,
+    pub to: i64,
+    pub forward: bool,
+    pub tm: Option<f64>,
+}
+
+/// One row of a list of things: what to buy, or what is going in.
+pub struct Buy {
+    pub n: i64,
+    /// The overlap bases at each end, where the thing has them.
+    pub left: String,
+    pub right: String,
+    /// The note is a warning, not a remark.
+    pub warn: bool,
+    pub kind: String,
+    pub name: String,
+    pub bp: i64,
+    pub note: String,
+    pub sequence: String,
+}
+
+/// One junction, on the shared ruler.
+#[derive(Debug, PartialEq)]
+pub struct Seam {
+    pub at: i64,
+    pub bp: i64,
+    pub tm: Option<f64>,
+    pub reads: String,
+}
+
+/// One parent worked out for the stage: the molecule, what leaves it, and what to say about it.
+pub struct Opened {
+    pub dna: Construct,
+    /// The oligos that open it, where the plan says they anneal.
+    pub primers: Vec<Primer>,
+    /// Half-open `[up, down)`, as the map's wash takes it.
+    pub dim: Option<(i64, i64)>,
+    pub says: String,
+    /// Which molecule it is, in a line: its name, its length and its shape.
+    pub caption: String,
+    /// How many ways there are to step through, this build's own included.
+    pub steps: usize,
+}
+
+/// What Build's own surface is showing.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Stage {
+    /// The method, what it does, and what this build is for. Where Build lands.
+    #[default]
+    Method,
+    /// One parent, opened: what is lost greyed out, and how it is opened drawn on it. `step` 0
+    /// is the opening this build actually uses; stepping on walks the other ways it could be
+    /// opened, so a choice is made by reading rather than by trying one and looking.
+    Parent { name: String, step: usize },
+    /// One child as the pieces that make it, on a shared ruler.
+    Assembly { child: String },
+    /// ONE thing going in, with its bases. Not the list: the list is what the panel already is.
+    Insert { name: String },
+    /// What to buy, as a table.
+    Order,
+    /// What has been built: every order this job has been frozen into, and the plasmids in it.
+    Made,
 }
 
 impl Default for Build {
@@ -226,6 +395,15 @@ impl Default for Build {
             order_to: PathBuf::new(),
             compute_when_ready: false,
             divider: DIVIDER,
+            stage: Stage::default(),
+            motion: None,
+            look: None,
+            zoom_to: None,
+            made: None,
+            ways: Vec::new(),
+            way_at: 0,
+            ways_of: None,
+            editor_on: false,
             job: None,
             job_page: None,
             plan: None,
@@ -347,7 +525,7 @@ impl Build {
 
     /// Scrub to what the design makes, as pressing "after" does.
     pub fn show_product(&mut self) {
-        self.inputs.stage = Stage::Product;
+        self.inputs.stage = console::Stage::Product;
     }
 
     /// Show a folder's page rather than the console: the two ends of one object's life.
@@ -357,6 +535,21 @@ impl Build {
         self.job = None;
         self.page = None;
         self.page_products.clear();
+        self.back_to_the_page();
+    }
+
+    /// The right side goes back to the build's own page, with nothing of another build or another
+    /// child drawn on it. Max, 2026-12-02, clicking through his builds: "the right side does not
+    /// update and show me it, that is a big mistake". A plasmid opened in the editor, or a child
+    /// chosen in the last build, stayed there while the column said something else.
+    fn back_to_the_page(&mut self) {
+        self.editor_on = false;
+        self.stage = Stage::Method;
+        self.chosen = None;
+        self.opening_on = None;
+        self.band_on = None;
+        self.joins_on = None;
+        self.restart_motion();
     }
 
     /// Show a job folder's page: the table of combinations, what it makes, and what it could not.
@@ -366,6 +559,7 @@ impl Build {
         self.console = false;
         self.open_folder = None;
         self.job_page = None;
+        self.back_to_the_page();
         // Going to another job leaves its plan behind; coming back to the same one keeps it, so
         // checking a parent and returning does not throw away what Run worked out.
         if !same {
@@ -384,6 +578,7 @@ impl Build {
     /// The project changed under us: read the job again, so the page says what the table says now
     /// and a plan worked out from the old one is marked stale rather than read as current.
     pub fn project_changed(&mut self) {
+        self.made = None;
         self.job_page = None;
         // One child worked out from the table as it was is not what the table says now.
         self.peek = None;
@@ -427,6 +622,7 @@ impl Build {
         self.opening_on = Some((listed.id.clone(), None));
         self.band_on = None;
         self.joins_on = None;
+        self.find_ways(session, parent);
         // The first line of the table that opens this parent. A parent opened two ways has two,
         // and the first is the one its row stands for.
         let row = self
@@ -440,8 +636,95 @@ impl Build {
         let mut out = vec![Request::Open(crate::label(&listed.path))];
         if let Some(name) = row {
             out.extend(self.show_on_parent(session, &job, &listed, &name));
+            // LAND ON THE OPENING, not at base 1. Pressing a parent works one line out if the
+            // job has not been run, which is what pressing a child already costs — and without
+            // it there is no opening to land on, because only the method knows where it is.
+            if self.looking().is_none() {
+                self.peek_child(session, &name);
+            }
+            if let Some((from, to)) = self.leaving_span(&name) {
+                out.push(Request::OpenAt(listed.id.clone(), from, to));
+            }
         }
         out
+    }
+
+    /// EVERY WAY THIS PARENT COULD BE CUT OPEN, asked once. A pair of enzymes is only worth
+    /// anything beside what it costs, so each way carries the features it would take out.
+    fn find_ways(&mut self, session: &Session, parent: &str) {
+        if self.ways_of.as_deref() == Some(parent) {
+            return;
+        }
+        self.ways_of = Some(parent.to_string());
+        self.way_at = 0;
+        self.ways = session
+            .execute("find_openings", &json!({ "plasmid": parent }))
+            .ok()
+            .and_then(|out| out["openings"].as_array().cloned())
+            .unwrap_or_default()
+            .iter()
+            .flat_map(|one| {
+                let pair = one["enzymes"].as_array().into_iter().flatten().filter_map(|e| e.as_str()).collect::<Vec<_>>().join("..");
+                one["arcs"].as_array().cloned().unwrap_or_default().into_iter().map(move |arc| (pair.clone(), arc))
+            })
+            .filter_map(|(pair, arc)| {
+                let (from, to, bp) = (arc["from"].as_i64()?, arc["to"].as_i64()?, arc["bp"].as_i64()?);
+                let gone: Vec<String> = arc["removes"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
+                let which = if arc["arc"].as_str() == Some("origin") { " (the long way)" } else { "" };
+                Some(Way {
+                    said: format!("{pair}{which} · {bp} bp out"),
+                    from,
+                    to,
+                    costs: match gone.len() {
+                        0 => "takes out nothing annotated".to_string(),
+                        _ => format!("takes out {}", listed_few(&gone)),
+                    },
+                })
+            })
+            .collect();
+    }
+
+    /// Step to another way of cutting the parent open and draw it on the parent.
+    fn step_way(&mut self, by: i32) -> Vec<Request> {
+        if self.ways.is_empty() {
+            return Vec::new();
+        }
+        let n = self.ways.len() as i64;
+        self.way_at = usize::try_from((self.way_at as i64 + by as i64).rem_euclid(n)).unwrap_or(0);
+        let Some(way) = self.ways.get(self.way_at).cloned() else {
+            return Vec::new();
+        };
+        let Some((id, _)) = self.opening_on.clone() else {
+            return Vec::new();
+        };
+        // WHAT THIS WAY WOULD TAKE OUT, washed on the parent exactly as the job's own opening is.
+        // Nothing is written: looking at a cut is not choosing it.
+        self.opening_on = Some((id.clone(), Some((way.from, way.to))));
+        let (from, to) = (usize::try_from(way.from - 1).unwrap_or(0), usize::try_from(way.to - 1).unwrap_or(0));
+        if to >= from { vec![Request::OpenAt(id, from, to)] } else { vec![Request::OpenAt(id, from, from)] }
+    }
+
+    /// What the panel says about the way being looked at.
+    pub fn way_now(&self) -> Option<(&str, usize, usize, &str)> {
+        let way = self.ways.get(self.way_at)?;
+        Some((way.said.as_str(), self.way_at, self.ways.len(), way.costs.as_str()))
+    }
+
+    /// The stretch a child's opening takes out of its parent, 0-based and inclusive, as the
+    /// editor counts a selection. `None` when the opening leaves nothing out, as a cut at a
+    /// point does.
+    fn leaving_span(&self, child: &str) -> Option<(usize, usize)> {
+        // From the PLAN, not the table's own page: the page says what the cell asked for, and
+        // the method decides the geometry. For Gibson the two differ by the inset that keeps the
+        // recognition sites alive.
+        let plan = self.looking()?;
+        let row = plan["children"].as_array()?.iter().find(|c| c["name"].as_str() == Some(child))?;
+        let gone = row["opening"]["removes"].as_array()?.first()?;
+        let (from, to) = (gone["from"].as_i64()?, gone["to"].as_i64()?);
+        // A span that runs through the origin cannot be one selection; the editor would read it
+        // backwards. Land on its start and let the map show the rest.
+        let to = if to >= from { to } else { from };
+        Some((usize::try_from(from - 1).ok()?, usize::try_from(to - 1).ok()?))
     }
 
     /// THE FRAGMENTS AND THE PARENT, which is the picture the web app's Build had and the one Max
@@ -469,9 +752,7 @@ impl Build {
         let Some(listed) = self.parent_named(ctx, &job, &parent).cloned() else {
             return Vec::new();
         };
-        let mut out = vec![Request::Open(crate::label(&listed.path))];
-        out.extend(self.show_on_parent(session, &job, &listed, child));
-        out
+        self.show_on_parent(session, &job, &listed, child)
     }
 
     /// The plasmid a parent cell names. A parent is named, not pathed, and two plasmids in a
@@ -487,12 +768,16 @@ impl Build {
     /// plan by.
     pub(crate) fn choose_child(&mut self, session: &Session, ctx: &Ctx, name: &str) -> Vec<Request> {
         // Pressing the one already open closes it, and takes its drawing off the parent with it:
-        // the list is what you step along. Asked first, so closing a child costs nothing.
-        if self.chosen.as_deref() == Some(name) {
+        // the list is what you step along. Asked first, so closing a child costs nothing. Only
+        // when its assembly is what the right side shows: pressed while the editor or another
+        // stage stands there, it is asking to see it again, not to put it away.
+        let showing = !self.editor_on && matches!(&self.stage, Stage::Assembly { child } if child == name);
+        if self.chosen.as_deref() == Some(name) && showing {
             self.chosen = None;
             self.opening_on = None;
             self.band_on = None;
             self.joins_on = None;
+            self.stage = Stage::Method;
             return Vec::new();
         }
         // THE PRESS IS WHAT WORKS IT OUT (Max, 2026-11-29: "i click and they are computed right
@@ -505,9 +790,16 @@ impl Build {
             // Nothing could be worked out for it: a line that will not read at all. A child
             // already written down is still a plasmid on disk, so the press opens that instead.
             self.chosen = None;
-            return self.made(ctx, name).map(Request::Open).into_iter().collect();
+            let made = self.made(ctx, name);
+            self.editor_on = made.is_some();
+            return made.map(Request::Open).into_iter().collect();
         }
         self.chosen = Some(name.to_string());
+        // PRESSING A CHILD IS ASKING WHAT IT IS MADE OF, which is the assembly and not the
+        // parent with a four-pixel band on it.
+        self.editor_on = false;
+        self.restart_motion();
+        self.stage = Stage::Assembly { child: name.to_string() };
         self.open_child(session, ctx, name)
     }
 
@@ -636,6 +928,7 @@ impl Build {
         self.opening_on = Some((listed.id.clone(), None));
         self.band_on = None;
         self.joins_on = None;
+        self.find_ways(session, &listed.name);
         let Ok(planned) = session.execute("plan_job", &json!({ "job": job, "only": [child] })) else {
             return Vec::new();
         };
@@ -646,6 +939,420 @@ impl Build {
         self.band_on = Some((listed.id.clone(), band.into_iter().collect()));
         let oligos = oligos_of(&planned, child);
         if oligos.is_empty() { Vec::new() } else { vec![Request::Hold(oligos)] }
+    }
+
+    /// The method's own title and sentence, for the head of every stage. The same words the
+    /// page wears, from the method's own `about()`.
+    pub fn method_says(&mut self, session: &Session) -> (String, String) {
+        let method = self.job_page.as_ref().and_then(|p| p["method"].as_str()).unwrap_or_default().to_string();
+        if method.is_empty() {
+            return ("Build".to_string(), String::new());
+        }
+        self.method_words(session, &method)
+    }
+
+    /// ONE PARENT, OPENED: the molecule itself, the stretch this build takes out of it, and a
+    /// line saying so in words.
+    ///
+    /// The opening is the plan's answer, not arithmetic on the `where` cell — the method decides
+    /// the geometry and only it knows where the cuts really fell.
+    pub fn parent_stage(&self, session: &Session, listing: &[Listed], parent: &str, step: usize) -> Option<Opened> {
+        let job = self.job.clone()?;
+        let listed = self.parent_named_in(listing, &job, parent)?;
+        let dna = session.project().read(&listed.id).ok()?.construct;
+        // One child of this parent is enough to say how the parent opens: every line that opens
+        // it the same way opens it in the same place.
+        let page = self.job_page.as_ref()?;
+        let child = page["makes"].as_array()?.iter().find(|m| m["parent"].as_str() == Some(parent))?;
+        let name = child["name"].as_str()?;
+        let planned = session.execute("plan_job", &json!({ "job": job, "only": [name] })).ok()?;
+        let one = planned["children"].as_array()?.first()?;
+        let opening = &one["opening"];
+        let length = dna.sequence.len() as i64;
+        let dim = leaves(one, length);
+        let said = opening["said"].as_str().unwrap_or("").to_string();
+        let out: i64 = opening["removes"].as_array().map_or(0, |all| all.iter().filter_map(|r| r["bp"].as_i64()).sum());
+        let says = match out {
+            0 => format!("opens at {said} · nothing is taken out"),
+            bp => format!("opens at {said} · {bp} bp out"),
+        };
+        let caption = format!("{parent} · {} bp · {}", dna.sequence.len(), if dna.circular { "circular" } else { "linear" });
+        // THE PRIMERS, WHERE THE PLAN PUT THEM. An opening made by amplifying is an opening made
+        // by two oligos, and where they sit is how you check it: the method says so, so the
+        // drawing is told rather than going hunting for them in the bases.
+        let primers = one["oligos"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|o| {
+                Some(Primer {
+                    name: o["name"].as_str()?.to_string(),
+                    from: o["from"].as_i64()?,
+                    to: o["to"].as_i64()?,
+                    forward: o["forward"].as_bool().unwrap_or(true),
+                    tm: o["tm"].as_f64(),
+                })
+            })
+            .collect();
+        // STEPPING ON WALKS THE OTHER WAYS IT COULD BE OPENED. Step 0 is what this build does;
+        // past that the enzyme pairs that would also work, each with what it would cost. A
+        // choice between openings is a choice about what you lose, and that is readable.
+        let others = self.openings_of(session, parent);
+        let total = others.len() + 1;
+        if step == 0 || others.is_empty() {
+            let of = if total > 1 { format!(" · 1 of {total}, press → for the others") } else { String::new() };
+            return Some(Opened { dna, dim, says: format!("{says}{of}"), caption, primers, steps: total });
+        }
+        let other = others.get((step - 1).min(others.len() - 1))?;
+        let length = dna.sequence.len() as i64;
+        let dim = Some(((other.from - 1).rem_euclid(length), other.to % length));
+        // Three named and a count. An arc through the back of a plasmid loses a dozen things,
+        // and a dozen names is a sentence nobody reads to the end of.
+        let lost = match other.removes.len() {
+            0 => String::new(),
+            n if n <= 3 => format!(" · loses {}", other.removes.join(", ")),
+            n => format!(" · loses {} and {} more", other.removes[..3].join(", "), n - 3),
+        };
+        let says = format!("{} · {}..{} · {} bp out{lost} · {} of {total}", other.enzymes.join(" + "), other.from, other.to, other.bp, step + 1);
+        Some(Opened { dna, dim, says, caption, primers: Vec::new(), steps: total })
+    }
+
+    /// The other ways this parent could be opened with a pair of enzymes, worst-is-not-offered:
+    /// only pairs that cut once each, because an enzyme that cuts eighty times is not an opening.
+    fn openings_of(&self, session: &Session, parent: &str) -> Vec<Other> {
+        let Ok(found) = session.execute("find_openings", &json!({ "plasmid": parent, "limit": 12 })) else {
+            return Vec::new();
+        };
+        found["openings"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .flat_map(|o| {
+                let enzymes: Vec<String> = o["enzymes"].as_array().into_iter().flatten().filter_map(|e| e.as_str().map(str::to_string)).collect();
+                o["arcs"].as_array().into_iter().flatten().filter_map(move |a| {
+                    Some(Other {
+                        enzymes: enzymes.clone(),
+                        from: a["from"].as_i64()?,
+                        to: a["to"].as_i64()?,
+                        bp: a["bp"].as_i64()?,
+                        removes: a["removes"].as_array()?.iter().filter_map(|f| f.as_str().map(str::to_string)).collect(),
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// One frame of the motion, eased toward done. Restarted whenever the thing being looked at
+    /// changes, so stepping from one child to the next plays it again rather than arriving with
+    /// it already over.
+    pub fn motion_at(&mut self, now: f64) -> f32 {
+        let (t, last) = self.motion.unwrap_or((0.0, now));
+        // The same shape the map's zoom eases with: a constant fraction of what is left per
+        // second, which arrives quickly and settles rather than stopping dead.
+        let dt = (now - last).clamp(0.0, 0.1) as f32;
+        let t = (t + (1.0 - t) * (1.0 - (-9.0 * dt).exp())).min(1.0);
+        self.motion = Some((t, now));
+        t
+    }
+
+    /// Play it again, and look at the whole of it: something else is being looked at.
+    pub fn restart_motion(&mut self) {
+        self.motion = None;
+        self.look = None;
+    }
+
+    /// The window to draw with: where somebody put it, else what the stage chose, narrowed to
+    /// whatever a picture asked for.
+    pub fn looking_at(&self, chose: bios_layout::overview::stage::Window) -> bios_layout::overview::stage::Window {
+        let at = self.look.unwrap_or(chose);
+        match self.zoom_to {
+            Some(bp) if bp > 0.0 => bios_layout::overview::stage::Window { at: at.at + (at.bp - bp) / 2.0, bp },
+            _ => at,
+        }
+    }
+
+    /// ONE CHILD AS THE PIECES THAT MAKE IT, on a shared ruler.
+    ///
+    /// The ruler is the child itself, cut open just before the first thing going in — so the
+    /// parent's own piece is drawn as its two ends, one running off each side, with the insert
+    /// bridging the gap between them. That is what a Gibson IS, and the two overlaps are then
+    /// both on screen at once: the arms lie over backbone that stays, at either end of the new
+    /// DNA, and you can see how much of each.
+    ///
+    /// Drawn flat, a ring has to be cut somewhere. Cutting it at the insert is the one place
+    /// that costs nothing, because the insert is what the picture is about.
+    /// Work the assembly of `child` out, unless the one in hand is already of that child.
+    pub fn hold_assembly(&mut self, session: &Session, child: &str) {
+        if self.made.as_ref().is_none_or(|(whose, _)| whose != child) {
+            self.made = self.assembly_stage(session, child).map(|made| (child.to_string(), made));
+        }
+    }
+
+    /// The assembly in hand, if it is of `child`.
+    pub fn assembly_of(&self, child: &str) -> Option<&Assembly> {
+        self.made.as_ref().filter(|(whose, _)| whose == child).map(|(_, made)| made)
+    }
+
+    fn assembly_stage(&self, session: &Session, child: &str) -> Option<Assembly> {
+        let job = self.job.clone()?;
+        let planned = session.execute("plan_job", &json!({ "job": job, "only": [child], "sequences": true })).ok()?;
+        let one = planned["children"].as_array()?.first()?;
+        let length = one["length"].as_i64()?;
+        if length <= 0 {
+            return None;
+        }
+        let all = one["assembly"].as_array()?;
+        // The parent's own piece says it is the parent, rather than being found by sitting
+        // first in the ring — which was true of every method written so far and would go
+        // quietly wrong, not loudly, for one that ordered its ring differently.
+        let parent = all.iter().find(|p| p["kind"].as_str() == Some("parent")).or_else(|| all.first())?;
+        let inserts: Vec<&Value> = all.iter().filter(|p| p["kind"].as_str() != Some("parent")).collect();
+        let first_in = inserts.first().copied().unwrap_or(parent);
+        // Cut the ring a little before the first thing going in, so its left arm has room to lie
+        // over the backbone rather than starting hard against the edge.
+        let lead = (length / 12).clamp(40, 400);
+        let origin = (first_in["from"].as_i64()? - 1 - lead).rem_euclid(length);
+        let on_ruler = |from_1: i64| (from_1 - 1 - origin).rem_euclid(length);
+
+        let mut pieces: Vec<Shape> = Vec::new();
+        for (i, piece) in all.iter().enumerate() {
+            let (Some(from), Some(lands)) = (piece["from"].as_i64(), piece["lands"].as_i64()) else {
+                continue;
+            };
+            let bases = piece["bases"].as_str().unwrap_or_default().to_string();
+            // THE NAME OF THE THING, not the number on its tube. "3" is what the order form
+            // calls it; "51 bp" is the insert and "pdf1058_HDAC1 cargo 4 (1)" is the parent,
+            // and those are what a person is looking for when they look at a picture of them.
+            let tag = piece["piece"].as_str().unwrap_or_default().to_string();
+            let name = piece["name"].as_str().unwrap_or(&tag).to_string();
+            let what = piece["what"].as_str().unwrap_or_default().to_string();
+            let ordered = piece["length"].as_i64().unwrap_or(lands);
+            let at = on_ruler(from);
+            // THE SHORT OF IT. "amplified off X with X-F and X-R" names the primers twice over
+            // and runs three lines deep across its neighbour; the primers are listed under what
+            // to order, where a person goes to buy them.
+            let short = what.split_once(" with ").map_or(what.as_str(), |(head, _)| head);
+            let note = if tag.is_empty() { format!("{ordered} bp · {short}") } else { format!("{tag} · {ordered} bp · {short}") };
+            // A piece running off the end of the ruler is the same piece seen twice: its tail
+            // before the cut and its head after it. Drawn as two, labelled once.
+            if at + lands > length {
+                let tail = length - at;
+                pieces.push(Shape { label: name.clone(), note, bases: bases.chars().take(tail as usize).collect(), at, hue: i, closes: 0 });
+                // The part that ran off the end comes back at the start of the ruler, which is
+                // where a circle puts it. Its own first base is the piece's base `tail`, so the
+                // lane begins at nought and not at where the piece began.
+                pieces.push(Shape {
+                    label: String::new(),
+                    note: String::new(),
+                    bases: bases.chars().skip(tail as usize).collect(),
+                    at: 0,
+                    hue: i,
+                    closes: 0,
+                });
+            } else {
+                pieces.push(Shape { label: name, note, bases, at, hue: i, closes: 0 });
+            }
+        }
+        let seams = one["seams"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| {
+                Some(Seam { at: on_ruler(s["from"].as_i64()?), bp: s["bp"].as_i64()?, tm: s["tm"].as_f64(), reads: s["reads"].as_str()?.to_string() })
+            })
+            .collect();
+        // WHAT THE VIEW OPENS ON: the things going in, and their arms, with room either side.
+        // The whole child is the wrong first look — a hundred and twenty bases on five thousand
+        // seven hundred is sixteen pixels, which is the picture this stage exists to replace.
+        let (mut lo, mut hi) = (i64::MAX, i64::MIN);
+        for piece in &inserts {
+            if let (Some(from), Some(lands)) = (piece["from"].as_i64(), piece["lands"].as_i64()) {
+                lo = lo.min(on_ruler(from));
+                hi = hi.max(on_ruler(from) + lands);
+            }
+        }
+        // WHAT THE MOTION IS OF. Before the build, the parent still holds the stretch that
+        // leaves; after it, the pieces have closed over the gap. So every piece lying after the
+        // opening starts that many bases further along and slides back.
+        let out: i64 = one["opening"]["removes"].as_array().map_or(0, |all| all.iter().filter_map(|r| r["bp"].as_i64()).sum());
+        if out > 0 {
+            let start = inserts.first().and_then(|p| p["from"].as_i64()).map(on_ruler).unwrap_or(0);
+            for piece in &mut pieces {
+                if piece.at >= start {
+                    piece.closes = out;
+                }
+            }
+        }
+        let focus = if lo <= hi { (lo, hi) } else { (0, length) };
+        // WHAT THE TUBE RUNS AT, and WHAT THE OPENING DESTROYS. Both were worked out every time
+        // a child was planned and neither was ever said: the temperature reached a sheet only
+        // after the job had been frozen, and "this opening takes out the CMV promoter" was known
+        // and thrown away. A person deciding whether to spend money on this wants both.
+        let at = one["reactions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find_map(|r| r["one_temperature"]["settled_at"].as_f64())
+            .map(|t| format!(" · assemble at {t:.0} °C"))
+            .unwrap_or_default();
+        let gone: Vec<String> = one["delta"]["removed"].as_array().into_iter().flatten().filter_map(|f| f.as_str().map(str::to_string)).collect();
+        let cut: Vec<String> =
+            one["delta"]["truncated"].as_array().into_iter().flatten().filter_map(|f| f["name"].as_str().map(str::to_string)).collect();
+        let costs = match (gone.len(), cut.len()) {
+            (0, 0) => String::new(),
+            (_, 0) => format!("the opening takes out {}", listed_few(&gone)),
+            (0, _) => format!("the opening cuts through {}", listed_few(&cut)),
+            (..) => format!("the opening takes out {} and cuts through {}", listed_few(&gone), listed_few(&cut)),
+        };
+        let says = format!("{child} · {length} bp · {} pieces{at}", all.len());
+        Some(Assembly { pieces, seams, says, focus, closes: out, costs })
+    }
+
+    /// WHAT TO BUY, as rows. Every distinct thing once, numbered across the whole job, in the
+    /// order the sheet numbers them — so the number on this screen is the number on the tube.
+    pub fn order_rows(&self, session: &Session) -> Vec<Buy> {
+        let Some(job) = self.job.clone() else { return Vec::new() };
+        let Ok(planned) = session.execute("plan_job", &json!({ "job": job })) else {
+            return Vec::new();
+        };
+        planned["to_order"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                Some(Buy {
+                    n: row["n"].as_i64()?,
+                    left: row["left"].as_str().unwrap_or_default().to_string(),
+                    right: row["right"].as_str().unwrap_or_default().to_string(),
+                    // Every note the plan puts on a thing to buy is something wrong with that
+                    // thing — a length under what a supplier will make, a stretch that will be
+                    // hard to synthesise — so it is said in red. A recipe never reaches this list.
+                    warn: true,
+                    kind: row["kind"].as_str().unwrap_or_default().to_string(),
+                    name: row["name"].as_str()?.to_string(),
+                    bp: row["length"].as_i64().unwrap_or(0),
+                    note: row["notes"].as_str().unwrap_or_default().to_string(),
+                    sequence: row["sequence"].as_str().unwrap_or_default().to_string(),
+                })
+            })
+            .collect()
+    }
+
+    /// The bases of one thing going in: read from the plasmid where the cell names one, and off
+    /// the cell itself where somebody wrote the bases straight in.
+    pub fn insert_bases(&self, session: &Session, listing: &[Listed], name: &str) -> Option<String> {
+        if let Some(found) = listing.iter().find(|l| l.name == name) {
+            return session.project().read(&found.id).ok().map(|loaded| loaded.construct.sequence);
+        }
+        let page = self.job_page.as_ref()?;
+        page["makes"]
+            .as_array()?
+            .iter()
+            .flat_map(|m| m["inserts"].as_array().into_iter().flatten())
+            .find(|i| i["name"].as_str() == Some(name))
+            .and_then(|i| i["bases"].as_str())
+            .map(str::to_string)
+    }
+
+    /// The first thing the table puts in, for a picture that was not told which.
+    pub fn first_insert(&self) -> Option<String> {
+        let page = self.job_page.as_ref()?;
+        page["makes"]
+            .as_array()?
+            .iter()
+            .flat_map(|m| m["inserts"].as_array().into_iter().flatten())
+            .find_map(|i| i["name"].as_str())
+            .map(str::to_string)
+    }
+
+    /// WHAT THIS BUILD IS, in the few numbers worth standing on their own: what it opens, where,
+    /// how many things go in, what it makes, and what has been ordered of it.
+    pub fn method_lines(&self) -> Vec<(String, String)> {
+        let Some(page) = self.job_page.as_ref() else { return Vec::new() };
+        let count = |key: &str| page[key].as_array().map_or(0, Vec::len);
+        let mut out = vec![
+            ("Opens".into(), page["parent"].as_str().unwrap_or("—").to_string()),
+            ("At".into(), page["where"].as_str().unwrap_or("—").to_string()),
+            ("Makes".into(), format!("{} from {}", many(count("makes"), "plasmid"), many(page["lines"].as_u64().unwrap_or(0) as usize, "line"))),
+        ];
+        let frozen = count("frozen");
+        if frozen > 0 {
+            out.push(("Ordered".into(), many(frozen, "time")));
+        }
+        let unread = count("skipped");
+        if unread > 0 {
+            out.push(("Will not read".into(), many(unread, "line")));
+        }
+        out
+    }
+
+    /// WHAT HAS BEEN BUILT, order by order, with the plasmids each one made.
+    ///
+    /// Read off the project rather than re-planned: these are real constructs on disk now, and
+    /// what they are is settled. Re-planning them would answer a different question — what the
+    /// table would make TODAY — which is the one thing a person looking at a finished order does
+    /// not want to be told.
+    pub fn made_rows(&self, session: &Session, listing: &[Listed]) -> Vec<Buy> {
+        let (Some(page), Some(job)) = (self.job_page.as_ref(), self.job.as_ref()) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for order in page["frozen"].as_array().into_iter().flatten() {
+            let Some(folder) = order["order"].as_str() else { continue };
+            let label = folder.rsplit('/').next().unwrap_or(folder);
+            let under = format!("{folder}/plasmids/");
+            let stale = order["stale"].as_bool().unwrap_or(false);
+            // WHAT EACH ONE WAS MADE FROM, off the order's own record and the sheets beside it.
+            // "To make this, use these" is the question somebody has in front of a finished
+            // order, and the numbers in the answer are the numbers on the tubes.
+            let recipe = session.execute("read_order", &json!({ "job": job, "order": folder })).ok();
+            let made = recipe.as_ref().and_then(|r| r["made"].as_array().cloned()).unwrap_or_default();
+            for listed in listing.iter().filter(|l| crate::label(&l.path).starts_with(&under)) {
+                let from = made.iter().find(|m| m["child"].as_str() == Some(listed.name.as_str()));
+                let pieces: Vec<String> =
+                    from.and_then(|m| m["pieces"].as_array()).into_iter().flatten().filter_map(|p| p.as_str().map(str::to_string)).collect();
+                let parent = from.and_then(|m| m["parent"].as_str()).unwrap_or_default();
+                let note = match (stale, pieces.is_empty()) {
+                    // An order that has gone stale is not wrong: it recorded what it was built
+                    // from, and the live table has moved since.
+                    (true, _) => "a parent has changed since this was ordered — the order still says what it was built from".to_string(),
+                    (false, true) => String::new(),
+                    (false, false) => format!("from {parent} with {}", pieces.join(" + ")),
+                };
+                out.push(Buy {
+                    left: String::new(),
+                    right: String::new(),
+                    // A recipe is a remark; a parent that has moved since the order is not.
+                    warn: stale,
+                    n: out.len() as i64 + 1,
+                    kind: label.to_string(),
+                    name: listed.name.clone(),
+                    bp: listed.length as i64,
+                    note,
+                    sequence: String::new(),
+                });
+            }
+        }
+        out
+    }
+
+    /// The first child the open job makes, for a picture that was not told which.
+    pub fn first_child(&self) -> Option<String> {
+        let page = self.job_page.as_ref()?;
+        page["makes"].as_array()?.iter().find_map(|m| m["name"].as_str()).map(str::to_string)
+    }
+
+    /// The first parent the open job names, which is the one to stand in front of when nobody
+    /// has said which.
+    pub fn first_parent(&self) -> Option<String> {
+        let page = self.job_page.as_ref()?;
+        page["makes"].as_array()?.iter().find_map(|m| m["parent"].as_str()).map(str::to_string)
+    }
+
+    /// The plasmid a parent cell names, in this job's folder first.
+    fn parent_named_in<'a>(&self, listing: &'a [Listed], job: &str, parent: &str) -> Option<&'a Listed> {
+        let within = |l: &&Listed| l.name == parent && crate::label(&l.path).starts_with(&format!("{job}/"));
+        listing.iter().find(within).or_else(|| listing.iter().find(|l| l.name == parent))
     }
 
     pub fn folder_open(&self) -> Option<&str> {
@@ -793,8 +1500,8 @@ impl Build {
             left_arm_bp: left_arm,
             right_arm_bp: right_arm,
             insert_bp,
-            color: hex_of(theme::INSERT),
-            arm_color: Some(hex_of(theme::ARM)),
+            color: hex_of(theme::TOKENS.color.insert),
+            arm_color: Some(hex_of(theme::TOKENS.color.arm)),
             label: insert.map(|i| i.name.clone()),
             segments,
             seams,
@@ -1202,9 +1909,9 @@ impl Build {
         // "open a plasmid to build from", which was advice you could not take: the Build place's
         // column lists builds, so there was no plasmid in it to open.
         let Some(backbone) = ctx.backbone.filter(|_| self.console) else {
-            ui.painter().rect_filled(rect, 0.0, theme::CELL);
+            ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.cell);
             let said = "No build open. Pick one on the left, or press New build to start one.";
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, said, theme::sans(13.0), theme::MUTED);
+            ui.painter().text(rect.center(), Align2::CENTER_CENTER, said, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
             return Vec::new();
         };
         let key = ctx.plasmid.clone().unwrap_or_default();
@@ -1219,13 +1926,13 @@ impl Build {
         // it off answers the question "what is going in?" with a picture of the ruler.
         let map_h = if self.phase == Phase::Cut { tall } else { 164.0 };
         let map_rect = Rect::from_min_size(rect.min, vec2(rect.width(), map_h));
-        ui.painter().rect_filled(map_rect, 0.0, theme::CANVAS);
-        if self.inputs.stage == Stage::Product {
+        ui.painter().rect_filled(map_rect, 0.0, theme::TOKENS.color.canvas);
+        if self.inputs.stage == console::Stage::Product {
             self.fetch_product(session, ctx);
         }
         // AFTER: the plasmid this makes, drawn as itself. No band and no wash — on the product
         // there is nothing going in and nothing leaving; it is already what it will be.
-        let after = (self.inputs.stage == Stage::Product).then(|| self.product.as_ref().filter(|(row, _)| *row == self.preview)).flatten();
+        let after = (self.inputs.stage == console::Stage::Product).then(|| self.product.as_ref().filter(|(row, _)| *row == self.preview)).flatten();
         let drawn = after.map_or(backbone, |(_, product)| product);
         let sites = if after.is_some() { Vec::new() } else { self.candidate_sites(backbone) };
         let mut view = map::MapView::whole(drawn);
@@ -1359,6 +2066,7 @@ impl Build {
             _ => None,
         };
 
+        let way = self.opening_on.is_some().then(|| self.way_now()).flatten();
         let model = job_panel::Model {
             job: &job,
             title: &title,
@@ -1367,6 +2075,9 @@ impl Build {
             parents: &parents,
             inserts: &inserts,
             openings: &openings,
+            // Only beside an open parent: they are a question about one plasmid, and against no
+            // plasmid in particular they are noise in a panel that is already long.
+            other: way.as_ref().map(|(said, at, of, costs)| job_panel::Other { said, at: *at, of: *of, costs }),
             opens: page["parent"].as_str(),
             opens_at: page["where"].as_str(),
             caret_at,
@@ -1385,14 +2096,44 @@ impl Build {
         out.extend(match job_panel::show(ui, rect, &model) {
             // A parent is opened with what this build does to it drawn on it; an insert is just
             // itself, and nothing is done to it.
-            Some(job_panel::Action::OpenParent(name)) => self.open_parent(session, ctx, &name),
+            // PRESSING A THING GOES TO THE STAGE THAT ANSWERS FOR IT. A parent is a question
+            // about how it opens, an insert is a question about what the bases are, and neither
+            // is answered by a plasmid editor — which is what both used to open.
+            // THE REAL EDITOR, with what this build does drawn on it (Max, 2026-12-01: "we NEED
+            // TO USE THE RENDERER WE NORMALLY USE, because then I can even mark things,
+            // highlight, search, all that works like it always does"). The wash, the band and
+            // the junction ribbons already ride the ordinary map and rows; a surface of its own
+            // for one whole plasmid threw away selection, find and copy to redraw what the
+            // editor was already drawing.
+            Some(job_panel::Action::OpenParent(name)) => {
+                self.editor_on = true;
+                self.open_parent(session, ctx, &name)
+            }
+            // An insert that is a plasmid is a plasmid: the editor opens it, and nothing of this
+            // build is drawn on it because nothing of this build happens to it.
             Some(job_panel::Action::Open(path)) => {
+                self.editor_on = true;
                 self.opening_on = None;
                 self.band_on = None;
                 self.joins_on = None;
                 vec![Request::Open(path)]
             }
+            // Bases written into a cell are no plasmid, so there is nothing to open — but they
+            // are still THAT insert, and showing the list of all of them was answering a
+            // question nobody asked.
+            Some(job_panel::Action::StepOpening(by)) => self.step_way(by),
+            Some(job_panel::Action::ShowInsert(name)) => {
+                self.editor_on = false;
+                self.stage = Stage::Insert { name };
+                self.opening_on = None;
+                self.band_on = None;
+                self.joins_on = None;
+                Vec::new()
+            }
+            // What a run is FOR is the list of what to buy, so that is where it lands.
             Some(job_panel::Action::Run) => {
+                self.editor_on = false;
+                self.stage = Stage::Order;
                 self.run_job(ctx, &job, &signature);
                 Vec::new()
             }
@@ -1403,8 +2144,11 @@ impl Build {
             // account of it. Before that there is nothing to open: it is still arithmetic.
             // The plasmid it was written down as, which is a plasmid like any other: no wash and
             // no band, because on the thing itself nothing is going in and nothing is leaving.
+            // The plasmid itself is a plasmid like any other, so this is the one press that
+            // wants a real editor, and the stage gives way to it until it is shut.
             Some(job_panel::Action::OpenMade(name)) => match self.made(ctx, &name) {
                 Some(path) => {
+                    self.editor_on = true;
                     self.opening_on = None;
                     self.band_on = None;
                     self.joins_on = None;
@@ -1421,7 +2165,10 @@ impl Build {
                 Vec::new()
             }
             // Pressing the order again puts it away, as pressing a child does.
+            // Pressing an order asks what came of it, which is the plasmids it made.
             Some(job_panel::Action::Bench(order)) => {
+                self.editor_on = false;
+                self.stage = Stage::Made;
                 self.bench_on = (self.bench_on.as_deref() != Some(order.as_str())).then_some(order);
                 Vec::new()
             }
@@ -1601,6 +2348,13 @@ impl Build {
             Ok(Ok(out)) => {
                 self.frozen = out["order"].as_str().map(str::to_string);
                 self.freezing = None;
+                // GO AND STAND IN FRONT OF WHAT WAS JUST WRITTEN. Freezing is the one step here
+                // that spends money, and it used to leave you exactly where you were with the
+                // button still armed — so the list of what to buy, which is the whole point of
+                // having pressed it, was somewhere below the fold.
+                self.editor_on = false;
+                self.stage = Stage::Order;
+                self.bench_on = self.frozen.clone();
                 // The plasmids it wrote are in the project now.
                 vec![Request::Refresh]
             }
@@ -1656,7 +2410,7 @@ impl Build {
 
     /// A method's own title and sentence, from its `about()`. Asked once and kept: it compiles the
     /// method to ask it.
-    fn method_words(&mut self, session: &Session, method: &str) -> (String, String) {
+    pub(crate) fn method_words(&mut self, session: &Session, method: &str) -> (String, String) {
         let Ok(said) = session.execute("list_methods", &json!({ "method": method })) else {
             return (method.to_string(), String::new());
         };
@@ -1804,17 +2558,22 @@ impl Build {
 }
 
 /// What `design_builds` said about one insert, as a row.
-/// What leaves the parent, from what the child keeps of it: the map washes the stretch that is
-/// removed, and the plan says the stretch that stays.
+/// What leaves the parent: the stretch the map washes and the rows grey.
 ///
-/// `keeps` is 1-based inclusive and may run through the origin; the wash is half-open `[up, down)`
-/// 0-based, which is what the one base of difference at each end is. A child that keeps nothing of
-/// its parent by cutting — a backbone amplified outward from a point — removes nothing.
+/// READ FROM `opening.removes`, NOT from `keeps`. `keeps` only ever holds pieces that were CUT
+/// out, so for a backbone amplified along its parent — which is every Gibson opened at a span or
+/// a point, and the commonest build there is — it is empty, `leaves` answered `None`, and the
+/// opening was never drawn at all. Nothing said so: the insert's band still appeared, over a
+/// parent with no mark on it, which reads as a bar stuck on an untouched plasmid.
+///
+/// `removes` is 1-based inclusive and may run through the origin; the wash is 0-based half-open
+/// `[up, down)`, which is the one base of difference at each end. An empty `removes` is a real
+/// answer: a backbone amplified outward from a point loses nothing and must wash nothing.
 fn leaves(child: &Value, length: i64) -> Option<(i64, i64)> {
-    let kept = child["keeps"].as_array()?.first()?;
-    let (from, to) = (kept["from"].as_i64()?, kept["to"].as_i64()?);
-    let up = to % length;
-    let down = (from - 1).rem_euclid(length);
+    let gone = child["opening"]["removes"].as_array()?.first()?;
+    let (from, to) = (gone["from"].as_i64()?, gone["to"].as_i64()?);
+    let up = (from - 1).rem_euclid(length);
+    let down = to % length;
     (up != down).then_some((up, down))
 }
 
@@ -1884,8 +2643,8 @@ fn band_of(child: &Value, parent_len: i64) -> Option<OuterBand> {
         left_arm_bp: segments.first().map_or(0, |s| (-s.from_bp).max(0)),
         right_arm_bp: segments.last().map_or(0, |s| (s.to_bp - insert_bp).max(0)),
         insert_bp,
-        color: hex_of(theme::INSERT),
-        arm_color: Some(hex_of(theme::ARM)),
+        color: hex_of(theme::TOKENS.color.insert),
+        arm_color: Some(hex_of(theme::TOKENS.color.arm)),
         label: None,
         segments,
         seams,

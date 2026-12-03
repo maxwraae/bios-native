@@ -112,7 +112,7 @@ fn a_tab_dragged_over_its_neighbour_asks_to_move_there() {
     let mut asked = Vec::new();
     for events in batches {
         let input = RawInput { screen_rect: Some(screen), events, ..RawInput::default() };
-        let out = ctx.run_ui(input, |ui| asked.push(state.show(ui, strip, 0.0, &tabs, Some(0), theme::PLACE_EDIT)));
+        let out = ctx.run_ui(input, |ui| asked.push(state.show(ui, strip, 0.0, &tabs, Some(0), theme::TOKENS.color.place_edit)));
         out.drop_without_applying_deltas();
     }
     assert!(asked.contains(&Some(Pressed::Move(0, 1))), "{asked:?}");

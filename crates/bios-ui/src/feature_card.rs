@@ -10,8 +10,7 @@
 
 use bios_core::acts::Action;
 use bios_core::{Construct, Feature, Strand};
-use egui::epaint::Shadow;
-use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::acts_on::ActsOn;
 use crate::icon;
@@ -21,11 +20,16 @@ use crate::theme::{self, Weight};
 /// `.feature-card { width: 340px }`.
 pub const WIDTH: f32 = 340.0;
 /// `padding: 12px 13px 11px`.
-const PAD: Margin = Margin { left: 13, right: 13, top: 12, bottom: 11 };
+const PAD: Margin = Margin {
+    left: theme::TOKENS.space.feature_card_x as i8,
+    right: theme::TOKENS.space.feature_card_x as i8,
+    top: theme::TOKENS.space.lg as i8,
+    bottom: theme::TOKENS.space.feature_card_bottom as i8,
+};
 /// The panel's own offset from the point it describes (`translate(-50%, calc(-100% - 10px))`).
 const CLEAR: f32 = 10.0;
 /// How close to the window's edges it may come (`FeatureCard.tsx` `margin`).
-const EDGE: f32 = 12.0;
+const EDGE: f32 = theme::TOKENS.space.lg;
 
 /// The closed vocabulary for what a feature is (`categories.ts`), key and label.
 pub const CATEGORIES: [(&str, &str); 10] = [
@@ -162,20 +166,20 @@ pub fn placement(anchor: Pos2, size: egui::Vec2, screen: Rect) -> Pos2 {
 
 /// `.panel-input`: a hairline box at `--radius-sm`, 2px of ink round it while it has the keys.
 pub(crate) fn input_frame(painter: &egui::Painter, rect: Rect, focused: bool) {
-    let r = CornerRadius::same(theme::RADIUS_SM as u8);
+    let r = CornerRadius::same(theme::TOKENS.radius.sm as u8);
     if focused {
-        painter.rect_stroke(rect, r, Stroke::new(2.0, theme::ACCENT), StrokeKind::Middle);
+        painter.rect_stroke(rect, r, Stroke::new(2.0, theme::TOKENS.color.accent), StrokeKind::Middle);
     } else {
-        painter.rect_stroke(rect, r, Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
+        painter.rect_stroke(rect, r, Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
     }
 }
 
 fn hint(text: &str, font: &FontId) -> RichText {
-    RichText::new(text).font(font.clone()).color(theme::MUTED)
+    RichText::new(text).font(font.clone()).color(theme::TOKENS.color.muted)
 }
 
 /// `.panel-input` at 13px: 5px 7px of padding and a line of 1.45.
-const INPUT_FONT: f32 = 13.0;
+const INPUT_FONT: f32 = theme::TOKENS.text.body;
 const INPUT_H: f32 = INPUT_FONT * 1.45 + 10.0 + 2.0;
 
 /// A one-line `.panel-input` in `rect`. Gives the response of the text inside.
@@ -183,9 +187,9 @@ pub(crate) fn line_input(ui: &mut Ui, rect: Rect, text: &mut String, id: Id, pla
     let font = theme::sans(INPUT_FONT);
     let edit = egui::TextEdit::singleline(text)
         .id(id)
-        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
+        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(theme::TOKENS.space.md as i8, theme::TOKENS.space.sm as i8)))
         .font(font.clone())
-        .text_color(theme::INK)
+        .text_color(theme::TOKENS.color.ink)
         .hint_text(hint(placeholder, &font))
         .align(Align2::LEFT_CENTER);
     let response = ui.put(rect, edit);
@@ -199,8 +203,12 @@ fn area_input(ui: &mut Ui, text: &mut String, id: Id, placeholder: &str) -> egui
     let width = ui.available_width();
     // `line-height: 1.45`, which egui's own line is shorter than.
     let mut layouter = |ui: &Ui, text: &dyn egui::TextBuffer, wrap: f32| {
-        let format =
-            egui::TextFormat { font_id: theme::sans(INPUT_FONT), color: theme::INK, line_height: Some(INPUT_FONT * 1.45), ..Default::default() };
+        let format = egui::TextFormat {
+            font_id: theme::sans(INPUT_FONT),
+            color: theme::TOKENS.color.ink,
+            line_height: Some(INPUT_FONT * 1.45),
+            ..Default::default()
+        };
         let mut job = egui::text::LayoutJob::single_section(text.as_str().to_owned(), format);
         job.wrap.max_width = wrap;
         ui.fonts_mut(|f| f.layout_job(job))
@@ -208,9 +216,9 @@ fn area_input(ui: &mut Ui, text: &mut String, id: Id, placeholder: &str) -> egui
     let edit = egui::TextEdit::multiline(text)
         .layouter(&mut layouter)
         .id(id)
-        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(8, 6)))
+        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(theme::TOKENS.space.md as i8, theme::TOKENS.space.sm as i8)))
         .font(font.clone())
-        .text_color(theme::INK)
+        .text_color(theme::TOKENS.color.ink)
         .hint_text(hint(placeholder, &font))
         .desired_rows(2)
         .min_size(vec2(0.0, 2.0 * INPUT_FONT * 1.45 + 12.0))
@@ -222,7 +230,7 @@ fn area_input(ui: &mut Ui, text: &mut String, id: Id, placeholder: &str) -> egui
 
 /// `.panel-label` / `.acts-label`: 11.5px at 600, muted.
 fn label(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(theme::sans_weight(11.5, Weight::Semibold)).color(theme::MUTED));
+    ui.label(RichText::new(text).font(theme::sans_weight(theme::TOKENS.text.label, Weight::Semibold)).color(theme::TOKENS.color.muted));
 }
 
 /// Draws the panel and says what the person did. `fallback` is where it opens when it was not
@@ -234,12 +242,11 @@ pub fn show(ctx: &egui::Context, card: &mut FeatureCard, fallback: Pos2) -> Outc
     let size = vec2(WIDTH, card.height.max(1.0));
     let corner = placement(anchor, size, screen);
     let base = Id::unique("feature-card");
-    let frame = egui::Frame::new().fill(theme::CELL).corner_radius(theme::RADIUS).inner_margin(PAD).shadow(Shadow {
-        offset: [0, 6],
-        blur: 24,
-        spread: 0,
-        color: Color32::from_rgba_unmultiplied(0, 0, 0, 36),
-    });
+    let frame = egui::Frame::new()
+        .fill(theme::TOKENS.color.cell)
+        .corner_radius(theme::TOKENS.radius.card)
+        .inner_margin(PAD)
+        .shadow(theme::TOKENS.shadow.card);
     let mut kind_rect = Rect::NOTHING;
     // `animation: feature-card-in 0.12s ease-out both`: opacity only.
     let appearing = crate::primitives::entrance(ctx, base, 0.12);
@@ -250,11 +257,11 @@ pub fn show(ctx: &egui::Context, card: &mut FeatureCard, fallback: Pos2) -> Outc
             ui.set_width(inner);
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             head(ui, card, base, inner, &mut outcome);
-            ui.add_space(8.0);
+            ui.add_space(theme::TOKENS.space.md);
             kind_rect = kind_row(ui, card, inner, &mut outcome);
-            ui.add_space(7.0);
+            ui.add_space(theme::TOKENS.space.feature_row);
             span_row(ui, card, base, inner, &mut outcome);
-            ui.add_space(11.0);
+            ui.add_space(theme::TOKENS.space.feature_section);
             if let Some(actions) = crate::acts_on::show(ui, &mut card.acts, base, true) {
                 outcome.actions = Some(actions);
             }
@@ -267,15 +274,15 @@ pub fn show(ctx: &egui::Context, card: &mut FeatureCard, fallback: Pos2) -> Outc
                     "an epitope tag; eight residues, recognised by anti-FLAG antibodies",
                 ),
             ] {
-                ui.add_space(9.0);
+                ui.add_space(theme::TOKENS.space.feature_field);
                 label(ui, title);
-                ui.add_space(3.0);
+                ui.add_space(theme::TOKENS.space.feature_tight);
                 if area_input(ui, text, id, placeholder).lost_focus() {
                     outcome.commit = true;
                 }
             }
             if let Some(source) = &card.source {
-                ui.add_space(10.0);
+                ui.add_space(theme::TOKENS.space.feature_source);
                 source_chip(ui, source);
             }
         });
@@ -305,7 +312,7 @@ pub fn show(ctx: &egui::Context, card: &mut FeatureCard, fallback: Pos2) -> Outc
 
 /// `.feature-card-head`: the name, typeable in place, and ✕.
 fn head(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: &mut Outcome) {
-    let font = theme::sans_weight(15.5, Weight::Semibold);
+    let font = theme::sans_weight(theme::TOKENS.text.card_title, Weight::Semibold);
     let height = 15.5 * 1.25 + 2.0;
     let (row, _) = ui.allocate_exact_size(vec2(inner, height), Sense::hover());
     let close = Rect::from_center_size(pos2(row.right() - 9.0, row.center().y), vec2(18.0, 18.0));
@@ -314,17 +321,17 @@ fn head(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: &mut
     let hovered = ui.rect_contains_pointer(name_rect);
     let focused = ui.memory(|m| m.has_focus(id));
     if hovered && !focused {
-        ui.painter().rect_filled(name_rect, CornerRadius::same(theme::RADIUS_SM as u8), theme::CELL_HOVER);
+        ui.painter().rect_filled(name_rect, CornerRadius::same(theme::TOKENS.radius.sm as u8), theme::TOKENS.color.cell_hover);
     }
     let edit = egui::TextEdit::singleline(&mut card.edit.name)
         .id(id)
-        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(3, 1)))
+        .frame(egui::Frame::NONE.inner_margin(Margin::symmetric(theme::TOKENS.space.feature_name_x as i8, theme::TOKENS.space.feature_name_y as i8)))
         .font(font)
-        .text_color(theme::INK)
+        .text_color(theme::TOKENS.color.ink)
         .align(Align2::LEFT_CENTER);
     let name = ui.put(name_rect, edit);
     if name.has_focus() {
-        crate::primitives::focus_ring(ui.painter(), name_rect, theme::RADIUS_SM, 1.0);
+        crate::primitives::focus_ring(ui.painter(), name_rect, theme::TOKENS.radius.sm, 1.0);
     }
     if name.lost_focus() {
         outcome.commit = true;
@@ -333,7 +340,7 @@ fn head(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: &mut
     if x.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    icon::paint(ui.painter(), close.center(), 14.0, lucide::X, if x.hovered() { theme::INK } else { theme::MUTED });
+    icon::paint(ui.painter(), close.center(), 14.0, lucide::X, if x.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
     if x.clicked() {
         outcome.close = true;
     }
@@ -361,11 +368,11 @@ fn kind_row(ui: &mut Ui, card: &mut FeatureCard, inner: f32, outcome: &mut Outco
         Align2::LEFT_CENTER,
         shown,
         theme::sans(INPUT_FONT),
-        theme::INK,
+        theme::TOKENS.color.ink,
     );
-    icon::paint(painter, pos2(kind.right() - 14.0, kind.center().y), 13.0, lucide::CHEVRON_DOWN, theme::INK);
+    icon::paint(painter, pos2(kind.right() - 14.0, kind.center().y), 13.0, lucide::CHEVRON_DOWN, theme::TOKENS.color.ink);
 
-    painter.rect_stroke(seg, CornerRadius::same(theme::RADIUS_SM as u8), Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
+    painter.rect_stroke(seg, CornerRadius::same(theme::TOKENS.radius.sm as u8), Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
     let half = (seg.width() - 2.0) / 2.0;
     for (i, (forward, arrow)) in [(true, lucide::ARROW_RIGHT), (false, lucide::ARROW_LEFT)].into_iter().enumerate() {
         let r = Rect::from_min_size(pos2(seg.left() + 1.0 + half * i as f32, seg.top() + 1.0), vec2(half, seg.height() - 2.0));
@@ -373,10 +380,12 @@ fn kind_row(ui: &mut Ui, card: &mut FeatureCard, inner: f32, outcome: &mut Outco
         let on = card.edit.forward == forward;
         let painter = ui.painter();
         if on {
-            let corners = if i == 0 { CornerRadius { nw: 7, sw: 7, ne: 0, se: 0 } } else { CornerRadius { nw: 0, sw: 0, ne: 7, se: 7 } };
-            painter.rect_filled(r, corners, theme::CELL_ACTIVE);
+            let round = theme::TOKENS.radius.control as u8;
+            let corners =
+                if i == 0 { CornerRadius { nw: round, sw: round, ne: 0, se: 0 } } else { CornerRadius { nw: 0, sw: 0, ne: round, se: round } };
+            painter.rect_filled(r, corners, theme::TOKENS.color.cell_active);
         }
-        icon::paint(painter, r.center(), 14.0, arrow, if on { theme::INK } else { theme::MUTED });
+        icon::paint(painter, r.center(), 14.0, arrow, if on { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
         if press.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
@@ -399,22 +408,28 @@ fn pick_kind(ctx: &egui::Context, card: &mut FeatureCard, under: Rect, outcome: 
         .fade_in(false)
         .show(ctx, |ui| {
             egui::Frame::new()
-                .fill(theme::CELL)
-                .stroke(Stroke::new(1.0, theme::HAIRLINE))
-                .corner_radius(theme::RADIUS_SM)
-                .inner_margin(4.0)
-                .shadow(Shadow { offset: [0, 2], blur: 10, spread: 0, color: Color32::from_rgba_unmultiplied(30, 35, 40, 20) })
+                .fill(theme::TOKENS.color.cell)
+                .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
+                .corner_radius(theme::TOKENS.radius.sm)
+                .inner_margin(theme::TOKENS.space.xs)
+                .shadow(theme::TOKENS.shadow.menu)
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                     for (key, word) in &choices {
                         let (r, response) = ui.allocate_exact_size(vec2(under.width() - 8.0, item_h), Sense::click());
                         if response.hovered() {
-                            ui.painter().rect_filled(r, CornerRadius::same(6), theme::ROW_HOVER);
+                            ui.painter().rect_filled(r, CornerRadius::from(theme::TOKENS.radius.row), theme::TOKENS.color.row_hover);
                         }
                         if *key == card.edit.category {
-                            icon::paint(ui.painter(), pos2(r.left() + 10.0, r.center().y), 12.0, lucide::CHECK, theme::INK);
+                            icon::paint(ui.painter(), pos2(r.left() + 10.0, r.center().y), 12.0, lucide::CHECK, theme::TOKENS.color.ink);
                         }
-                        ui.painter().text(pos2(r.left() + 24.0, r.center().y), Align2::LEFT_CENTER, word, theme::sans(INPUT_FONT), theme::INK);
+                        ui.painter().text(
+                            pos2(r.left() + 24.0, r.center().y),
+                            Align2::LEFT_CENTER,
+                            word,
+                            theme::sans(INPUT_FONT),
+                            theme::TOKENS.color.ink,
+                        );
                         if response.clicked() {
                             card.edit.category = (*key).to_string();
                             card.picking = false;
@@ -437,7 +452,7 @@ fn span_row(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: 
     let dots_w = crate::primitives::text_width(ui, "..", dots.clone());
     let end = Rect::from_min_size(pos2(start.right() + 6.0 + dots_w + 6.0, row.top()), vec2(74.0, INPUT_H));
     let baseline_y = row.center().y;
-    ui.painter().text(pos2(start.right() + 6.0, baseline_y), Align2::LEFT_CENTER, "..", dots, theme::MUTED);
+    ui.painter().text(pos2(start.right() + 6.0, baseline_y), Align2::LEFT_CENTER, "..", dots, theme::TOKENS.color.muted);
     for (rect, which) in [(start, 0), (end, 1)] {
         let text = if which == 0 { &mut card.start_text } else { &mut card.end_text };
         text.retain(|c| c.is_ascii_digit());
@@ -454,7 +469,13 @@ fn span_row(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: 
     }
     let live = |text: &str, was: usize| text.parse::<usize>().unwrap_or(was);
     let length = (live(&card.end_text, card.edit.end) + 1).saturating_sub(live(&card.start_text, card.edit.start));
-    ui.painter().text(pos2(row.right(), baseline_y), Align2::RIGHT_CENTER, format!("{} bp", thousands(length)), theme::sans(12.0), theme::MUTED);
+    ui.painter().text(
+        pos2(row.right(), baseline_y),
+        Align2::RIGHT_CENTER,
+        format!("{} bp", thousands(length)),
+        theme::sans(theme::TOKENS.text.ui),
+        theme::TOKENS.color.muted,
+    );
 }
 
 /// `.feature-card-source`: who said it. A claim someone made and one that was guessed never weigh
@@ -462,11 +483,11 @@ fn span_row(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: 
 fn source_chip(ui: &mut Ui, source: &str) {
     let human = source == "human";
     let text = if human { "you said this" } else { "suggested" };
-    let font = theme::sans_weight(10.5, Weight::Book);
+    let font = theme::sans_weight(theme::TOKENS.text.caption, Weight::Book);
     let width = crate::primitives::text_width(ui, text, font.clone()) + 12.0;
-    let (r, _) = ui.allocate_exact_size(vec2(width, 10.5 * 1.25 + 4.0), Sense::hover());
-    ui.painter().rect_filled(r, CornerRadius::same(255), Color32::from_rgba_unmultiplied(0, 0, 0, 10));
-    ui.painter().text(r.center(), Align2::CENTER_CENTER, text, font, if human { theme::INK } else { theme::MUTED });
+    let (r, _) = ui.allocate_exact_size(vec2(width, theme::TOKENS.text.caption * 1.25 + 4.0), Sense::hover());
+    ui.painter().rect_filled(r, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.tag_ground);
+    ui.painter().text(r.center(), Align2::CENTER_CENTER, text, font, if human { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
 }
 
 pub(crate) fn thousands(n: usize) -> String {

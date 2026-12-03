@@ -133,9 +133,14 @@ pub fn show(ui: &mut Ui, row_center: f32, trigger: Rect, view: CutsiteView, site
     Area::new(Id::unique("enzymes-panel")).order(Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ui.ctx(), |ui| {
         ui.set_min_size(rect.size());
         let painter = ui.painter().clone();
-        shadow(&painter, rect, theme::RADIUS, theme::SHADOW_CELL);
-        painter.rect_filled(rect, CornerRadius::same(theme::RADIUS as u8), theme::CELL);
-        painter.rect_stroke(rect, CornerRadius::same(theme::RADIUS as u8), Stroke::new(1.0, theme::HAIRLINE), egui::StrokeKind::Outside);
+        shadow(&painter, rect, theme::TOKENS.radius.card, theme::TOKENS.shadow.cell);
+        painter.rect_filled(rect, CornerRadius::same(theme::TOKENS.radius.card as u8), theme::TOKENS.color.cell);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(theme::TOKENS.radius.card as u8),
+            Stroke::new(1.0, theme::TOKENS.color.hairline),
+            egui::StrokeKind::Outside,
+        );
         // Swallow presses on the panel's own ground so they do not reach the map under it.
         ui.allocate_rect(rect, Sense::click());
 
@@ -148,10 +153,10 @@ pub fn show(ui: &mut Ui, row_center: f32, trigger: Rect, view: CutsiteView, site
         ];
         let mut y = rect.top() + 4.0;
         let label_x = rect.left() + 12.0;
-        let group_x = |ui: &Ui, label: &str| label_x + crate::primitives::text_width(ui, label, theme::sans(12.0)).max(56.0) + 10.0;
+        let group_x = |ui: &Ui, label: &str| label_x + crate::primitives::text_width(ui, label, theme::sans(theme::TOKENS.text.ui)).max(56.0) + 10.0;
         for (label, which) in [("Cut sites", 0), ("From", 1)] {
             let mid = y + DIAL_H / 2.0;
-            painter.text(pos2(label_x, mid), Align2::LEFT_CENTER, label, theme::sans(12.0), theme::MUTED);
+            painter.text(pos2(label_x, mid), Align2::LEFT_CENTER, label, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
             let at = pos2(group_x(ui, label), mid - 14.0);
             if which == 0 {
                 if let Some(i) = group_small(ui, at, &limits, Material::Float)
@@ -170,13 +175,13 @@ pub fn show(ui: &mut Ui, row_center: f32, trigger: Rect, view: CutsiteView, site
             if response.hovered() {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
             }
-            painter.rect_filled(note, 0.0, theme::CELL_HOVER);
-            let ink = if response.hovered() { theme::INK } else { theme::MUTED };
+            painter.rect_filled(note, 0.0, theme::TOKENS.color.cell_hover);
+            let ink = if response.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
             painter.text(
                 pos2(label_x, note.center().y),
                 Align2::LEFT_CENTER,
                 "Enzyme names are off on the map — turn them on",
-                theme::sans(12.0),
+                theme::sans(theme::TOKENS.text.ui),
                 ink,
             );
             if response.clicked() {
@@ -185,20 +190,32 @@ pub fn show(ui: &mut Ui, row_center: f32, trigger: Rect, view: CutsiteView, site
             y += NOTE_H;
         }
         y += 2.0;
-        painter.hline(rect.left()..=rect.right(), y + 0.5, Stroke::new(1.0, theme::HAIRLINE));
+        painter.hline(rect.left()..=rect.right(), y + 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
         let foot_mid = y + 1.0 + (FOOT_H - 3.0) / 2.0;
-        painter.text(pos2(label_x, foot_mid), Align2::LEFT_CENTER, summary(sites, view.limit), theme::sans(11.5), theme::MUTED);
+        painter.text(
+            pos2(label_x, foot_mid),
+            Align2::LEFT_CENTER,
+            summary(sites, view.limit),
+            theme::sans(theme::TOKENS.text.label),
+            theme::TOKENS.color.muted,
+        );
         // `.enzymes-search`: the door to the list, pushed right.
         let label = "All enzymes";
-        let w = 8.0 + crate::primitives::text_width(ui, label, theme::sans(12.0)) + 6.0 + 13.0 + 8.0;
+        let w = 8.0 + crate::primitives::text_width(ui, label, theme::sans(theme::TOKENS.text.ui)) + 6.0 + 13.0 + 8.0;
         let button = Rect::from_min_size(pos2(rect.right() - 12.0 - w, foot_mid - 12.0), vec2(w, 24.0));
         let response = ui.allocate_rect(button, Sense::click());
         if response.hovered() {
-            painter.rect_filled(button, CornerRadius::same(theme::RADIUS_SM as u8), theme::CELL_HOVER);
+            painter.rect_filled(button, CornerRadius::same(theme::TOKENS.radius.sm as u8), theme::TOKENS.color.cell_hover);
             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         }
-        let text = painter.text(pos2(button.left() + 8.0, foot_mid), Align2::LEFT_CENTER, label, theme::sans(12.0), theme::INK);
-        crate::icon::paint(&painter, pos2(text.right() + 6.0 + 6.5, foot_mid), 13.0, crate::lucide::ARROW_RIGHT, theme::INK);
+        let text = painter.text(
+            pos2(button.left() + 8.0, foot_mid),
+            Align2::LEFT_CENTER,
+            label,
+            theme::sans(theme::TOKENS.text.ui),
+            theme::TOKENS.color.ink,
+        );
+        crate::icon::paint(&painter, pos2(text.right() + 6.0 + 6.5, foot_mid), 13.0, crate::lucide::ARROW_RIGHT, theme::TOKENS.color.ink);
         if response.clicked() {
             outcome = Some(Outcome::OpenList);
         }

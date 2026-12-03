@@ -34,8 +34,14 @@ struct Dot {
 /// The two pairs, as BiosMark.tsx draws them: A–T on top, G–C below (the top pair turned 180°).
 fn pairs() -> [[Dot; 2]; 2] {
     [
-        [Dot { cx: 40.0, cy: 30.0, r: 20.0, color: theme::SANA_GREEN }, Dot { cx: 67.0, cy: 30.0, r: 15.0, color: theme::SANA_ORANGE }],
-        [Dot { cx: 58.0, cy: 70.0, r: 20.0, color: theme::SANA_MAGENTA }, Dot { cx: 35.0, cy: 70.0, r: 15.0, color: theme::SANA_BLUE }],
+        [
+            Dot { cx: 40.0, cy: 30.0, r: 20.0, color: theme::TOKENS.color.sana_green },
+            Dot { cx: 67.0, cy: 30.0, r: 15.0, color: theme::TOKENS.color.sana_orange },
+        ],
+        [
+            Dot { cx: 58.0, cy: 70.0, r: 20.0, color: theme::TOKENS.color.sana_magenta },
+            Dot { cx: 35.0, cy: 70.0, r: 15.0, color: theme::TOKENS.color.sana_blue },
+        ],
     ]
 }
 
@@ -306,7 +312,7 @@ pub fn icon(px: usize) -> ColorImage {
     shadow.blur(0.012 * g);
     canvas.under(&shadow.stretched(side), 0, (0.010 * s).round() as isize);
 
-    let paper = theme::CANVAS;
+    let paper = theme::TOKENS.color.canvas;
     canvas.rounded_square(ICON_TILE * s, ICON_CORNER * s, [to_linear(paper.r()), to_linear(paper.g()), to_linear(paper.b()), 1.0]);
 
     let [left, top, right, bottom] = MARK_INK;
@@ -400,7 +406,12 @@ mod tests {
         let colours: Vec<_> = (16..48).flat_map(|y| (16..48).map(move |x| (x, y))).map(|(x, y)| at(x, y)).collect();
         let near =
             |c: &egui::Color32, want: egui::Color32| c.r().abs_diff(want.r()) < 12 && c.g().abs_diff(want.g()) < 12 && c.b().abs_diff(want.b()) < 12;
-        for want in [crate::theme::SANA_GREEN, crate::theme::SANA_ORANGE, crate::theme::SANA_MAGENTA, crate::theme::SANA_BLUE] {
+        for want in [
+            crate::theme::TOKENS.color.sana_green,
+            crate::theme::TOKENS.color.sana_orange,
+            crate::theme::TOKENS.color.sana_magenta,
+            crate::theme::TOKENS.color.sana_blue,
+        ] {
             assert!(colours.iter().any(|c| near(c, want)), "{want:?}");
         }
     }

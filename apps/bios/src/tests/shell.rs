@@ -208,9 +208,10 @@ fn a_folder_is_a_section_its_header_shuts_and_opens_it_and_the_shut_ones_are_rem
     assert!(click(&mut app, &ctx, egui::pos2(60.0, 44.0), egui::PointerButton::Primary).is_empty());
     assert_eq!(click(&mut app, &ctx, header, egui::PointerButton::Primary), vec![Chosen::ShutFolders(vec![])]);
     assert_eq!(click(&mut app, &ctx, egui::pos2(60.0, 44.0), egui::PointerButton::Primary), vec![Chosen::Open { id, span: None }]);
-    // Hovering the header offers a new plasmid in it, left of the chevron.
+    // Hovering the header offers a new plasmid in it, at its right end (the chevron follows the
+    // name now).
     assert_eq!(
-        click(&mut app, &ctx, egui::pos2(200.0 - 4.0 - 10.0 - 12.0 - 4.0 - 10.0, 14.0), egui::PointerButton::Primary),
+        click(&mut app, &ctx, egui::pos2(200.0 - 4.0 - 10.0 - 6.0, 14.0), egui::PointerButton::Primary),
         vec![Chosen::NewPlasmidIn("parts".into())]
     );
 }

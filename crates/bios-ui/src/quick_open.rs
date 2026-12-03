@@ -4,7 +4,7 @@
 
 use std::cmp::Ordering;
 
-use egui::{Align2, Color32, CornerRadius, CursorIcon, Key, Rect, Sense, Shadow, Stroke, StrokeKind, pos2, vec2};
+use egui::{Align2, CornerRadius, CursorIcon, Key, Rect, Sense, Stroke, StrokeKind, pos2, vec2};
 
 use crate::theme;
 use crate::{icon, lucide};
@@ -17,6 +17,12 @@ pub const MAX_RESULTS: usize = 100;
 pub struct Entry {
     pub name: String,
     pub dir: String,
+    /// One of a build's orders made it: a child, listed after the rest when the palette asks what
+    /// to build into.
+    pub from_order: bool,
+    /// Not a plasmid but a place in one the project-wide search found (a feature, some bases):
+    /// `name` is what was found and `dir` where. Listed after the plasmids, in the search's order.
+    pub found: bool,
 }
 
 /// `rankFiles`: case-insensitive substring, best first: the exact name, then a name that starts
@@ -51,6 +57,28 @@ pub fn rank(entries: &[Entry], query: &str) -> Vec<usize> {
     scored.into_iter().map(|(i, _)| i).collect()
 }
 
+/// [`rank`] for what the palette is asking. Asked what to build into or put in, an empty query
+/// lists the plasmids a build's orders made after everything else: once a project has run a build
+/// they are most of the list, the same few children once per order, and they are seldom what a
+/// build opens. A typed query ranks as it always does.
+pub fn rank_for(purpose: Purpose, entries: &[Entry], query: &str) -> Vec<usize> {
+    if purpose == Purpose::Search {
+        // The plasmids whose names match, best first, then what was found inside them, which the
+        // search has already matched and ordered.
+        let plasmids: Vec<Entry> =
+            entries.iter().map(|e| if e.found { Entry { name: String::new(), dir: String::new(), ..e.clone() } } else { e.clone() }).collect();
+        let named = rank(&plasmids, query).into_iter().filter(|&i| !entries[i].found);
+        let inside = entries.iter().enumerate().filter(|(_, e)| e.found).map(|(i, _)| i);
+        return if query.trim().is_empty() { named.collect() } else { named.chain(inside).collect() };
+    }
+    let ranked = rank(entries, query);
+    if purpose == Purpose::Open || !query.trim().is_empty() {
+        return ranked;
+    }
+    let (first, later): (Vec<usize>, Vec<usize>) = ranked.into_iter().partition(|&i| entries.get(i).is_some_and(|e| !e.from_order));
+    first.into_iter().chain(later).collect()
+}
+
 /// `localeCompare` for names: by letters ignoring case first, then as written.
 fn compare(a: &str, b: &str) -> Ordering {
     a.to_lowercase().cmp(&b.to_lowercase()).then_with(|| a.cmp(b))
@@ -68,6 +96,8 @@ pub enum Purpose {
     BuildFrom,
     /// A build's page: another thing to put into the opening it already has.
     PutIn,
+    /// The sidebar's Search: plasmids by name, then features and bases inside them.
+    Search,
 }
 
 impl Purpose {
@@ -78,6 +108,7 @@ impl Purpose {
             Purpose::Open => "Go to plasmid\u{2026}",
             Purpose::BuildFrom => "Build into which plasmid\u{2026}",
             Purpose::PutIn => "Put which plasmid in\u{2026}",
+            Purpose::Search => "Search plasmids, features and bases\u{2026}",
         }
     }
 }
@@ -88,10 +119,16 @@ pub struct QuickOpen {
     pub query: String,
     pub purpose: Purpose,
     active: usize,
+    /// The first row in view, and the wheel's travel not yet turned into whole rows.
+    first: usize,
+    wheel: f32,
     focused: bool,
     /// The query `active` belongs to; a new one starts again at the top.
     ranked_for: Option<String>,
 }
+
+/// One row of the list.
+const ROW_H: f32 = 33.0;
 
 impl QuickOpen {
     /// A palette asking for something other than somewhere to go.
@@ -111,36 +148,38 @@ pub enum Outcome {
 impl QuickOpen {
     /// Draws the palette over `area` (the work column) and answers what was done in it.
     pub fn show(&mut self, ui: &mut egui::Ui, area: Rect, entries: &[Entry], project_open: bool) -> Option<Outcome> {
-        let ranked: Vec<usize> = rank(entries, &self.query).into_iter().take(MAX_RESULTS).collect();
+        let ranked: Vec<usize> = rank_for(self.purpose, entries, &self.query).into_iter().take(MAX_RESULTS).collect();
         if self.ranked_for.as_deref() != Some(self.query.as_str()) {
             self.active = 0;
+            self.first = 0;
             self.ranked_for = Some(self.query.clone());
         }
         let mut outcome = None;
         egui::Area::new(egui::Id::unique("file-palette")).order(egui::Order::Foreground).fixed_pos(area.min).fade_in(false).show(ui.ctx(), |ui| {
             let dim = ui.interact(area, ui.scope_id().with("palette-overlay"), Sense::click());
-            ui.painter().rect_filled(area, 0.0, Color32::from_rgba_unmultiplied(20, 24, 28, 31));
-            let width = 460f32.min(area.width() * 0.84);
-            let rows_h = (ranked.len().max(1) as f32) * 33.0 + 12.0;
-            let height = (48.0 + rows_h).min(area.height() * 0.62);
+            ui.painter().rect_filled(area, 0.0, theme::TOKENS.color.scrim_light);
+            let width = if self.purpose == Purpose::Search { 560f32 } else { 460f32 }.min(area.width() * 0.84);
+            // Whole rows only: the palette is as tall as the rows it shows, and the rest are
+            // scrolled to rather than sliced by its bottom edge.
+            let fit = (((area.height() * 0.62 - 48.0 - 12.0) / ROW_H).floor() as usize).max(1);
+            let shown = ranked.len().clamp(1, fit);
+            let height = 48.0 + 12.0 + shown as f32 * ROW_H;
             let palette = Rect::from_min_size(pos2(area.center().x - width / 2.0, area.top() + area.height() * 0.11), vec2(width, height));
             let inside = ui.interact(palette, ui.scope_id().with("file-palette"), Sense::click());
             if dim.clicked() && !inside.hovered() {
                 outcome = Some(Outcome::Close);
             }
-            let radius = CornerRadius::same(theme::RADIUS as u8);
-            ui.painter().add(
-                Shadow { offset: [0, 24], blur: 60, spread: 0, color: Color32::from_rgba_unmultiplied(30, 35, 40, 70) }.as_shape(palette, radius),
-            );
-            ui.painter().rect_filled(palette, radius, theme::FLOAT);
-            ui.painter().rect_stroke(palette, radius, Stroke::new(1.0, theme::HAIRLINE), StrokeKind::Inside);
+            let radius = CornerRadius::same(theme::TOKENS.radius.card as u8);
+            ui.painter().add(theme::TOKENS.shadow.palette.as_shape(palette, radius));
+            ui.painter().rect_filled(palette, radius, theme::TOKENS.color.float);
+            ui.painter().rect_stroke(palette, radius, Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
             let field = Rect::from_min_max(pos2(palette.left() + 16.0, palette.top() + 14.0), pos2(palette.right() - 16.0, palette.top() + 34.0));
             let edit = egui::TextEdit::singleline(&mut self.query)
                 .frame(egui::Frame::NONE)
                 .margin(egui::Margin::ZERO)
-                .font(theme::sans(15.0))
-                .text_color(theme::INK)
-                .hint_text(egui::RichText::new(self.purpose.hint()).color(theme::MUTED))
+                .font(theme::sans(theme::TOKENS.text.large))
+                .text_color(theme::TOKENS.color.ink)
+                .hint_text(egui::RichText::new(self.purpose.hint()).color(theme::TOKENS.color.muted))
                 .desired_width(field.width());
             let response = ui.put(field, edit);
             if !self.focused {
@@ -148,7 +187,7 @@ impl QuickOpen {
                 self.focused = true;
             }
             let rule = palette.top() + 48.0;
-            ui.painter().line_segment([pos2(palette.left(), rule), pos2(palette.right(), rule)], Stroke::new(1.0, theme::HAIRLINE));
+            ui.painter().line_segment([pos2(palette.left(), rule), pos2(palette.right(), rule)], Stroke::new(1.0, theme::TOKENS.color.hairline));
             let (down, up, enter, escape) =
                 ui.input(|i| (i.key_pressed(Key::ArrowDown), i.key_pressed(Key::ArrowUp), i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
             if down {
@@ -163,42 +202,98 @@ impl QuickOpen {
             if escape {
                 outcome = Some(Outcome::Close);
             }
+            // The wheel moves the list under the palette; the arrows move the highlight, and the
+            // list follows it. By the pointer's own position: the palette only paints and so never
+            // claims the layer under it.
+            if ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| palette.contains(p)) {
+                self.wheel += ui.input(|i| i.smooth_scroll_delta.y);
+                ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+            }
+            let last_first = ranked.len().saturating_sub(shown);
+            let rows = (self.wheel / ROW_H).trunc();
+            if rows != 0.0 {
+                self.wheel -= rows * ROW_H;
+                self.first = usize::try_from((self.first as i64 - rows as i64).clamp(0, last_first as i64)).unwrap_or(0);
+            }
+            if down || up {
+                self.first = self.first.min(self.active).max((self.active + 1).saturating_sub(shown));
+            }
+            self.first = self.first.min(last_first);
             let list = Rect::from_min_max(pos2(palette.left() + 6.0, rule + 6.0), pos2(palette.right() - 6.0, palette.bottom() - 6.0));
             let painter = ui.painter().with_clip_rect(list);
             if ranked.is_empty() {
-                let said = if project_open { "No matching plasmids" } else { "No project open" };
-                painter.text(pos2(list.left() + 10.0, list.top() + 18.0), Align2::LEFT_CENTER, said, theme::sans(13.0), theme::MUTED);
+                let said = match (project_open, self.purpose) {
+                    (false, _) => "No project open",
+                    (true, Purpose::Search) => "Nothing in this project matches that",
+                    (true, _) => "No matching plasmids",
+                };
+                painter.text(
+                    pos2(list.left() + 10.0, list.top() + 18.0),
+                    Align2::LEFT_CENTER,
+                    said,
+                    theme::sans(theme::TOKENS.text.body),
+                    theme::TOKENS.color.muted,
+                );
                 return;
             }
-            for (row, &i) in ranked.iter().enumerate() {
-                let item = Rect::from_min_size(pos2(list.left(), list.top() + row as f32 * 33.0), vec2(list.width(), 33.0));
-                if item.top() > list.bottom() {
-                    break;
-                }
+            for (row, &i) in ranked.iter().enumerate().skip(self.first).take(shown) {
+                let item = Rect::from_min_size(pos2(list.left(), list.top() + (row - self.first) as f32 * ROW_H), vec2(list.width(), ROW_H));
                 let response = ui.interact(item.intersect(list), ui.scope_id().with(("palette-item", i)), Sense::click());
                 if response.hovered() && ui.input(|inp| inp.pointer.delta() != egui::Vec2::ZERO) {
                     self.active = row;
                 }
                 if row == self.active {
-                    painter.rect_filled(item, CornerRadius::same(255), theme::CELL_ACTIVE);
+                    painter.rect_filled(item, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.cell_active);
                 }
                 if response.hovered() {
                     ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
                 }
-                icon::paint(&painter, pos2(item.left() + 10.0 + 7.5, item.center().y), 15.0, lucide::FILE_TEXT, theme::MUTED);
                 let entry = &entries[i];
-                let dir_w =
-                    if entry.dir.is_empty() { 0.0 } else { crate::primitives::text_width(ui, &entry.dir, theme::sans(11.0)).min(item.width() * 0.4) };
+                let glyph = if entry.found { lucide::SEARCH } else { lucide::FILE_TEXT };
+                icon::paint(&painter, pos2(item.left() + 10.0 + 7.5, item.center().y), 15.0, glyph, theme::TOKENS.color.muted);
+                let dir_w = if entry.dir.is_empty() {
+                    0.0
+                } else {
+                    let share = if entry.found { 0.55 } else { 0.4 };
+                    crate::primitives::text_width(ui, &entry.dir, theme::sans(theme::TOKENS.text.small)).min(item.width() * share)
+                };
                 let name_room = item.width() - 10.0 - 15.0 - 9.0 - 10.0 - dir_w - if dir_w > 0.0 { 12.0 } else { 0.0 };
-                let name = crate::session_nav::clip(ui, &entry.name, &theme::sans(13.0), name_room);
-                painter.text(pos2(item.left() + 34.0, item.center().y), Align2::LEFT_CENTER, name, theme::sans(13.0), theme::INK);
+                let name = crate::session_nav::clip(ui, &entry.name, &theme::sans(theme::TOKENS.text.body), name_room);
+                painter.text(
+                    pos2(item.left() + 34.0, item.center().y),
+                    Align2::LEFT_CENTER,
+                    name,
+                    theme::sans(theme::TOKENS.text.body),
+                    theme::TOKENS.color.ink,
+                );
                 if dir_w > 0.0 {
-                    let dir = crate::session_nav::clip(ui, &entry.dir, &theme::sans(11.0), dir_w);
-                    painter.text(pos2(item.right() - 10.0, item.center().y), Align2::RIGHT_CENTER, dir, theme::sans(11.0), theme::MUTED);
+                    // Cut from the front: the folders a long path ends in are the ones that tell
+                    // one order's copy of a plasmid from another's.
+                    // A found place says what it is first ("CDS in …"), so it keeps its start.
+                    let dir = if entry.found {
+                        crate::session_nav::clip(ui, &entry.dir, &theme::sans(theme::TOKENS.text.small), dir_w)
+                    } else {
+                        crate::projects_home::clip_start(ui, &entry.dir, &theme::sans(theme::TOKENS.text.small), dir_w)
+                    };
+                    painter.text(
+                        pos2(item.right() - 10.0, item.center().y),
+                        Align2::RIGHT_CENTER,
+                        dir,
+                        theme::sans(theme::TOKENS.text.small),
+                        theme::TOKENS.color.muted,
+                    );
                 }
                 if response.clicked() {
                     outcome = Some(Outcome::Pick(i));
                 }
+            }
+            // A thin thumb says there is more than the palette shows, and where in it you are.
+            if ranked.len() > shown {
+                let track = Rect::from_min_max(pos2(list.right() - 4.0, list.top() + 2.0), pos2(list.right() - 1.0, list.bottom() - 2.0));
+                let thumb_h = (track.height() * shown as f32 / ranked.len() as f32).max(16.0);
+                let top = track.top() + (track.height() - thumb_h) * self.first as f32 / last_first.max(1) as f32;
+                let thumb = Rect::from_min_size(pos2(track.left(), top), vec2(track.width(), thumb_h));
+                painter.rect_filled(thumb, CornerRadius::from(theme::TOKENS.radius.bar), theme::alpha(theme::TOKENS.color.ink, 0.22));
             }
         });
         outcome
@@ -207,10 +302,10 @@ impl QuickOpen {
 
 #[cfg(test)]
 mod tests {
-    use super::{Entry, rank};
+    use super::{Entry, Purpose, rank, rank_for};
 
     fn entry(dir: &str, name: &str) -> Entry {
-        Entry { name: name.into(), dir: dir.into() }
+        Entry { name: name.into(), dir: dir.into(), from_order: false, found: false }
     }
 
     // matchTree.test.ts's quick-open tests, on its sample folder, in its order.
@@ -241,5 +336,66 @@ mod tests {
     fn the_exact_name_comes_first() {
         let flat = vec![entry("", "pUC19 copy"), entry("", "pUC19")];
         assert_eq!(names(&flat, rank(&flat, "puc19")), ["pUC19", "pUC19 copy"]);
+    }
+
+    /// A palette with more plasmids than fit shows whole rows and scrolls: the wheel moves the
+    /// list, and the arrows move the highlight with the list following it.
+    #[test]
+    fn a_long_list_scrolls_whole_rows_under_the_wheel_and_follows_the_arrows() {
+        let entries: Vec<Entry> = (0..40).map(|i| entry("", &format!("p{i:02}"))).collect();
+        let ctx = egui::Context::default();
+        let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
+        let mut palette = super::QuickOpen::asking(Purpose::BuildFrom);
+        let mut time = 0.0;
+        let mut frame = |palette: &mut super::QuickOpen, events: Vec<egui::Event>| {
+            time += 0.1;
+            let input = egui::RawInput { events, screen_rect: Some(screen), time: Some(time), ..egui::RawInput::default() };
+            ctx.run_ui(input, |ui| {
+                let _ = palette.show(ui, screen, &entries, true);
+            })
+            .drop_without_applying_deltas();
+        };
+        frame(&mut palette, vec![egui::Event::PointerMoved(egui::pos2(600.0, 400.0))]);
+        assert_eq!(palette.first, 0);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, -330.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+        };
+        frame(&mut palette, vec![wheel]);
+        for _ in 0..20 {
+            frame(&mut palette, Vec::new());
+        }
+        assert_eq!(palette.first, 10, "ten rows down");
+        assert_eq!(palette.active, 0, "the wheel leaves the highlight where it was");
+        // The arrow brings the list back to the highlight.
+        let down = egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        frame(&mut palette, vec![down]);
+        assert_eq!((palette.active, palette.first), (1, 1));
+    }
+
+    /// Search lists the plasmids whose names match, then what the project-wide search found
+    /// inside plasmids, in the search's own order, whether or not its name holds the query.
+    #[test]
+    fn search_lists_named_plasmids_then_what_was_found_inside_them() {
+        let hit = |name: &str, dir: &str| Entry { found: true, ..entry(dir, name) };
+        let flat = vec![entry("", "pUC19"), hit("lacZ alpha", "feature in pUC19"), entry("parts", "lac-bits"), hit("pUC19", "these bases")];
+        assert_eq!(names(&flat, rank_for(Purpose::Search, &flat, "lac")), ["lac-bits", "lacZ alpha", "pUC19"]);
+        assert_eq!(names(&flat, rank_for(Purpose::Search, &flat, "")), ["pUC19", "lac-bits"], "nothing typed, nothing found");
+    }
+
+    /// Asked what to build into, the project's own plasmids come before the children every order
+    /// made, which once a build has run are most of the list and seldom what a build opens. A
+    /// typed query, and the palette that only goes somewhere, rank as they always did.
+    #[test]
+    fn asked_what_to_build_into_the_children_of_orders_come_last() {
+        let child = |order: &str, name: &str| Entry { from_order: true, ..entry(&format!("Build/orders/{order}/plasmids"), name) };
+        let flat = vec![child("1 Dec order 1", "V2"), child("1 Dec order 2", "V2"), entry("", "pdf1058"), entry("parents", "V2 parent")];
+        assert_eq!(names(&flat, rank_for(Purpose::BuildFrom, &flat, "")), ["pdf1058", "V2 parent", "V2", "V2"]);
+        assert_eq!(names(&flat, rank_for(Purpose::PutIn, &flat, "")), ["pdf1058", "V2 parent", "V2", "V2"]);
+        assert_eq!(rank_for(Purpose::Open, &flat, ""), rank(&flat, ""));
+        assert_eq!(rank_for(Purpose::BuildFrom, &flat, "v2"), rank(&flat, "v2"));
     }
 }

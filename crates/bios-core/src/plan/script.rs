@@ -142,10 +142,21 @@ fn first_complaint(diagnostics: &Diagnostics, sources: &Sources) -> (Option<usiz
 /// something that is not there is a compile error in the method rather than a silent `()`.
 fn job_value(parent: &crate::model::Construct, at: &Where, inserts: &[Insert]) -> Job {
     let shown = match at {
-        Where::After(n) => At { kind: "point".into(), after: *n, from: 0, to: 0, enzymes: Vec::new() },
-        Where::Span { from, to } => At { kind: "span".into(), after: 0, from: *from, to: *to, enzymes: Vec::new() },
-        Where::Whole => At { kind: "whole".into(), after: 0, from: 0, to: 0, enzymes: Vec::new() },
-        Where::Enzymes { names, .. } => At { kind: "enzymes".into(), after: 0, from: 0, to: 0, enzymes: names.to_vec() },
+        Where::After(n) => At { kind: "point".into(), after: *n, from: 0, to: 0, enzymes: Vec::new(), arc: String::new() },
+        Where::Span { from, to } => At { kind: "span".into(), after: 0, from: *from, to: *to, enzymes: Vec::new(), arc: String::new() },
+        Where::Whole => At { kind: "whole".into(), after: 0, from: 0, to: 0, enzymes: Vec::new(), arc: String::new() },
+        Where::Enzymes { names, arc, .. } => At {
+            kind: "enzymes".into(),
+            after: 0,
+            from: 0,
+            to: 0,
+            enzymes: names.to_vec(),
+            arc: match arc {
+                Some(crate::gibson::OpeningArc::Between) => "between".into(),
+                Some(crate::gibson::OpeningArc::Origin) => "origin".into(),
+                None => String::new(),
+            },
+        },
     };
     Job {
         parent: Parent { name: parent.name.clone(), bases: parent.sequence.clone(), circular: parent.circular, length: parent.sequence.len() as i64 },
