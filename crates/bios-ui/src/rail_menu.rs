@@ -109,7 +109,9 @@ struct Panel {
     subs: Vec<((usize, usize), Rect)>,
 }
 
-/// `.row-menu`: 220 wide at least, padding 4, the cell's colour, a hairline and `--shadow-2`.
+/// `.row-menu`: 220 wide at least, padding 4, a hairline and `--shadow-2`, on `float` as all that
+/// floats is (DESIGN.md): on the cell's colour it sank into the sidebar, and `row_hover` under an
+/// item did not show on it.
 fn panel<T: Clone>(
     ui: &mut Ui,
     salt: &str,
@@ -125,7 +127,7 @@ fn panel<T: Clone>(
     let radius = CornerRadius::same(theme::TOKENS.radius.sm as u8);
     let response = area.show(ui.ctx(), |ui| {
         egui::Frame::new()
-            .fill(theme::TOKENS.color.cell)
+            .fill(theme::TOKENS.color.float)
             .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
             .corner_radius(theme::TOKENS.radius.card)
             .inner_margin(theme::TOKENS.space.xs)

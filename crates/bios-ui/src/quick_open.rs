@@ -269,9 +269,11 @@ impl QuickOpen {
                 if dir_w > 0.0 {
                     // Cut from the front: the folders a long path ends in are the ones that tell
                     // one order's copy of a plasmid from another's.
-                    // A found place says what it is first ("CDS in …"), so it keeps its start.
+                    // A found place says what it is first ("CDS in …") and keeps that, then is
+                    // cut from the front of its path like a plasmid's, so the plasmid and the bases
+                    // that tell two finds apart stay in view.
                     let dir = if entry.found {
-                        crate::session_nav::clip(ui, &entry.dir, &theme::sans(theme::TOKENS.text.small), dir_w)
+                        found_where(ui, &entry.dir, &theme::sans(theme::TOKENS.text.small), dir_w)
                     } else {
                         crate::projects_home::clip_start(ui, &entry.dir, &theme::sans(theme::TOKENS.text.small), dir_w)
                     };
@@ -297,6 +299,19 @@ impl QuickOpen {
             }
         });
         outcome
+    }
+}
+
+/// A find's "<kind> in <folder>/<plasmid>, <from>..<to>" fitted into `width`: the kind kept, the
+/// rest cut from its front.
+fn found_where(ui: &egui::Ui, text: &str, font: &egui::FontId, width: f32) -> String {
+    match text.split_once(" in ") {
+        Some((kind, place)) if crate::primitives::text_width(ui, text, font.clone()) > width => {
+            let head = format!("{kind} in ");
+            let room = width - crate::primitives::text_width(ui, &head, font.clone());
+            format!("{head}{}", crate::projects_home::clip_start(ui, place, font, room))
+        }
+        _ => crate::session_nav::clip(ui, text, font, width),
     }
 }
 

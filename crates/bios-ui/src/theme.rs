@@ -336,6 +336,12 @@ pub struct Sizes {
     /// A sheet's head band (Settings): its titles and its close button share the band's middle,
     /// and what the sheet holds starts under it.
     pub sheet_head: f32,
+    /// The head Build's two sides wear, its stage's and its panel's alike, so they stand as one
+    /// row across the window over one hairline.
+    pub stage_head: f32,
+    /// Where in that head the heading's line starts, and where the line under it starts.
+    pub stage_heading_y: f32,
+    pub stage_says_y: f32,
 }
 
 /// The sidebar, read at a glance as the Claude and Finder sidebars are (Max, 2026-11-23): the words
@@ -357,9 +363,13 @@ pub struct Sidebar {
     /// inset, the glyph and 10 points of air. Anything that stands in for a row's name (an empty
     /// folder's note) starts here too.
     pub words_x: f32,
-    /// A disclosure chevron at a row's right end (a folder's header, a build that opens), standing
-    /// `glyph_x` in from that end as the glyph does from the other.
+    /// The slot at a row's right end for a mark there (a made child's mark in Build), standing
+    /// `glyph_x` in from that end as the glyph does from the other; also the slot the disclosure
+    /// chevron is drawn in after a name.
     pub chevron: f32,
+    /// The chevron that opens and shuts a folder, right after its name: an Edit section's
+    /// header, a build, a verification, a map with alignments (`session_nav::chevron_after`).
+    pub disclosure: f32,
     /// The project's name at the top of the sidebar, over its actions: the one title in the column.
     pub title: f32,
 }
@@ -619,10 +629,10 @@ pub const TOKENS: Tokens = Tokens {
         find: 22.0,
         pill: 999.0,
     },
-    size: Sizes { head_h: 38.0, navigator_h: 68.0, sheet_head: 48.0 },
+    size: Sizes { head_h: 38.0, navigator_h: 68.0, sheet_head: 48.0, stage_head: 72.0, stage_heading_y: 14.0, stage_says_y: 36.0 },
     sidebar: Sidebar {
         width: 232.0,
-        min_width: 168.0,
+        min_width: 212.0,
         max_width: 420.0,
         row: 34.0,
         text: 14.0,
@@ -630,6 +640,7 @@ pub const TOKENS: Tokens = Tokens {
         glyph_x: 10.0,
         words_x: 36.0,
         chevron: 12.0,
+        disclosure: 11.0,
         title: 17.0,
     },
     shadow: Shadows {

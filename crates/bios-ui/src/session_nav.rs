@@ -610,7 +610,7 @@ impl Nav {
                 } else if searching {
                     self.hits(ui, model, query, ctx.out);
                 } else if nodes.is_empty() && self.naming.is_none() {
-                    hint(ui, if model.building { "No builds yet." } else { "Nothing here yet." });
+                    hint(ui, if model.building { "No builds yet." } else { "No plasmids yet. Press New to make or import one." });
                 } else {
                     self.sections(ui, &nodes, &mut ctx);
                 }
@@ -795,11 +795,16 @@ impl Nav {
         // THE CLAUDE APP'S GROUPS (Max, 2026-12-02): the folder's name in the rows' words' column,
         // muted, with its chevron right after it; when shut, how many plasmids it holds at the
         // right end, so what is folded away is not forgotten.
-        let mut x = left + theme::TOKENS.sidebar.glyph_x;
-        if let Some((glyph, tint)) = glyph {
-            icon::paint(&p, pos2(x + 6.0, row.center().y), 12.0, glyph, tint);
-            x += 12.0 + 6.0;
-        }
+        // A typed folder's mark is the sidebar's one glyph, and its name moves to the words'
+        // column, as Build's and Verify's own lists draw the same folder.
+        let side = theme::TOKENS.sidebar;
+        let x = match glyph {
+            Some((glyph, tint)) => {
+                icon::paint(&p, pos2(left + side.glyph_x + side.icon / 2.0, row.center().y), side.icon, glyph, tint);
+                left + side.words_x
+            }
+            None => left + side.glyph_x,
+        };
         let plus = Rect::from_center_size(pos2(row.right() - 10.0 - 6.0, row.center().y), vec2(20.0, 20.0));
         let font = theme::sans_weight(theme::TOKENS.text.body, Weight::Medium);
         let count_text = (!open && count > 0).then(|| count.to_string());
@@ -809,8 +814,7 @@ impl Nav {
         let shown = fit_name(ui, name, &font, (right - x).max(0.0));
         let name_w = text_width(ui, &shown, font.clone());
         p.text(pos2(x, row.center().y), Align2::LEFT_CENTER, shown, font, ink);
-        let chevron_at = pos2(x + name_w + theme::TOKENS.space.xs + theme::TOKENS.sidebar.chevron / 2.0, row.center().y + 0.5);
-        icon::paint(&p, chevron_at, theme::TOKENS.sidebar.chevron - 1.0, if open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT }, ink);
+        chevron_after(&p, x + name_w, row.center().y, open, ink);
         if let Some(c) = count_text.filter(|_| !(add && hovered)) {
             p.text(pos2(row.right() - 10.0, row.center().y), Align2::RIGHT_CENTER, c, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
         }
@@ -1082,16 +1086,28 @@ struct HeaderPress {
     menu: bool,
 }
 
-/// `.rail-hint`: 12px, muted, padded 10 16 14.
-fn hint(ui: &mut Ui, text: &str) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 10.0 + 18.0 + 14.0), Sense::hover());
-    ui.painter().text(
-        pos2(rect.left() + 16.0, rect.top() + 10.0 + 9.0),
-        Align2::LEFT_CENTER,
-        text,
-        theme::sans(theme::TOKENS.text.ui),
-        theme::TOKENS.color.muted,
-    );
+/// The chevron that opens and shuts a folder, right after its name, wherever a folder is listed:
+/// an Edit section's header, a build, a verification, a map with alignments under it.
+/// `name_end` is where the name's last letter ends and `y` the row's middle. Says where it can be
+/// pressed.
+pub fn chevron_after(painter: &egui::Painter, name_end: f32, y: f32, open: bool, ink: Color32) -> Rect {
+    let side = theme::TOKENS.sidebar;
+    let at = pos2(name_end + theme::TOKENS.space.xs + side.chevron / 2.0, y + 0.5);
+    icon::paint(painter, at, side.disclosure, if open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT }, ink);
+    Rect::from_center_size(at, vec2(side.icon + theme::TOKENS.space.xs, side.icon + theme::TOKENS.space.xs))
+}
+
+/// What a sidebar list says when it has nothing to show, in every place: one muted sentence in
+/// `body`, starting in the column the project's name and the plasmids' names start in, wrapped
+/// inside the sidebar, with `md` of air above and below.
+pub fn hint(ui: &mut Ui, text: &str) {
+    let inset = theme::TOKENS.space.xs + theme::TOKENS.sidebar.glyph_x;
+    let pad = theme::TOKENS.space.md;
+    let width = ui.available_width();
+    let g =
+        ui.fonts_mut(|f| f.layout(text.to_string(), theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted, (width - 2.0 * inset).max(0.0)));
+    let (r, _) = ui.allocate_exact_size(vec2(width, g.size().y + 2.0 * pad), Sense::hover());
+    ui.painter().galley(pos2(r.left() + inset, r.top() + pad), g, theme::TOKENS.color.muted);
 }
 
 /// `.rail-file-confirm-yes` / `-no`.

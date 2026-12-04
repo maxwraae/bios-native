@@ -410,6 +410,20 @@ pub fn focus_ring(painter: &Painter, rect: Rect, radius: f32, offset: f32) {
     painter.rect_stroke(r, CornerRadius::same((radius + offset).max(0.0) as u8), Stroke::new(2.0, theme::TOKENS.color.focus), StrokeKind::Outside);
 }
 
+/// Where `text` in `font`, drawn with its top at `top`, has its baseline.
+pub fn baseline_of(painter: &Painter, text: &str, font: &FontId, top: f32) -> f32 {
+    let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
+    top + galley.rows.first().map_or(0.0, |row| row.pos.y + row.row.glyphs.first().map_or(0.0, |g| g.pos.y))
+}
+
+/// `text` with its baseline on `baseline`, starting at `x`, or ending there when `right`.
+pub fn on_baseline(painter: &Painter, x: f32, baseline: f32, right: bool, text: &str, font: FontId, color: Color32) {
+    let top = baseline - baseline_of(painter, text, &font, 0.0);
+    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
+    let left = if right { x - galley.size().x } else { x };
+    painter.galley(pos2(left, top), galley, color);
+}
+
 #[cfg(test)]
 mod tests {
     use super::{css_ease, css_ease_out};

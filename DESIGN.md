@@ -18,8 +18,11 @@ cargo run -p bios --example snapshot -- edit    # only the ones named
 
 It draws each main screen offscreen with sample data (no window opens) and writes
 `target/snapshots/<screen>.png`, at 1440 × 900 points and two pixels to the point. The screens
-are `projects`, `edit`, `edit-feature`, `changes`, `build`, `verify`, `settings` and `sidebar`
-(Edit's list with folders, an empty folder and long names); what each shows
+are `projects`, `edit`, `edit-feature`, `changes`, `build`, `verify`, `settings`, `sidebar`
+(Edit's list with folders, an empty folder and long names), `builds`, `verifications`,
+`sidebar-shut` (folders shut, with their counts), `deleted` (Recently deleted, empty) and
+`sidebar-away` (the sidebar put away), `search` (the Search panel with finds), `hover` (the
+pointer on a plasmid's row) and `new-menu` (New's menu open); what each shows
 is in `apps/bios/src/snapshot.rs`. For a refactor that should change nothing, keep the pictures
 from before and compare them with the ones after: they should match pixel for pixel (Changes prints
 the time, so its clock differs).
@@ -89,7 +92,7 @@ make it heavier, or give it room.
 ## The sidebar
 
 The sidebar is one column at the window's left edge, on `rail_ground`, with a hairline on its right.
-It opens at `TOKENS.sidebar.width` (232) and can be dragged between `min_width` (168) and
+It opens at `TOKENS.sidebar.width` (232) and can be dragged between `min_width` (212, the narrowest that still holds the places in the first row on a Mac) and
 `max_width` (420); ⌘⇧\\ puts it away and brings it back. From the top:
 
 1. **The head band** (`TOKENS.size.head_h`, 38): the window's traffic lights, the panel toggle,
@@ -107,23 +110,29 @@ It opens at `TOKENS.sidebar.width` (232) and can be dragged between `min_width` 
    and stays selected (`row_active`) while it does.
 4. **The place's own list**, filling the rest: the project's folders as sections and their
    plasmids, indented 13 points a level; a search field from eight plasmids on or after Search.
+   A list with nothing in it says so in one muted sentence in `body`, in the title's column,
+   naming the action above that fills it ("No runs yet. Press Verify a new run to start one.");
+   `session_nav::hint` draws it for every place.
 
 Modelled on the Claude app's sidebar (Max, 2026-12-02). A section's header is its name in `body`
-Medium, muted, starting where the plasmids' names do, with a 11-point chevron right after the
-name; shut, it shows how many plasmids it holds at the right end. A plasmid row in Edit is the
+Medium, muted, starting where the plasmids' names do, with the 11-point disclosure chevron
+(`sidebar.disclosure`) right after the name (a build's or a verification's folder puts its place's
+16-point glyph at `glyph_x` and its name at `words_x`, as Build's and Verify's lists draw it); shut,
+it shows how many plasmids it holds at the right end. A plasmid row in Edit is the
 name alone at 14, `glyph_x` in, with no glyph: a linear sequence says "linear" in `small` muted at
 the row's end, and hovering puts a "···" button there that opens the row's menu.
 
 Every row is one anatomy: a 34-point slot (`TOKENS.sidebar.row`) holding a rounded row inset 4
 points from each side (radius `sm`, 8); a 16-point glyph (`sidebar.icon`) 10 points in (`sidebar.glyph_x`); the words
-at 14, 36 points in (`sidebar.words_x`). An open folder with nothing in it shows a muted "Empty" on
-a row of its own at that same 36 points, where its plasmids would be, so it never reads as another
-header. A build in Build's list is the same row, in Build's colour, its name at Book when it is the
-open one; a build that makes something has a 12-point chevron (`sidebar.chevron`) at the right end,
-`glyph_x` in from it, and one that makes nothing yet has none, as there is nothing to open. A
+at 14, 36 points in (`sidebar.words_x`). An open folder with nothing in it shows a muted "Empty" in
+`ui` on a row of its own at `glyph_x`, where its plasmids' names would be. A build in Build's list is the same row, in Build's colour, its name at Book when it is the
+open one; a build that makes something has the same chevron right after its name, and one that
+makes nothing yet has none, as there is nothing to open. Anything in the sidebar that opens and
+shuts (a section, a build, a verification, a map with alignments) has that one chevron after its
+name, drawn by `session_nav::chevron_after`. A
 build's children are rows of the same height one indent in, a dot where the glyph would be, on a
 line that hangs from the middle of the build's glyph. Verify's list is the same rows again: a
-verification in Verify's colour, with a chevron only when it holds maps; its maps one indent in,
+verification in Verify's colour, with its chevron only when it holds maps; its maps one indent in,
 drawn as Edit draws a plasmid; their alignments two indents in, a tone's dot in the glyph's place
 and the note in `small` at the right end. When the sidebar is away the places move into the head band beside the toggle,
 so you can always tell which of Bios you are in.
@@ -131,6 +140,20 @@ so you can always tell which of Bios you are in.
 The projects page has its own sidebar, the wordmark over All projects and Pinned. Those two are the
 same rows: a folder and a pin as glyphs, the words at 14, Book when chosen, the count in small
 mono at the right end, `sidebar.glyph_x` in from it.
+
+## Build's page
+
+With a build open, the work column is the build's panel on the left and its stage on the right.
+Their heads are one row, `TOKENS.size.stage_head` (72) tall, with one hairline under both. The
+build's name (Semibold) stands on the stage heading's baseline (`stage_heading_y`), and the method
+under it is on the stage's second line (`stage_says_y`), in the same `ui` muted. Beside the sidebar
+the row stands in the head band, as a Mac window's columns carry their titles in the toolbar. With
+the sidebar away it stands under the band, where the toggle and the places are.
+
+Each thing is said once across the row. The panel names the build and its method. A stage's head
+says only what that stage is and, under it, what it shows. The method's sentence is on the stage the
+build lands on ("How it works"), not in the panel as well. The panel's first section stands under
+the head's hairline as far as every later section stands under its rule (`side_panel::rule_room`).
 
 ## Hover and selected
 
@@ -144,8 +167,8 @@ rather than snapping.
   dragged fades to 40%.
 - **A row in the sidebar's head** (an action): a wash of ink at 5% on hover, the glyph
   darkening to ink.
-- **A menu item**: `row_hover` behind it, radius `sm` (8), inside a menu that floats on `card`
-  corners with a 4-point inset.
+- **A menu item**: `row_hover` behind it, radius `sm` (8), inside a menu on `float` (white) that
+  floats on `card` corners with a 4-point inset.
 - **A segmented control** (the places, the map's view switch): the current segment is a white chip
   with the `shadow.one` lift and ink text; on a group that is itself white, the chip is
   `cell_active` instead. Other segments are `muted`, going to `ink` on hover.

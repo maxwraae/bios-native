@@ -941,14 +941,13 @@ impl Build {
         if oligos.is_empty() { Vec::new() } else { vec![Request::Hold(oligos)] }
     }
 
-    /// The method's own title and sentence, for the head of every stage. The same words the
-    /// page wears, from the method's own `about()`.
-    pub fn method_says(&mut self, session: &Session) -> (String, String) {
+    /// The method's own sentence, for the stage the build lands on, from its own `about()`.
+    pub fn method_about(&mut self, session: &Session) -> String {
         let method = self.job_page.as_ref().and_then(|p| p["method"].as_str()).unwrap_or_default().to_string();
         if method.is_empty() {
-            return ("Build".to_string(), String::new());
+            return String::new();
         }
-        self.method_words(session, &method)
+        self.method_words(session, &method).1
     }
 
     /// ONE PARENT, OPENED: the molecule itself, the stretch this build takes out of it, and a
@@ -1273,7 +1272,6 @@ impl Build {
         let mut out = vec![
             ("Opens".into(), page["parent"].as_str().unwrap_or("—").to_string()),
             ("At".into(), page["where"].as_str().unwrap_or("—").to_string()),
-            ("Makes".into(), format!("{} from {}", many(count("makes"), "plasmid"), many(page["lines"].as_u64().unwrap_or(0) as usize, "line"))),
         ];
         let frozen = count("frozen");
         if frozen > 0 {
@@ -1284,6 +1282,13 @@ impl Build {
             out.push(("Will not read".into(), many(unread, "line")));
         }
         out
+    }
+
+    /// What the build makes, in a line: the line under the landing stage's heading.
+    pub fn method_makes(&self) -> String {
+        let Some(page) = self.job_page.as_ref() else { return String::new() };
+        let makes = page["makes"].as_array().map_or(0, Vec::len);
+        format!("Makes {} from {}", many(makes, "plasmid"), many(page["lines"].as_u64().unwrap_or(0) as usize, "line"))
     }
 
     /// WHAT HAS BEEN BUILT, order by order, with the plasmids each one made.
@@ -2024,7 +2029,7 @@ impl Build {
             })
             .unwrap_or_default();
         let method = page["method"].as_str().unwrap_or_default().to_string();
-        let (title, about) = self.method_words(session, &method);
+        let (title, _) = self.method_words(session, &method);
 
         self.take_plan();
         let mut out = self.take_frozen();
@@ -2070,7 +2075,6 @@ impl Build {
         let model = job_panel::Model {
             job: &job,
             title: &title,
-            about: &about,
             method_from: page["method_from"].as_str().unwrap_or_default(),
             parents: &parents,
             inserts: &inserts,

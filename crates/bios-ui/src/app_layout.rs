@@ -119,10 +119,10 @@ mod tests {
     #[test]
     fn the_sidebar_and_the_work_run_edge_to_edge_from_the_windows_left() {
         let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1440.0, 900.0));
-        let c = columns(full, Some(200.0), true, None);
-        assert_eq!(c.nav, Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 900.0))));
-        assert_eq!(c.tabs, Some(Rect::from_min_max(pos2(200.0, 0.0), pos2(1440.0, 38.0))));
-        assert_eq!(c.cell, Rect::from_min_max(pos2(200.0, 38.0), pos2(1440.0, 900.0)));
+        let c = columns(full, Some(240.0), true, None);
+        assert_eq!(c.nav, Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(240.0, 900.0))));
+        assert_eq!(c.tabs, Some(Rect::from_min_max(pos2(240.0, 0.0), pos2(1440.0, 38.0))));
+        assert_eq!(c.cell, Rect::from_min_max(pos2(240.0, 38.0), pos2(1440.0, 900.0)));
         // The panel put away hands the work its whole width; no tabs, and the cell rises to the top.
         let away = columns(full, None, false, Some(300.0));
         assert_eq!(away.nav, None);
@@ -131,8 +131,8 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_is_dragged_only_between_168_and_420() {
-        assert_eq!(clamp_nav(10.0), 168.0);
+    fn the_panel_is_dragged_only_between_212_and_420() {
+        assert_eq!(clamp_nav(10.0), 212.0);
         assert_eq!(clamp_nav(1000.0), 420.0);
         assert_eq!(clamp_nav(233.4), 233.0);
         assert_eq!(clamp_nav(f32::NAN), crate::theme::TOKENS.sidebar.width);

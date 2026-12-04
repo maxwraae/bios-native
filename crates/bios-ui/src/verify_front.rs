@@ -37,8 +37,9 @@ impl Front {
         let right = cell.center().x + width / 2.0 - 24.0;
         let mut y = cell.top() + 28.0 + theme::TOKENS.size.head_h;
 
-        painter.text(pos2(left, y), Align2::LEFT_TOP, "Verify", theme::serif(theme::TOKENS.text.display), theme::TOKENS.color.ink);
-        y += 31.5 + 4.0;
+        let title = painter.text(pos2(left, y), Align2::LEFT_TOP, "Verify", theme::serif(theme::TOKENS.text.display), theme::TOKENS.color.ink);
+        // Clear of the title's descender, so the lede reads as under it and not run into it.
+        y = title.bottom() + theme::TOKENS.space.sm;
         let lede = "Name the run, then drop it in. The reads, the maps, or both. Bios works out which sample is which map and shows you, so you can correct it before anything runs.";
         let galley = ui.fonts_mut(|f| f.layout(lede.to_string(), theme::sans(theme::TOKENS.text.lead), theme::TOKENS.color.muted, right - left));
         let lede_h = galley.size().y;
@@ -66,19 +67,13 @@ impl Front {
         painter.rect_stroke(field, CornerRadius::same(theme::TOKENS.radius.sm as u8), Stroke::new(1.0, ring), StrokeKind::Inside);
         y = field.bottom() + 12.0 + 16.0;
 
-        // The window (`.gwin`) and its dashed drop zone.
-        let win = Rect::from_min_max(pos2(left, y), pos2(right, y + 32.0 + 140.0));
-        painter.rect_filled(win, CornerRadius::same(theme::TOKENS.radius.card as u8), theme::TOKENS.color.cell);
-        painter.rect_stroke(
-            win,
+        // The dashed drop zone, on the page's own ground: one edge, not a box inside a box.
+        let drop = Rect::from_min_max(pos2(left, y), pos2(right, y + 140.0));
+        painter.rect_filled(
+            drop,
             CornerRadius::same(theme::TOKENS.radius.card as u8),
-            Stroke::new(1.0, theme::TOKENS.color.hairline),
-            StrokeKind::Inside,
+            if dropping { theme::TOKENS.color.cell_hover } else { theme::TOKENS.color.cell },
         );
-        let drop = win.shrink(theme::TOKENS.space.xl);
-        if dropping {
-            painter.rect_filled(drop, CornerRadius::same(theme::TOKENS.radius.card as u8), theme::TOKENS.color.cell_hover);
-        }
         dashed(&painter, drop, if dropping { theme::TOKENS.color.accent } else { theme::TOKENS.color.hairline_strong });
         let mid = drop.center().x;
         let mut ty = drop.top() + 30.0;
@@ -91,7 +86,8 @@ impl Front {
                 hint.to_string(),
                 theme::sans(theme::TOKENS.text.small),
                 theme::TOKENS.color.muted,
-                drop.width() - 40.0,
+                // The measure it had inside the old frame, so its last line is not one word.
+                drop.width() - 2.0 * theme::TOKENS.space.xl - 40.0,
             );
             job.halign = egui::Align::Center;
             f.layout_job(job)

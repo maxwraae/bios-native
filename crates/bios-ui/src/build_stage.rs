@@ -6,8 +6,9 @@
 //! actually has here — where does this open, what am I replacing, what am I buying, does it join
 //! — are questions about PIECES, and pieces want a stage of their own.
 //!
-//! One stage shows one thing. The method and its sentence stand at the top of every one, because
-//! the method is what makes the rest of it mean anything.
+//! One stage shows one thing. Its head is one row with the build panel's beside it, which names
+//! the build and its method, so a stage's head says only what this stage is: each thing is said
+//! once across the window.
 //!
 //! The geometry is [`bios_layout::overview::stage`]: a shared ruler in bases that no molecule
 //! owns, so a base is the same width on the backbone as it is on the fragment lying over it.
@@ -17,7 +18,7 @@ use bios_layout::overview::labels::{RowItem, pack_rows};
 use bios_layout::overview::stage::{self, Lane, Place};
 use egui::{Align2, Color32, Rect, Sense, Ui, pos2, vec2};
 
-use crate::primitives::{Button, Material};
+use crate::primitives::{Button, Material, baseline_of, on_baseline};
 use crate::{map, theme};
 
 /// One piece standing on the stage.
@@ -60,8 +61,7 @@ pub struct Mark<'a> {
 
 /// What the stage is drawn from.
 pub struct Model<'a> {
-    /// The method's title and its sentence, at the top of every stage.
-    pub title: &'a str,
+    /// The method's sentence.
     pub about: &'a str,
     /// What THIS stage is, and the line under it.
     pub heading: &'a str,
@@ -130,8 +130,8 @@ pub struct Row<'a> {
 /// what it is, how long, and the bases. The sequence is the column that cannot be got anywhere
 /// else, so it gets the room that is left and ends in an ellipsis rather than being cut off
 /// mid-letter — a sequence stopping in the middle of a base reads as a fault in the drawing.
-pub fn rows(ui: &mut Ui, rect: Rect, heading: &str, says: &str, title: &str, list: &[Row<'_>]) -> Option<usize> {
-    table(ui, rect, heading, says, title, list, false).0
+pub fn rows(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>]) -> Option<usize> {
+    table(ui, rect, heading, says, list, false).0
 }
 
 /// THE SAME LIST AS A TABLE YOU CAN TAKE AWAY.
@@ -140,8 +140,8 @@ pub fn rows(ui: &mut Ui, rect: Rect, heading: &str, says: &str, title: &str, lis
 /// at is leaving: four columns, tab-separated, straight into a spreadsheet. The columns are the
 /// ones a person checks a design by — what it is called, the overlap at each end, and the bases
 /// to paste into the supplier's form.
-pub fn order_table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, title: &str, list: &[Row<'_>]) -> Option<String> {
-    table(ui, rect, heading, says, title, list, true).1
+pub fn order_table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>]) -> Option<String> {
+    table(ui, rect, heading, says, list, true).1
 }
 
 /// What `order_table` puts on the clipboard: a header and a row per thing, tabs between.
@@ -153,13 +153,13 @@ pub fn as_tsv(list: &[Row<'_>]) -> String {
     out
 }
 
-fn table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, title: &str, list: &[Row<'_>], copy: bool) -> (Option<usize>, Option<String>) {
+fn table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>], copy: bool) -> (Option<usize>, Option<String>) {
     ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
-    head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), heading, says, title);
+    head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), heading, says);
     let mut took = None;
     if copy && !list.is_empty() {
         let button = Button { small: true, ..Button::label("Copy for a spreadsheet", Material::Ghost) };
-        let at = pos2(rect.right() - PAD - button.width(ui), rect.top() + 36.0);
+        let at = pos2(rect.right() - PAD - button.width(ui), rect.top() + theme::TOKENS.size.stage_says_y);
         if button.show_at(ui, at).on_hover_text("Name, both overlaps and the bases, tab-separated: paste it straight into Excel.").clicked() {
             took = Some(as_tsv(list));
         }
@@ -281,13 +281,13 @@ fn table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, title: &str, list: 
 /// in Bios gets, rather than a bar with a length beside it.
 ///
 /// Gives back the bases when Copy was pressed.
-pub fn letters_of(ui: &mut Ui, rect: Rect, heading: &str, says: &str, title: &str, dna: Option<&Construct>) -> Option<String> {
+pub fn letters_of(ui: &mut Ui, rect: Rect, heading: &str, says: &str, dna: Option<&Construct>) -> Option<String> {
     ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
-    head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), heading, says, title);
+    head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), heading, says);
     let dna = dna.filter(|c| !c.sequence.is_empty())?;
     let mut took = None;
     let button = Button { small: true, ..Button::label("Copy the bases", Material::Ghost) };
-    let at = pos2(rect.right() - PAD - button.width(ui), rect.top() + 36.0);
+    let at = pos2(rect.right() - PAD - button.width(ui), rect.top() + theme::TOKENS.size.stage_says_y);
     if button.show_at(ui, at).on_hover_text("The whole sequence, to paste wherever you need it").clicked() {
         took = Some(dna.sequence.clone());
     }
@@ -300,9 +300,14 @@ pub fn letters_of(ui: &mut Ui, rect: Rect, heading: &str, says: &str, title: &st
 /// WHERE BUILD LANDS: the method in its own words, and the few numbers that say what this
 /// particular build is. Not a form of fields and not an empty canvas — the first thing a person
 /// sees in a place should tell them what they are looking at.
-pub fn method(ui: &mut Ui, rect: Rect, heading: &str, title: &str, about: &str, lines: &[(String, String)]) {
+///
+/// Its head is a stage's like any other: what this one is, and under it `says`, what the build
+/// makes. It does not name the build or its method: the panel beside it does, on the same line,
+/// and the same words side by side read as a mistake rather than as a title. The sentence is said
+/// here and not in the panel too, where it stood beside this one word for word.
+pub fn method(ui: &mut Ui, rect: Rect, says: &str, about: &str, lines: &[(String, String)]) {
     ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
-    head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), heading, title, "Build");
+    head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), "How it works", says);
     let painter = ui.painter().with_clip_rect(rect);
     let mut y = rect.top() + HEAD_H + 24.0;
     let x = rect.left() + PAD;
@@ -344,7 +349,7 @@ pub enum Action {
 }
 
 /// The head, which every stage wears.
-const HEAD_H: f32 = 72.0;
+const HEAD_H: f32 = theme::TOKENS.size.stage_head;
 /// How much taller the head stands when it has a cost to report.
 const HEAD_COSTS: f32 = 22.0;
 /// How tall one piece's own band is: its axis, its features and its numbers.
@@ -364,7 +369,7 @@ const CAPTION_CLEAR: f32 = 6.0;
 pub fn show(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
     ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
     let head_h = if model.costs.is_empty() { HEAD_H } else { HEAD_H + HEAD_COSTS };
-    head_with(ui, Rect::from_min_size(rect.min, vec2(rect.width(), head_h)), model.heading, model.says, model.title, model.costs);
+    head_with(ui, Rect::from_min_size(rect.min, vec2(rect.width(), head_h)), model.heading, model.says, model.costs);
     let floor = Rect::from_min_max(pos2(rect.left(), rect.top() + head_h), rect.max);
     if model.pieces.is_empty() {
         return None;
@@ -758,20 +763,32 @@ fn edge_words(from: i64, to: i64, left: f32, right: f32, wide: impl Fn(&str) -> 
     }
 }
 
-/// The method, and what this stage is: the same head on every one of them.
-fn head_of(ui: &Ui, rect: Rect, heading: &str, says: &str, title: &str) {
-    head_with(ui, rect, heading, says, title, "");
+/// What this stage is, and the line under it: the same head on every one of them.
+fn head_of(ui: &Ui, rect: Rect, heading: &str, says: &str) {
+    head_with(ui, rect, heading, says, "");
 }
 
-fn head_with(ui: &Ui, rect: Rect, heading: &str, says: &str, title: &str, costs: &str) {
+/// The baseline a stage's heading stands on in a head whose top is `top`. The build panel's name
+/// stands on it too, so the two heads read as one line across the window.
+pub fn heading_baseline(painter: &egui::Painter, top: f32) -> f32 {
+    baseline_of(painter, "H", &heading_font(), top + theme::TOKENS.size.stage_heading_y)
+}
+
+fn heading_font() -> egui::FontId {
+    theme::sans(theme::TOKENS.text.large)
+}
+
+fn head_with(ui: &Ui, rect: Rect, heading: &str, says: &str, costs: &str) {
     let painter = ui.painter();
-    let heading_font = theme::sans(theme::TOKENS.text.large);
-    let baseline = baseline_of(painter, heading, &heading_font, rect.top() + 14.0);
-    painter.text(pos2(rect.left() + PAD, rect.top() + 14.0), Align2::LEFT_TOP, heading, heading_font, theme::TOKENS.color.ink);
-    painter.text(pos2(rect.left() + PAD, rect.top() + 36.0), Align2::LEFT_TOP, says, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
-    // The method's own name stands opposite, small: it is true of every stage, so it never
-    // competes with what this one is. On the heading's baseline, so the head reads as one line.
-    on_baseline(painter, rect.right() - PAD, baseline, true, title, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
+    let size = theme::TOKENS.size;
+    painter.text(pos2(rect.left() + PAD, rect.top() + size.stage_heading_y), Align2::LEFT_TOP, heading, heading_font(), theme::TOKENS.color.ink);
+    painter.text(
+        pos2(rect.left() + PAD, rect.top() + size.stage_says_y),
+        Align2::LEFT_TOP,
+        says,
+        theme::sans(theme::TOKENS.text.ui),
+        theme::TOKENS.color.muted,
+    );
     if !costs.is_empty() {
         let galley = painter.layout(
             costs.to_string(),
@@ -782,20 +799,6 @@ fn head_with(ui: &Ui, rect: Rect, heading: &str, says: &str, title: &str, costs:
         painter.galley(pos2(rect.left() + PAD, rect.top() + 52.0), galley, theme::TOKENS.color.danger_text);
     }
     painter.hline(rect.left()..=rect.right(), rect.bottom(), egui::Stroke::new(1.0, theme::TOKENS.color.hairline));
-}
-
-/// Where `text` in `font`, drawn with its top at `top`, has its baseline.
-fn baseline_of(painter: &egui::Painter, text: &str, font: &egui::FontId, top: f32) -> f32 {
-    let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), Color32::PLACEHOLDER);
-    top + galley.rows.first().map_or(0.0, |row| row.pos.y + row.row.glyphs.first().map_or(0.0, |g| g.pos.y))
-}
-
-/// `text` with its baseline on `baseline`, starting at `x`, or ending there when `right`.
-fn on_baseline(painter: &egui::Painter, x: f32, baseline: f32, right: bool, text: &str, font: egui::FontId, color: Color32) {
-    let top = baseline - baseline_of(painter, text, &font, 0.0);
-    let galley = painter.layout_no_wrap(text.to_owned(), font, color);
-    let left = if right { x - galley.size().x } else { x };
-    painter.galley(pos2(left, top), galley, color);
 }
 
 /// How much room one overlap column takes.

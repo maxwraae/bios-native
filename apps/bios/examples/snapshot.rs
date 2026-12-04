@@ -100,6 +100,9 @@ fn picture(screen: Screen, scale: f32) -> Result<(u32, u32, Vec<u8>), String> {
             .with_accessibility_check(false)
             .wgpu()
             .build_ui_state(|ui, screen: &mut Screen| screen.draw(ui), screen);
+        if let Some(at) = harness.state().pointer {
+            harness.hover_at(at);
+        }
         for _ in 0..SETTLE_STEPS {
             harness.step();
         }

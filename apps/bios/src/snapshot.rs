@@ -19,6 +19,8 @@ pub struct Screen {
     pub name: &'static str,
     /// What the screen shows, in a line.
     pub about: &'static str,
+    /// Where the pointer rests, in points, for a screen that shows a hover.
+    pub pointer: Option<egui::Pos2>,
     pub(crate) app: App,
 }
 
@@ -77,6 +79,25 @@ const SETUPS: &[Setup] = &[
         about: "Verify's list with verifications in it: a long-named one with two maps and two alignments, its board open, and an empty one.",
         set: verifications_listed,
     },
+    // These three find the folders the sidebar screen made.
+    Setup {
+        name: "sidebar-shut",
+        about: "Edit's sidebar with two of its folders shut, each saying how many plasmids it holds.",
+        set: |app, _| app.nav.arrive(vec!["AAV GFP constructs for the second round of cloning".into(), "Backbones".into()]),
+    },
+    Setup { name: "deleted", about: "Recently deleted chosen in Edit's sidebar, with nothing deleted yet.", set: |app, _| app.nav.toggle_deleted() },
+    Setup {
+        name: "sidebar-away",
+        about: "Edit with the sidebar put away: the places beside the toggle in the head band.",
+        set: |app, _| app.command(menus::TOGGLE_PANEL),
+    },
+    Setup {
+        name: "search",
+        about: "The sidebar's Search: the palette in its Search mode, \"lac\" typed, plasmids then features found.",
+        set: |app, _| search_for(app, "lac"),
+    },
+    Setup { name: "hover", about: "Edit's sidebar with the pointer resting on a plasmid's row.", set: |_, _| {} },
+    Setup { name: "new-menu", about: "The sidebar's New pressed: its menu of a plasmid, a folder or files.", set: |app, _| new_menu(app) },
 ];
 
 /// The folder the sample project is made in, inside `dir`.
@@ -108,7 +129,7 @@ pub fn screens(dir: &Path, samples: &[PathBuf]) -> Result<Vec<Screen>, String> {
             app.open_construct(&id);
             (setup.set)(&mut app, samples);
             checked(&app, setup.name)?;
-            Ok(Screen { name: setup.name, about: setup.about, app })
+            Ok(Screen { name: setup.name, about: setup.about, pointer: pointer(setup.name), app })
         })
         .collect()
 }
@@ -249,4 +270,29 @@ pub fn write_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().map_err(|e| e.to_string())?;
     writer.write_image_data(rgba).map_err(|e| e.to_string())
+}
+
+/// The sidebar's Search pressed and `query` typed, as the Search row and a person typing would.
+fn search_for(app: &mut App, query: &str) {
+    app.palette_searched = "\u{0}".into();
+    let mut palette = bios_ui::quick_open::QuickOpen::asking(bios_ui::quick_open::Purpose::Search);
+    palette.query = query.into();
+    app.quick_open = Some(palette);
+}
+
+/// The sidebar's New pressed: its menu hangs under the New row, the first action under the
+/// project's name.
+fn new_menu(app: &mut App) {
+    let top = bios_ui::theme::TOKENS.size.head_h + 2.0 * bios_ui::theme::TOKENS.space.xs + bios_ui::sidebar::NAME_H;
+    let left = bios_ui::theme::TOKENS.space.xs;
+    let row = egui::Rect::from_min_size(
+        egui::pos2(left, top),
+        egui::vec2(bios_ui::theme::TOKENS.sidebar.width - 2.0 * left, bios_ui::theme::TOKENS.sidebar.row),
+    );
+    app.nav.open_new_menu(row);
+}
+
+/// Where the pointer rests on a screen that shows a hover: on `hover`, over pMINI's row.
+fn pointer(name: &str) -> Option<egui::Pos2> {
+    (name == "hover").then(|| egui::pos2(120.0, 271.0))
 }

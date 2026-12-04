@@ -11,10 +11,10 @@ use bios_core::verify::runs::Tone;
 use egui::{Align2, CursorIcon, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use crate::primitives::text_width;
-use crate::session_nav::clip;
+use crate::session_nav::{chevron_after, clip, hint};
 use crate::theme;
 use crate::theme::Weight;
-use crate::{icon, kind_icons, lucide, verify_kit};
+use crate::{kind_icons, verify_kit};
 
 /// One alignment under its map.
 #[derive(Clone, Debug, PartialEq)]
@@ -89,15 +89,8 @@ impl VerifyNav {
             egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("verify-nav").show(ui, |ui| {
                 ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
                 if folders.is_empty() {
-                    let text = "No plates yet. Press + and drop the reads that came back.";
-                    // Lined up with the glyphs of the rows above it, as Build's is.
-                    let inset = theme::TOKENS.space.xs + theme::TOKENS.sidebar.glyph_x;
-                    let pad = theme::TOKENS.space.md;
-                    let g = ui.fonts_mut(|f| {
-                        f.layout(text.to_string(), theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted, body.width() - 2.0 * inset)
-                    });
-                    let (r, _) = ui.allocate_exact_size(vec2(body.width(), g.size().y + 2.0 * pad), Sense::hover());
-                    ui.painter().galley(pos2(r.left() + inset, r.top() + pad), g, theme::TOKENS.color.muted);
+                    // Named after the button above it, as Build's is: a run is what Verify makes.
+                    hint(ui, "No runs yet. Press Verify a new run to start one.");
                 }
                 for f in folders {
                     self.folder(ui, f, open, &mut out);
@@ -115,28 +108,27 @@ impl VerifyNav {
         let hovered = resp.hovered();
         crate::primitives::row_ground(&painter, row, hovered, lit);
         // The sidebar's one row (DESIGN.md): the glyph and the name in the columns every other row
-        // keeps, the chevron at the right end as on Edit's folders and Build's builds, and only
-        // when there is something under it to show.
+        // keeps, the chevron right after the name as on Edit's folders and Build's builds, and
+        // only when there is something under it to show.
         let side = theme::TOKENS.sidebar;
         let has_maps = !f.maps.is_empty();
-        let chevron_at = pos2(row.right() - side.glyph_x - side.chevron / 2.0, row.center().y);
-        let chevron = Rect::from_center_size(chevron_at, vec2(side.icon + theme::TOKENS.space.xs, side.icon + theme::TOKENS.space.xs));
-        if has_maps {
-            let ink = if hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
-            icon::paint(&painter, chevron_at, side.chevron, if is_open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT }, ink);
-        }
         verify_kit::verification_mark(&painter, pos2(row.left() + GLYPH_AT, row.center().y), side.icon);
         let name = f.folder.rsplit('/').next().unwrap_or(&f.folder);
         let left = row.left() + side.words_x;
-        let right = if has_maps { chevron.left() } else { row.right() - side.glyph_x };
+        let right = row.right() - side.glyph_x - if has_maps { theme::TOKENS.space.xs + side.chevron } else { 0.0 };
         let font = theme::sans_weight(side.text, if lit { Weight::Book } else { Weight::Regular });
         let shown = clip(ui, name, &font, (right - left).max(0.0));
+        let name_w = text_width(ui, &shown, font.clone());
         painter.text(pos2(left, row.center().y), Align2::LEFT_CENTER, shown, font, theme::TOKENS.color.ink);
+        let chevron = has_maps.then(|| {
+            let ink = if hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+            chevron_after(&painter, left + name_w, row.center().y, is_open, ink)
+        });
         if hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         if resp.clicked() {
-            let on_chevron = has_maps && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| chevron.contains(p));
+            let on_chevron = chevron.is_some_and(|c| ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| c.contains(p)));
             if on_chevron || lit {
                 if is_open {
                     self.shut.insert(f.folder.clone());
@@ -185,24 +177,23 @@ impl VerifyNav {
             (false, _) => kind_icons::paint(&painter, mark, side.icon, kind_icons::LINEAR, mark_ink),
         }
         let has_runs = !m.runs.is_empty();
-        let toggle_at = pos2(row.right() - side.glyph_x - side.chevron / 2.0, row.center().y);
-        let toggle = Rect::from_center_size(toggle_at, vec2(side.icon + theme::TOKENS.space.xs, side.icon + theme::TOKENS.space.xs));
         let x = left + side.words_x;
-        let right = if has_runs { toggle.left() } else { row.right() - side.glyph_x };
+        let right = row.right() - side.glyph_x - if has_runs { theme::TOKENS.space.xs + side.chevron } else { 0.0 };
         let font = theme::sans_weight(side.text, if lit { Weight::Book } else { Weight::Regular });
         let name = crate::session_nav::fit_name(ui, &m.name, &font, (right - x).max(0.0));
+        let name_w = text_width(ui, &name, font.clone());
         painter.text(pos2(x, row.center().y), Align2::LEFT_CENTER, name, font, theme::TOKENS.color.ink);
-        if has_runs {
+        let toggle = has_runs.then(|| {
             let ink = if hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
-            icon::paint(&painter, toggle_at, side.chevron, if kids_open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT }, ink);
-        }
+            chevron_after(&painter, x + name_w, row.center().y, kids_open, ink)
+        });
         if hovered {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         let resp = resp.on_hover_text(&m.name);
         if resp.clicked() {
-            let on_toggle = ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| toggle.contains(p));
-            if on_toggle && !m.runs.is_empty() {
+            let on_toggle = toggle.is_some_and(|t| ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| t.contains(p)));
+            if on_toggle {
                 if kids_open {
                     self.shut.insert(key.clone());
                 } else {

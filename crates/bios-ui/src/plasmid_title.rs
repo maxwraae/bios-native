@@ -4,7 +4,7 @@
 //! and its parts).
 //!
 //! The name is the display face at 15/1.15, wrapping anywhere for up to two lines and showing the
-//! rest under the pointer; the length is the mono face at 10; the description is one muted line
+//! rest under the pointer; the length is the mono face at 11 (`small`); the description is one muted line
 //! that unrolls under the pointer or on a click, which keeps it open.
 
 use bios_core::Construct;
@@ -154,10 +154,10 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
     if !construct.is_empty() {
         let shape = if construct.circular { "circular" } else { "linear" };
         let line = format!("{} bp · {shape}", grouped(construct.len()));
-        // `margin-top: 1px`, at the mono face's own line.
-        let galley = painter.layout_no_wrap(line, theme::mono(theme::TOKENS.text.tiny), theme::TOKENS.color.muted);
-        painter.galley(pos2(left, y + 1.0), galley.clone(), theme::TOKENS.color.muted);
-        y += 1.0 + galley.size().y;
+        // At `small`, the interface's smallest size, as every other number in it is set.
+        let galley = painter.layout_no_wrap(line, theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.muted);
+        painter.galley(pos2(left, y + theme::TOKENS.space.xxs), galley.clone(), theme::TOKENS.color.muted);
+        y += theme::TOKENS.space.xxs + galley.size().y;
     }
 
     let description = own_description(construct);
@@ -165,7 +165,7 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
         return;
     }
     let desc_w = DESC_W.min(width);
-    let at = pos2(left, y + 3.0);
+    let at = pos2(left, y + theme::TOKENS.space.xxs);
     let shut = wrapped(ui, &description, desc_face(), desc_w, 1);
     let shut_rect = Rect::from_min_size(at, shut.size());
     let response = ui.interact(shut_rect, ui.scope_id().with("plasmid-title-desc"), Sense::click());

@@ -21,7 +21,27 @@ fn screens() -> (tempfile::TempDir, Vec<Screen>) {
 fn every_screen_is_in_the_state_it_says_it_shows() {
     let (_dir, screens) = screens();
     let names: Vec<&str> = screens.iter().map(|s| s.name).collect();
-    assert_eq!(names, ["projects", "edit", "edit-feature", "changes", "build", "verify", "settings", "sidebar", "builds", "verifications"]);
+    assert_eq!(
+        names,
+        [
+            "projects",
+            "edit",
+            "edit-feature",
+            "changes",
+            "build",
+            "verify",
+            "settings",
+            "sidebar",
+            "builds",
+            "verifications",
+            "sidebar-shut",
+            "deleted",
+            "sidebar-away",
+            "search",
+            "hover",
+            "new-menu"
+        ]
+    );
     for screen in &screens {
         let app = &screen.app;
         let open = app.opened.as_ref().map(|o| o.construct.name.as_str());
@@ -42,6 +62,17 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
                 assert!(app.place == Place::Build && app.build.job_open().is_some() && app.listing.len() > 1, "a build open with lines in its table")
             }
             "verifications" => assert_eq!(app.place, Place::Verify),
+            "sidebar-shut" => {
+                assert!(
+                    app.place == Place::Edit && app.listing.iter().any(|l| l.path.starts_with("AAV GFP constructs for the second round of cloning")),
+                    "Edit, with folders to shut"
+                )
+            }
+            "deleted" => assert!(app.place == Place::Edit && app.nav.showing_deleted()),
+            "sidebar-away" => assert!(app.place == Place::Edit && app.panel_hidden),
+            "search" => assert!(app.quick_open.as_ref().is_some_and(|p| p.query == "lac")),
+            "new-menu" => assert_eq!(app.place, Place::Edit),
+            "hover" => assert!(app.place == Place::Edit && screen.pointer.is_some()),
             other => panic!("{other} is not checked here"),
         }
     }

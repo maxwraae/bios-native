@@ -13,11 +13,11 @@
 //! point of the panel standing where it does: checking one costs you nothing, because the page you
 //! were reading does not move.
 
-use egui::{Align2, Rect, Sense, Ui, pos2, vec2};
+use egui::{Align2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::primitives::{Button, Material, Tone};
-use crate::side_panel;
+use crate::primitives::{Button, Material, Tone, on_baseline};
 use crate::theme::{self, Weight};
+use crate::{build_stage, side_panel};
 
 /// A parent or an insert, as a row.
 pub struct Named {
@@ -193,9 +193,9 @@ pub struct Trouble {
 pub struct Model<'a> {
     /// The folder, as `list_jobs` names it; "." is the project's own root.
     pub job: &'a str,
-    /// The method's own title, from its `about()`, and the sentence under it.
+    /// The method's own title, from its `about()`. Its sentence is on the stage beside the panel,
+    /// where the build lands, and is not said here as well.
     pub title: &'a str,
-    pub about: &'a str,
     /// Where the method came from, as `read_job` says it ("the table's method column").
     pub method_from: &'a str,
     pub parents: &'a [Named],
@@ -283,8 +283,9 @@ pub enum Action {
     OpenAt(String),
 }
 
-/// The head: the job's name and how far it has got.
-const HEAD_H: f32 = 58.0;
+/// The head: the job's name and how far it has got. As tall as the stage's beside it, so the two
+/// stand as one row with one hairline under both.
+const HEAD_H: f32 = theme::TOKENS.size.stage_head;
 /// The foot the button stands in.
 const FOOT_H: f32 = 56.0;
 /// The air down each side of the page's own text.
@@ -312,6 +313,9 @@ pub fn show(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
             })
         })
         .inner;
+    // The head's foot is a hairline, the stage's own carried on across the panel: the body goes
+    // up under it rather than crowding the method's name, and the two heads read as one row.
+    ui.painter().hline(body.left()..=body.right(), body.top(), Stroke::new(1.0, theme::TOKENS.color.hairline));
     action = action.or(scrolled.inner);
 
     foot(ui, Rect::from_min_max(pos2(rect.left(), rect.bottom() - FOOT_H), rect.max), model).or(action)
@@ -320,14 +324,19 @@ pub fn show(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
 fn head(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
     let painter = ui.painter().with_clip_rect(rect);
     let name = if model.job == "." { "This project" } else { model.job };
-    painter.text(
-        pos2(rect.left() + PAD, rect.top() + 16.0),
-        Align2::LEFT_TOP,
+    // On the baseline the stage's heading stands on beside it, so the window's heads are one line.
+    let baseline = build_stage::heading_baseline(&painter, rect.top());
+    on_baseline(
+        &painter,
+        rect.left() + PAD,
+        baseline,
+        false,
         name,
         theme::sans_weight(theme::TOKENS.text.lead, Weight::Semibold),
         theme::TOKENS.color.ink,
     );
-    // How far it has got, clear of the ? in the same corner (32 wide with 16 of air outside it).
+    // How far it has got, clear of the ? in the same corner (32 wide with 16 of air outside it),
+    // on the name's baseline: smaller words beside larger ones share their baseline, not their top.
     let (state, ink) = match model.state {
         // Nothing worked out in this window, but the job has been ordered before: saying
         // PROPOSED to someone coming back to it cold would be the page's one outright lie.
@@ -339,35 +348,24 @@ fn head(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
         State::Freezing => ("WRITING", theme::TOKENS.color.muted),
         State::Built => ("BUILT", theme::TOKENS.color.place_build),
     };
-    painter.text(pos2(rect.right() - HELP_W, rect.top() + 18.0), Align2::RIGHT_TOP, state, theme::mono(theme::TOKENS.text.tiny), ink);
+    on_baseline(&painter, rect.right() - HELP_W, baseline, true, state, theme::mono(theme::TOKENS.text.tiny), ink);
+    // The method under the name, as the line under the stage's heading beside it: the same words
+    // in the same place, so the two heads are one row down to their second line.
     let title = if model.title.is_empty() { "No method" } else { model.title };
     painter.text(
-        pos2(rect.left() + PAD, rect.top() + 36.0),
+        pos2(rect.left() + PAD, rect.top() + theme::TOKENS.size.stage_says_y),
         Align2::LEFT_TOP,
         title,
-        theme::sans(theme::TOKENS.text.item),
+        theme::sans(theme::TOKENS.text.ui),
         theme::TOKENS.color.muted,
     );
     None
 }
 
 fn sections(ui: &mut Ui, model: &Model<'_>) -> Option<Action> {
-    let mut action = None;
-    // The method's own sentence, in its own words rather than a form of fields. It stays under
-    // the job's name whatever else the page has grown.
-    if !model.about.is_empty() {
-        let width = ui.available_width();
-        let galley = ui.painter().layout(
-            model.about.to_string(),
-            theme::sans(theme::TOKENS.text.ui),
-            theme::TOKENS.color.muted,
-            (width - 2.0 * PAD).max(40.0),
-        );
-        let (at, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 14.0), Sense::hover());
-        ui.painter().galley(pos2(at.left() + PAD, at.top() + 4.0), galley, theme::TOKENS.color.muted);
-        side_panel::rule(ui);
-    }
-    action = action.or(opens(ui, model));
+    // The head's hairline stands over the first section where a rule would.
+    side_panel::rule_room(ui);
+    let mut action = opens(ui, model);
     action = action.or(ordered(ui, model));
     // WHAT RUN FOUND COMES NEXT. The children that need a person are the whole point of having
     // run it; the rest of the job is a count, and the count is at the foot.
@@ -992,7 +990,6 @@ mod tests {
         let model = Model {
             job: "tail panel",
             title: "Gibson assembly",
-            about: "One reaction, one temperature.",
             method_from: "the table's method column",
             parents: &parents,
             inserts: &inserts,
@@ -1096,7 +1093,6 @@ mod tests {
         let model = Model {
             job: "panel",
             title: "Gibson assembly",
-            about: "One reaction, one temperature.",
             method_from: "the table's method column",
             parents: &parents,
             inserts: &[],
@@ -1186,7 +1182,6 @@ mod tests {
         let model = Model {
             job: "panel",
             title: "Gibson assembly",
-            about: "One reaction, one temperature.",
             method_from: "the table's method column",
             parents: &[],
             inserts: &[],
@@ -1260,7 +1255,6 @@ mod tests {
         let model = Model {
             job: "octet",
             title: "Gibson assembly",
-            about: "One reaction, one temperature.",
             method_from: "the table's method column",
             parents: &[],
             inserts: &[],

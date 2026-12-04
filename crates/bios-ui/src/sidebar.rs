@@ -116,8 +116,8 @@ const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 100.0 } else { 16.0 };
 /// The places' own line, under the first row, for a sidebar dragged too narrow to hold them
 /// beside the toggle.
 const PLACES_H: f32 = 40.0;
-/// The project's name line.
-const NAME_H: f32 = 36.0;
+/// The project's name line; the projects page's wordmark stands on the same one.
+pub const NAME_H: f32 = 36.0;
 /// A row's slot, the row and its 1px margin above and below, as a plasmid row.
 const ROW: f32 = theme::TOKENS.sidebar.row;
 /// How far right the toggle reaches, from the window's left edge, so what follows it in the head
@@ -298,8 +298,9 @@ pub fn places(ui: &mut egui::Ui, left: f32, top: f32, nav_right: Option<f32>, cu
     let at = pos2(left + PLACES_X, top + (theme::TOKENS.size.head_h - SMALL_GROUP_H) / 2.0);
     // The ground behind it, so nothing drawn in the band earlier — the sidebar's divider when the
     // group reaches past a narrow sidebar — runs through the pill: the rail's ground as far as the
-    // sidebar goes, the work column's beyond it.
-    let behind = Rect::from_min_max(pos2(at.x - PLACES_GAP, top), pos2(at.x + width + PLACES_GAP, top + theme::TOKENS.size.head_h));
+    // sidebar goes, the work column's beyond it. It stops short of the band's last point, so the
+    // tab strip's foot rule runs on under the group when the sidebar is away.
+    let behind = Rect::from_min_max(pos2(at.x - PLACES_GAP, top), pos2(at.x + width + PLACES_GAP, top + theme::TOKENS.size.head_h - 1.0));
     let edge = nav_right.unwrap_or(behind.left()).clamp(behind.left(), behind.right());
     let painter = ui.painter();
     painter.rect_filled(Rect::from_min_max(behind.min, pos2(edge, behind.bottom())), 0.0, theme::TOKENS.color.rail_ground);
@@ -437,6 +438,17 @@ mod tests {
         let under = |which: f32| pos2(8.0 + 3.0 + which * 26.0 + 12.0, 38.0 + 20.0);
         assert_eq!(click_in(narrow, under(1.0)).0, [Pressed::Go(Place::Build)]);
         assert!(click_in(narrow, pos2(150.0, FIRST_ACT_Y + 40.0)).0.iter().any(|p| matches!(p, Pressed::Act(0, _))));
+
+        // The narrowest the sidebar can be dragged still holds them in the first row, as the
+        // design draws them (Max, 2026-12-03: a sidebar of 200 put them on a line of their own).
+        let min = crate::theme::TOKENS.sidebar.min_width;
+        let left = min - 8.0 - width;
+        assert!(
+            left >= super::TOGGLE_END + 8.0,
+            "the places fit beside the toggle at min_width {min}: they need {}",
+            super::TOGGLE_END + 16.0 + width
+        );
+        assert_eq!(click_in(min, pos2(left + 3.0 + 26.0 + 12.0, 19.0)).0, [Pressed::Go(Place::Build)]);
     }
 
     /// Presses at `at` over a few frames of the places in a head band 600 wide, and says where it

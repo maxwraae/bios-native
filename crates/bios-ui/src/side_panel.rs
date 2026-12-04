@@ -226,7 +226,13 @@ pub fn empty(ui: &mut Ui, text: &str) {
 
 /// The hairline under a section (`.prop-section { border-bottom }`).
 pub fn rule(ui: &mut Ui) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 1.0), Sense::hover());
+    let rect = rule_room(ui);
     ui.painter().hline(rect.left()..=rect.right(), rect.center().y, Stroke::new(1.0, theme::TOKENS.color.hairline));
+}
+
+/// The room a [`rule`] takes, with no line in it: for the first section under a hairline that
+/// something else draws, so it stands as far under that as every other section under its rule.
+pub fn rule_room(ui: &mut Ui) -> Rect {
+    let width = ui.available_width();
+    ui.allocate_exact_size(vec2(width, 1.0), Sense::hover()).0
 }

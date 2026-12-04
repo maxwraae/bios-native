@@ -17,7 +17,7 @@ use std::collections::BTreeSet;
 use egui::{Align2, CursorIcon, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
 
 use crate::primitives::text_width;
-use crate::session_nav::clip;
+use crate::session_nav::{chevron_after, clip, hint};
 use crate::theme::Weight;
 use crate::{icon, lucide, theme};
 
@@ -94,15 +94,7 @@ impl BuildNav {
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             if builds.is_empty() {
                 // Named after the button above it, which is not a + and never was.
-                let text = "No builds yet. Press New build to start one.";
-                // Lined up with the glyphs of the rows above it.
-                let inset = theme::TOKENS.space.xs + theme::TOKENS.sidebar.glyph_x;
-                let pad = theme::TOKENS.space.md;
-                let g = ui.fonts_mut(|f| {
-                    f.layout(text.to_string(), theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted, rect.width() - 2.0 * inset)
-                });
-                let (r, _) = ui.allocate_exact_size(vec2(rect.width(), g.size().y + 2.0 * pad), Sense::hover());
-                ui.painter().galley(pos2(r.left() + inset, r.top() + pad), g, theme::TOKENS.color.muted);
+                hint(ui, "No builds yet. Press New build to start one.");
                 return;
             }
             egui::ScrollArea::vertical().auto_shrink([false, false]).id_salt("build-nav").show_rows(ui, ROW, rows.len(), |ui, range| {
@@ -145,31 +137,30 @@ impl BuildNav {
         let painter = ui.painter().clone();
         let hovered = resp.hovered();
         crate::primitives::row_ground(&painter, row, hovered, lit);
-        // The chevron sits at the row's right end, as a folder's does in Edit, so the glyph and the
-        // name stay in the column every other row of the sidebar keeps. A build that makes nothing
-        // yet has nothing to open, so it has no chevron to press.
+        // The chevron sits right after the name, as a folder's does in Edit, and the glyph and the
+        // name in the columns every other row of the sidebar keeps. A build that makes nothing yet
+        // has nothing to open, so it has no chevron to press.
         let side = theme::TOKENS.sidebar;
-        let chevron_at = pos2(row.right() - side.glyph_x - side.chevron / 2.0, row.center().y);
-        let chevron = Rect::from_center_size(chevron_at, vec2(side.icon + theme::TOKENS.space.xs, side.icon + theme::TOKENS.space.xs));
         let has_children = !build.children.is_empty();
-        if has_children {
-            let ink = if hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
-            icon::paint(&painter, chevron_at, side.chevron, if is_open { lucide::CHEVRON_DOWN } else { lucide::CHEVRON_RIGHT }, ink);
-        }
         // A job is a table of combinations and its mark says so; the console's own folder keeps
         // BUILD's blocks. Both in Build's colour, as the sections had them.
         let mark = if build.job { lucide::ROWS_2 } else { lucide::BLOCKS };
         icon::paint(&painter, pos2(row.left() + GLYPH_AT, row.center().y), side.icon, mark, theme::TOKENS.color.place_build);
         let left = row.left() + side.words_x;
-        let right = if has_children { chevron.left() } else { row.right() - side.glyph_x };
+        let right = row.right() - side.glyph_x - if has_children { theme::TOKENS.space.xs + side.chevron } else { 0.0 };
         let font = theme::sans_weight(side.text, if lit { Weight::Book } else { Weight::Regular });
         let shown = clip(ui, &build.name, &font, (right - left).max(0.0));
+        let name_w = text_width(ui, &shown, font.clone());
         painter.text(pos2(left, row.center().y), Align2::LEFT_CENTER, shown, font, theme::TOKENS.color.ink);
+        let chevron = has_children.then(|| {
+            let ink = if hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+            chevron_after(&painter, left + name_w, row.center().y, is_open, ink)
+        });
         if resp.hovered() {
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         if resp.on_hover_text(&build.folder).clicked() {
-            let on_chevron = has_children && ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| chevron.contains(p));
+            let on_chevron = chevron.is_some_and(|c| ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| c.contains(p)));
             // Pressing the one you are already in only opens and shuts it, as Verify's does.
             if on_chevron || lit {
                 if is_open {
@@ -267,4 +258,59 @@ fn row_rect(ui: &mut Ui, what: &str) -> (Rect, egui::Response) {
     let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
     let resp = ui.interact(row, ui.scope_id().with((what, slot.top() as i32)), Sense::click());
     (row, resp)
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Event, PointerButton, Pos2};
+
+    use super::*;
+
+    const WIDTH: f32 = 232.0;
+
+    fn builds() -> Vec<NavBuild> {
+        let child = NavChild { name: "GFP-into-pUC19".into(), bp: None, ok: None, made: false };
+        vec![NavBuild { folder: "builds/pUC19".into(), name: "pUC19".into(), job: true, children: vec![child] }]
+    }
+
+    /// Presses at `at` over a few frames of a 232-wide list of `builds`, and says what was chosen.
+    fn press(nav: &mut BuildNav, at: Pos2) -> Vec<NavChosen> {
+        let ctx = egui::Context::default();
+        let rect = Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, 600.0));
+        let listed = builds();
+        let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let mut out = Vec::new();
+        for events in [vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            let input = egui::RawInput { events, screen_rect: Some(rect), ..egui::RawInput::default() };
+            ctx.run_ui(input, |ui| out.extend(nav.show(ui, rect, &listed, &NavOpen::Nothing))).drop_without_applying_deltas();
+        }
+        out
+    }
+
+    /// Where the first row's name ends, in the fonts the test draws with.
+    fn name_end() -> f32 {
+        let ctx = egui::Context::default();
+        let mut end = 0.0;
+        ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = theme::sans_weight(theme::TOKENS.sidebar.text, Weight::Regular);
+            end = theme::TOKENS.space.xs + theme::TOKENS.sidebar.words_x + text_width(ui, "pUC19", font);
+        })
+        .drop_without_applying_deltas();
+        end
+    }
+
+    /// A BUILD OPENS AND SHUTS AS EDIT'S FOLDERS DO (Max, 2026-12-03: folders showed two ways): its
+    /// chevron is right after its name, and the row's right end, where it used to be, is the row.
+    #[test]
+    fn a_build_s_chevron_is_right_after_its_name() {
+        let y = ROW / 2.0;
+        let chevron = pos2(name_end() + theme::TOKENS.space.xs + theme::TOKENS.sidebar.chevron / 2.0, y);
+        let mut nav = BuildNav::default();
+        assert!(press(&mut nav, chevron).is_empty(), "pressing the chevron only shuts the build");
+        assert!(nav.shut.contains("builds/pUC19"));
+        let mut nav = BuildNav::default();
+        let end = pos2(WIDTH - theme::TOKENS.sidebar.glyph_x - theme::TOKENS.sidebar.chevron / 2.0, y);
+        assert_eq!(press(&mut nav, end), [NavChosen::Build("builds/pUC19".into())]);
+        assert!(nav.shut.is_empty());
+    }
 }

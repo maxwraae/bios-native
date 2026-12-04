@@ -2452,9 +2452,10 @@ impl App {
         // insert, a child — each of which opens beside it. The cost, which he took knowingly, is
         // that the plasmid shifts across when you come here from Edit.
         let (panel, work) = app_layout::sides(column, self.build.divider);
-        // No tab strip stands over the panel, so the head band above it is painted here — the
-        // strip's own ground, so the band reads as one band across the window.
-        ui.painter().rect_filled(panel, 0.0, theme::TOKENS.color.canvas);
+        let top = self.build_top(rect);
+        // The band's own ground over both sides, the tab strip's elsewhere: what shows of it while
+        // the sidebar is away and both stand under it reads as one band across the window.
+        ui.painter().rect_filled(column, 0.0, theme::TOKENS.color.canvas);
         // The tabs belong over the plasmid they open, so the strip starts where the panel ends. The
         // air above the panel is the head band: the traffic lights sit there when the sidebar is
         // away, which is why the editor's own lead is not wanted on this side.
@@ -2466,11 +2467,11 @@ impl App {
         if self.build.editor_on {
             self.editors(ui, rect.intersect(work), tabs.map(|t| t.intersect(work)), 0.0);
         } else {
-            // The stage has no tab strip, so the band the tabs would stand in is the stage's own
-            // ground and is painted with it: one surface, not a surface under a bare strip.
-            self.build_stage(ui, work);
+            // The stage has no tab strip, and starts where the panel does, so its head and the
+            // panel's are one row.
+            self.build_stage(ui, Rect::from_min_max(pos2(work.left(), top), work.max));
         }
-        self.build_panel(ui, rect.intersect(panel));
+        self.build_panel(ui, Rect::from_min_max(pos2(panel.left(), top), panel.max));
         if let Some((frac, _)) = app_layout::split_divider(ui, column, work) {
             self.build.divider = frac;
         }
@@ -2484,11 +2485,10 @@ impl App {
         let Some(session) = &self.session else {
             return;
         };
-        let (title, about) = self.build.method_says(session);
+        let about = self.build.method_about(session);
         match self.build.stage.clone() {
             build::Stage::Method => {
-                let heading = self.build.job_open().unwrap_or("Build").to_string();
-                bios_ui::build_stage::method(ui, rect, &heading, &title, &about, &self.build.method_lines());
+                bios_ui::build_stage::method(ui, rect, &self.build.method_makes(), &about, &self.build.method_lines());
             }
             build::Stage::Parent { name, step } => {
                 // AN EMPTY NAME MEANS "THE ONE THIS BUILD OPENS", worked out here and not when
@@ -2532,7 +2532,6 @@ impl App {
                     None => format!("\"{name}\" could not be read."),
                 };
                 let model = bios_ui::build_stage::Model {
-                    title: &title,
                     about: &about,
                     heading: "How it opens",
                     says: &says,
@@ -2597,7 +2596,6 @@ impl App {
                     .collect();
                 let says = made.as_ref().map(|a| a.says.clone()).unwrap_or_else(|| format!("\"{child}\" could not be worked out."));
                 let model = bios_ui::build_stage::Model {
-                    title: &title,
                     about: &about,
                     heading: "What goes in the tube",
                     says: &says,
@@ -2638,7 +2636,7 @@ impl App {
                     None => format!("\"{name}\" could not be read."),
                 };
                 let dna = bases.map(|bases| bios_core::Construct { name: name.clone(), sequence: bases, circular: false, ..Default::default() });
-                if let Some(copy) = bios_ui::build_stage::letters_of(ui, rect, &name, &says, &title, dna.as_ref()) {
+                if let Some(copy) = bios_ui::build_stage::letters_of(ui, rect, &name, &says, dna.as_ref()) {
                     self.to_clipboard = Some(copy);
                 }
             }
@@ -2664,7 +2662,7 @@ impl App {
                     n => format!("{} on disk · press one to see what it was made of", many(n, "plasmid")),
                 };
                 // THE WALK BACK: from a plasmid that exists to the assembly that made it.
-                let pressed = bios_ui::build_stage::rows(ui, rect, "What was built", &says, &title, &rows);
+                let pressed = bios_ui::build_stage::rows(ui, rect, "What was built", &says, &rows);
                 if let Some(child) = pressed.and_then(|i| list.get(i)).map(|r| r.name.clone()) {
                     self.build.restart_motion();
                     self.build.stage = build::Stage::Assembly { child };
@@ -2690,7 +2688,7 @@ impl App {
                 let bp: i64 = list.iter().map(|r| r.bp).sum();
                 let says = format!("{} to buy · {bp} bp in all", many(rows.len(), "thing"));
                 // An order list is read here and bought somewhere else, so it has to leave well.
-                if let Some(tsv) = bios_ui::build_stage::order_table(ui, rect, "What to order", &says, &title, &rows) {
+                if let Some(tsv) = bios_ui::build_stage::order_table(ui, rect, "What to order", &says, &rows) {
                     self.to_clipboard = Some(tsv);
                 }
             }
@@ -2703,7 +2701,23 @@ impl App {
         if self.place != Place::Build || self.build.job_open().is_none() {
             return None;
         }
-        Some(rect.intersect(app_layout::sides(rect, self.build.divider).0))
+        let panel = app_layout::sides(rect, self.build.divider).0;
+        Some(Rect::from_min_max(pos2(panel.left(), self.build_top(rect)), panel.max))
+    }
+
+    /// How high Build's panel and stage reach over the work cell `rect`, which Build always keeps
+    /// under the head band (see `window_ui`).
+    ///
+    /// UP THROUGH THE BAND while the sidebar is shown: nothing else stands in it over the work
+    /// column then — the traffic lights, the toggle and the places are all in the sidebar's head —
+    /// so the panel's head and the stage's are the band, one row across the window, as a Mac
+    /// window's columns carry their titles in the toolbar. An empty strip over both, the panel's a
+    /// shade apart from it, read as a gap between the window's top and its content.
+    ///
+    /// UNDER IT while the sidebar is away, when the traffic lights, the toggle and the places stand
+    /// at the band's left end, over the panel's name.
+    fn build_top(&self, rect: Rect) -> f32 {
+        if self.panel_hidden { rect.top() } else { rect.top() - theme::TOKENS.size.head_h }
     }
 
     /// The build itself: the map that answers "where do we cut", the console that asks "what goes

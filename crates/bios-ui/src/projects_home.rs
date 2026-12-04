@@ -108,8 +108,6 @@ pub struct ProjectsHome {
 }
 
 const HEAD_H: f32 = 59.0;
-/// `.rail-head`.
-const RAIL_HEAD: f32 = 44.0;
 
 fn r(v: f32) -> CornerRadius {
     CornerRadius::same(v.round().clamp(0.0, 255.0) as u8)
@@ -119,17 +117,20 @@ fn r(v: f32) -> CornerRadius {
 pub fn rail(ui: &mut egui::Ui, rect: Rect, filter: Filter, counts: (usize, usize)) -> Option<Filter> {
     let painter = ui.painter().with_clip_rect(rect);
     painter.rect_filled(rect, 0.0, theme::TOKENS.color.rail_ground);
+    // The wordmark on the project's name line, and the rows where a project's actions start, so
+    // the column holds still between this page and a project.
+    let side = theme::TOKENS.sidebar;
+    let space = theme::TOKENS.space;
     painter.text(
-        pos2(rect.left() + 14.0, rect.top() + 12.0 + 14.0),
+        pos2(rect.left() + space.xs + side.glyph_x, rect.top() + space.xs + crate::sidebar::NAME_H / 2.0),
         Align2::LEFT_CENTER,
         "Bios",
         theme::serif(theme::TOKENS.text.title_md),
         theme::TOKENS.color.ink,
     );
     let mut chosen = None;
-    let mut top = rect.top() + RAIL_HEAD + 1.0;
+    let mut top = rect.top() + space.xs + crate::sidebar::NAME_H + space.xs;
     // The sidebar's one row anatomy (DESIGN.md), as Edit's plasmids and the head's actions have it.
-    let side = theme::TOKENS.sidebar;
     for (which, glyph, label, count) in [(Filter::All, lucide::FOLDER, "All projects", counts.0), (Filter::Pinned, lucide::PIN, "Pinned", counts.1)] {
         let slot = Rect::from_min_size(pos2(rect.left(), top), vec2(rect.width(), side.row));
         let row = slot.shrink2(vec2(theme::TOKENS.space.xs, theme::TOKENS.space.row_margin_y));
@@ -155,8 +156,6 @@ pub fn rail(ui: &mut egui::Ui, rect: Rect, filter: Filter, counts: (usize, usize
         }
         top = slot.bottom();
     }
-    let rule = top + 8.0 - 1.0;
-    painter.line_segment([pos2(rect.left(), rule), pos2(rect.right(), rule)], Stroke::new(1.0, theme::TOKENS.color.hairline));
     chosen
 }
 
