@@ -146,6 +146,10 @@ pub enum Error {
     BadFolder(String),
     /// The file did not read back as written, so the save is not reported as done.
     NotSaved(PathBuf),
+    /// The operating system would not let Bios read or write here. On macOS this is almost
+    /// always a privacy setting rather than a file mode, and the person has to grant access
+    /// before anything in the folder can be read.
+    Refused(PathBuf),
 }
 
 impl std::fmt::Display for Error {
@@ -165,6 +169,7 @@ impl std::fmt::Display for Error {
             Error::NameTaken(p) => write!(f, "{} already exists; choose another name", p.display()),
             Error::BadFolder(m) => write!(f, "{m} is not a folder inside the project"),
             Error::NotSaved(p) => write!(f, "{} did not read back as written; the save is not confirmed", p.display()),
+            Error::Refused(p) => f.write_str(&refusal(p)),
         }
     }
 }
@@ -172,7 +177,32 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 pub(crate) fn io(path: &Path, e: std::io::Error) -> Error {
+    if refused(&e) {
+        return Error::Refused(path.to_path_buf());
+    }
     Error::Io(format!("{}: {e}", path.display()))
+}
+
+/// Whether the operating system refused the work for want of permission. macOS reports a privacy
+/// block as EPERM ("Operation not permitted", raw error 1) and an ordinary file mode as EACCES,
+/// and `std` folds both into `PermissionDenied`.
+pub(crate) fn refused(e: &std::io::Error) -> bool {
+    e.kind() == ErrorKind::PermissionDenied
+}
+
+/// What to tell someone whose computer refused Bios a folder, naming the way out. A file mode is
+/// the person's own doing and they can see it; a macOS privacy block is invisible, so the macOS
+/// wording leads with the setting that actually fixes it.
+pub(crate) fn refusal(path: &Path) -> String {
+    let path = path.display();
+    if cfg!(target_os = "macos") {
+        format!(
+            "macOS is not letting Bios read {path}. Give Bios access in System Settings → Privacy & Security → Full Disk Access, \
+             then quit Bios and open it again. An agent reaching Bios over the command line needs it for the program running it too."
+        )
+    } else {
+        format!("Bios is not allowed to read {path}. Check the folder's permissions, then try again.")
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -231,6 +261,14 @@ impl Project {
     /// `bios.json` and `.bios/` are made.
     pub fn open(root: &Path) -> Result<Project, Error> {
         if !root.join(META).exists() && root.is_dir() {
+            // A folder the operating system will not let us read opens as an empty project and
+            // only fails later, on the first listing, which reads as "this project has nothing
+            // in it". Ask once, here, so the refusal is the answer.
+            if let Err(e) = fs::read_dir(root)
+                && refused(&e)
+            {
+                return Err(Error::Refused(root.to_path_buf()));
+            }
             let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
             let meta = Meta { format: FORMAT, id: uuid::Uuid::new_v4().to_string(), name };
             return Ok(Project { root: root.to_path_buf(), meta, cache: Cache::default() });
@@ -581,6 +619,10 @@ impl Project {
             .collect();
         seen.sort();
         seen.hash(&mut hasher);
+        // A folder that cannot be read hashes like an empty one, so the window would cache an
+        // empty listing and never ask again. The refusal itself goes into the hash instead.
+        let readable = fs::read_dir(&self.root).err().filter(refused).map(|e| e.to_string());
+        readable.hash(&mut hasher);
         // A file changed by another program in a folder not written to yet touches no journal.
         for rel in self.files().unwrap_or_default() {
             let meta = fs::metadata(self.root.join(&rel)).ok();
@@ -1148,4 +1190,31 @@ pub fn write_outside(path: &Path, text: &str, overwrite: bool) -> Result<(), Err
     }
     let written = if overwrite { craft_atomic::atomic_write(path, text.as_bytes()) } else { craft_atomic::write_new(path, text.as_bytes()) };
     written.map_err(|e| if e.kind() == ErrorKind::AlreadyExists { Error::NameTaken(path.to_path_buf()) } else { io(path, e) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{refusal, refused};
+
+    /// The load-bearing assumption behind [`Error::Refused`]. macOS reports a privacy block as
+    /// EPERM, "Operation not permitted (os error 1)" — the words Max's agent saw before it gave
+    /// up on Bios — and an ordinary file mode as EACCES. `std` folds both into `PermissionDenied`,
+    /// so catching that one kind catches both. This runs on every platform, which is the point:
+    /// it is the mapping that is being pinned, not this computer's behaviour.
+    #[test]
+    fn a_privacy_block_and_a_file_mode_are_both_a_refusal() {
+        for code in [1, 13] {
+            assert!(refused(&std::io::Error::from_raw_os_error(code)), "raw os error {code}");
+        }
+        for other in [std::io::ErrorKind::NotFound, std::io::ErrorKind::AlreadyExists] {
+            assert!(!refused(&std::io::Error::from(other)), "{other:?} is not a refusal");
+        }
+    }
+
+    #[test]
+    fn a_refusal_names_the_folder_and_the_way_out() {
+        let said = refusal(std::path::Path::new("/Users/me/Documents/Lab"));
+        assert!(said.contains("/Users/me/Documents/Lab"), "{said}");
+        assert!(said.contains(if cfg!(target_os = "macos") { "Full Disk Access" } else { "permissions" }), "{said}");
+    }
 }

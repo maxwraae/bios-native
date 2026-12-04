@@ -283,7 +283,11 @@ fn search_for(app: &mut App, query: &str) {
 /// The sidebar's New pressed: its menu hangs under the New row, the first action under the
 /// project's name.
 fn new_menu(app: &mut App) {
-    let top = bios_ui::theme::TOKENS.size.head_h + 2.0 * bios_ui::theme::TOKENS.space.xs + bios_ui::sidebar::NAME_H;
+    // New is the third action, under All projects and Search.
+    let top = bios_ui::theme::TOKENS.size.head_h
+        + 2.0 * bios_ui::theme::TOKENS.space.xs
+        + bios_ui::sidebar::NAME_H
+        + 2.0 * bios_ui::theme::TOKENS.sidebar.row;
     let left = bios_ui::theme::TOKENS.space.xs;
     let row = egui::Rect::from_min_size(
         egui::pos2(left, top),

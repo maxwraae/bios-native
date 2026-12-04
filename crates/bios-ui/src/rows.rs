@@ -42,8 +42,10 @@ const SELECTION_EDGE: f32 = 0.6;
 const CARET_TAG_Y: f64 = -track::ROW_GAP / 2.0;
 /// How near a fiftieth's number may be to the caret's before it gives way.
 const CARET_CLEAR: f64 = 36.0;
-/// Air over the first row, the same half gap every row has below it, so the numbers over it read.
-const TOP_AIR: f64 = layout::SHEET_AIR;
+/// Air over the first row: the half gap every row has below it, and half a gap more, so the
+/// caret's number over the first row stands whole under the divider. With only the half gap the
+/// tag's top half was cut off whenever the rows were scrolled to the top (Max, 2026-12-04).
+const TOP_AIR: f64 = layout::SHEET_AIR + track::ROW_GAP / 2.0;
 
 /// An oligo drawn in the primer lane that is not one of the construct's features: a held binder's
 /// site, or one of Find's alignments. Neither is in the file.

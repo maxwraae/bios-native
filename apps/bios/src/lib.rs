@@ -1232,16 +1232,18 @@ impl App {
         let project = self.session.as_ref().map(|s| s.project().name().to_string()).unwrap_or_default();
         // Each place's own actions, for its own column: Edit makes plasmids and folders, Build
         // makes builds, Verify makes runs. A new plasmid in the Build place would land in a list
-        // that holds no plasmids of its own. Every place ends with the way out to all projects.
+        // that holds no plasmids of its own. Every place starts with the way out to all projects,
+        // right under the project's name (Max, 2026-12-04: All projects, Search, New, Recently
+        // deleted, in that order).
         use bios_ui::lucide;
         let act = |glyph, label| sidebar::Act { glyph, label, active: false };
         let acts: Vec<sidebar::Act<'_>> = match self.place {
-            Place::Verify => vec![act(lucide::PLUS, "Verify a new run"), act(lucide::ARROW_LEFT, "All projects")],
-            Place::Build => vec![act(lucide::BLOCKS, "New build"), act(lucide::ARROW_LEFT, "All projects")],
+            Place::Verify => vec![act(lucide::ARROW_LEFT, "All projects"), act(lucide::PLUS, "Verify a new run")],
+            Place::Build => vec![act(lucide::ARROW_LEFT, "All projects"), act(lucide::BLOCKS, "New build")],
             Place::Edit => vec![
-                act(lucide::PLUS, "New"),
-                act(lucide::SEARCH, "Search"),
                 act(lucide::ARROW_LEFT, "All projects"),
+                act(lucide::SEARCH, "Search"),
+                act(lucide::PLUS, "New"),
                 sidebar::Act { glyph: lucide::TRASH_2, label: "Recently deleted", active: self.nav.showing_deleted() },
             ],
         };
@@ -1278,9 +1280,9 @@ impl App {
             Some(sidebar::Pressed::Go(place)) => self.go_to_place(place),
             Some(sidebar::Pressed::Rename(name)) => self.rename_open_project(&name),
             Some(sidebar::Pressed::Act(i, row)) => match (self.place, i) {
-                (Place::Verify, 0) => self.verify.screen = verify::Screen::Front,
-                (Place::Build, 0) => self.nav_chose(session_nav::Chosen::NewBuild),
-                (Place::Edit, 0) => self.nav.open_new_menu(row),
+                (Place::Verify, 1) => self.verify.screen = verify::Screen::Front,
+                (Place::Build, 1) => self.nav_chose(session_nav::Chosen::NewBuild),
+                (Place::Edit, 2) => self.nav.open_new_menu(row),
                 (Place::Edit, 1) => {
                     self.palette_searched = "\u{0}".into();
                     self.quick_open = Some(bios_ui::quick_open::QuickOpen::asking(bios_ui::quick_open::Purpose::Search));

@@ -558,3 +558,38 @@ fn a_save_is_what_the_next_read_sees() {
     assert_eq!(read.construct.sequence, edited.sequence);
     assert_eq!(project.history(&imported.id).unwrap().len(), 2);
 }
+
+/// A FOLDER THE COMPUTER WILL NOT LET BIOS READ SAYS SO, AND SAYS WHAT TO DO (Max, 2026-12-04):
+/// an agent working on his projects was refused `~/Documents` by macOS, saw only "Operation not
+/// permitted", gave up on Bios and read the files itself. The refusal has to name the way out.
+#[test]
+fn a_refused_folder_names_the_setting_that_fixes_it() {
+    let said = Error::Refused(PathBuf::from("/Users/me/Documents/Lab")).to_string();
+    assert!(said.contains("/Users/me/Documents/Lab"), "{said}");
+    if cfg!(target_os = "macos") {
+        assert!(said.contains("Full Disk Access"), "the way out is the setting, not the file mode: {said}");
+        assert!(said.contains("quit Bios"), "the setting only takes hold on a restart: {said}");
+    } else {
+        assert!(said.contains("permissions"), "{said}");
+    }
+}
+
+/// Opening used to succeed on a folder that cannot be read, so the refusal only turned up on the
+/// first listing and read as "this project is empty".
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cannot_be_read_is_refused_at_the_door_and_not_opened_empty() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let shut = dir.path().join("Shut");
+    fs::create_dir(&shut).unwrap();
+    fs::copy(fixture("pUC19.gb"), shut.join("pUC19.gb")).unwrap();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o000)).unwrap();
+    // Running as root ignores the mode, and CI often does; then there is nothing to test.
+    let blocked = fs::read_dir(&shut).is_err();
+    let opened = Project::open(&shut).err();
+    fs::set_permissions(&shut, fs::Permissions::from_mode(0o755)).unwrap();
+    if blocked {
+        assert!(matches!(opened, Some(Error::Refused(_))), "{opened:?}");
+    }
+}

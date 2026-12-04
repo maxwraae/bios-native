@@ -102,11 +102,11 @@ It opens at `TOKENS.sidebar.width` (232) and can be dragged between `min_width` 
 2. **The project's name**, the column's one title: 17 Semibold (`sidebar.title`), in the rows'
    words' column (`glyph_x` into a row). Hovering washes it in `row_hover` with a text cursor;
    a click retypes it in place, and Enter or clicking away renames the project's folder.
-3. **The actions**, one row each, glyph and words. Edit: New (a menu of New plasmid, New folder,
-   Import files…), Search (the ⌘P palette in its Search mode, 560 wide: plasmids by name, then
+3. **The actions**, one row each, glyph and words, the way out first, right under the name.
+   Edit: All projects, Search (the ⌘P palette in its Search mode, 560 wide: plasmids by name, then
    the features and bases the project-wide search finds, each saying what and where it is; picking
-   one opens it with those bases selected), All projects, Recently deleted. Build: New build, All projects. Verify:
-   Verify a new run, All projects. Recently deleted shows the deleted plasmids in place of the list
+   one opens it with those bases selected), New (a menu of New plasmid, New folder, Import
+   files…), Recently deleted. Build: All projects, New build. Verify: All projects, Verify a new run. Recently deleted shows the deleted plasmids in place of the list
    and stays selected (`row_active`) while it does.
 4. **The place's own list**, filling the rest: the project's folders as sections and their
    plasmids, indented 13 points a level; a search field from eight plasmids on or after Search.

@@ -156,7 +156,7 @@ pub fn toggle(ui: &mut egui::Ui, left: f32, top: f32, hidden: bool) -> bool {
 /// THE CLAUDE APP'S SIDEBAR, READ FOR BIOS (Max, 2026-12-02: "look how simple this is"): the
 /// first row holds the window's buttons, the toggle and the places; then the project's name, the
 /// one title in the column, which a click retypes; then the actions as plain rows of a glyph and
-/// words (New, Search, All projects, Recently deleted in Edit). "← Projects" was a row of its own
+/// words (All projects, Search, New, Recently deleted in Edit). "← Projects" was a row of its own
 /// over the name and the places a line of their own; the way out is one of the actions now, and
 /// the places stand in the first row whenever the sidebar is wide enough to hold them there.
 pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>, state: &mut HeadState) -> (f32, Option<Pressed>) {

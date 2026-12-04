@@ -96,8 +96,15 @@ impl Worker {
 
 /// One project's card when it changed since it was last looked at.
 fn look(known: &mut Known, root: &Path) -> Option<Said> {
-    let Ok(fresh) = Project::open(root) else {
-        return known.remove(root).map(|_| Said::Gone(root.to_path_buf()));
+    let fresh = match Project::open(root) {
+        Ok(fresh) => fresh,
+        // The folder is there; the computer will not let Bios read it. Saying nothing about it,
+        // or counting nothing in it, both read as "this project is empty" (Max, 2026-12-04).
+        Err(bios_project::Error::Refused(_)) => {
+            known.remove(root);
+            return Some(Said::Card(root.to_path_buf(), refused_card(root)));
+        }
+        Err(_) => return known.remove(root).map(|_| Said::Gone(root.to_path_buf())),
     };
     // Opening reads only `bios.json`. The project kept from before is what holds the files
     // already read; it is replaced only when it is new or was renamed since.
@@ -136,6 +143,17 @@ fn card_of(card: &home::Card) -> Card {
         meta: if when.is_empty() { home::count_of(card.plasmids) } else { format!("{} \u{b7} {when}", home::count_of(card.plasmids)) },
         place: place_of(&card.root),
         thumb: card.lead.as_ref().map(projects_home::thumb),
+    }
+}
+
+/// A card for a folder Bios is not allowed to read, in place of one counting nothing in it.
+fn refused_card(root: &Path) -> Card {
+    Card {
+        id: root.display().to_string(),
+        name: root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned()),
+        meta: "Bios cannot read this folder".into(),
+        place: place_of(root),
+        thumb: None,
     }
 }
 
