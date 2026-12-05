@@ -405,7 +405,7 @@ fn verify_order(session: &Session, args: &Args) -> Result<Value, Failure> {
     }
     let made = format!("{order}/plasmids");
     let listed = session.project().list()?;
-    let children: Vec<_> = listed.iter().filter(|l| l.path.parent().is_some_and(|p| p.to_string_lossy() == made)).cloned().collect();
+    let children: Vec<_> = listed.iter().filter(|l| l.path.parent().is_some_and(|p| refs::slashed(p) == made)).cloned().collect();
     if children.is_empty() {
         return fail(format!("{order} has no plasmids to verify"));
     }
