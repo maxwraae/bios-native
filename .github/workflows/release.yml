@@ -19,7 +19,13 @@ permissions:
   contents: read
 
 jobs:
+  # Every check, on the Mac and the PC, before anything is built. Without this a tag shipped while
+  # Checks was red on Windows for days, and the release looked fine because it never ran the tests.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   build:
+    needs: [checks]
     name: ${{ matrix.name }}
     timeout-minutes: 90
     strategy:
