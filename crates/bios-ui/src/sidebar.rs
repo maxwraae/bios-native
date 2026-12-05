@@ -434,10 +434,12 @@ mod tests {
         assert_eq!(click(segment(2.0)), [Pressed::Go(Place::Verify)]);
         assert!(click(segment(0.0)).is_empty(), "the place you are in does nothing");
 
-        let narrow = 170.0;
+        // Just too narrow to hold them beside the toggle, which on Windows stands far further left
+        // than after a Mac's window buttons, so a width that wraps on one fits on the other.
+        let narrow = super::TOGGLE_END + 16.0 + width - 4.0;
         let under = |which: f32| pos2(8.0 + 3.0 + which * 26.0 + 12.0, 38.0 + 20.0);
         assert_eq!(click_in(narrow, under(1.0)).0, [Pressed::Go(Place::Build)]);
-        assert!(click_in(narrow, pos2(150.0, FIRST_ACT_Y + 40.0)).0.iter().any(|p| matches!(p, Pressed::Act(0, _))));
+        assert!(click_in(narrow, pos2(narrow - 20.0, FIRST_ACT_Y + 40.0)).0.iter().any(|p| matches!(p, Pressed::Act(0, _))));
 
         // The narrowest the sidebar can be dragged still holds them in the first row, as the
         // design draws them (Max, 2026-12-03: a sidebar of 200 put them on a line of their own).
