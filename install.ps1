@@ -165,7 +165,8 @@ try {
             $next += $agent.Next
         } else {
             Write-Host "Connecting $($agent.Name) did not work. Run this yourself:"
-            Write-Host "  $($agent.Exe) $(($agent.Add | ForEach-Object { if ($_ -match ' ') { "`"$_`"" } else { $_ } }) -join ' ')"
+            $words = foreach ($word in $agent.Add) { if ($word -match ' ') { '"' + $word + '"' } else { $word } }
+            Write-Host ('  ' + $agent.Exe + ' ' + ($words -join ' '))
         }
     }
 
