@@ -187,7 +187,9 @@ try {
             }
             if ($null -eq $config) { $config = [pscustomobject]@{} }
             if ($config -isnot [System.Management.Automation.PSCustomObject]) { return $false }
-            if (-not ($config.PSObject.Properties.Name -contains 'mcpServers')) {
+            # By name, not `.Properties.Name -contains`: on an object with no properties yet that
+            # reads a member of nothing, which Set-StrictMode turns into an error.
+            if ($null -eq $config.PSObject.Properties['mcpServers']) {
                 $config | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
             }
             if ($config.mcpServers -isnot [System.Management.Automation.PSCustomObject]) { return $false }
