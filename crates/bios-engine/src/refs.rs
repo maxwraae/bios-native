@@ -9,7 +9,13 @@ use crate::{Failure, fail};
 
 /// A construct's path as it is shown and typed: folders and name, no extension.
 pub fn label(path: &Path) -> String {
-    path.with_extension("").components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
+    slashed(&path.with_extension(""))
+}
+
+/// A path inside a project as it is shown, typed and matched: always `/`, on Windows too, where
+/// `display()` would write `\` and no `folder/*` pattern or typed path would match it.
+pub fn slashed(path: &Path) -> String {
+    path.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/")
 }
 
 /// Finds the construct `reference` names: its id, its path as [`label`] shows it, or its name

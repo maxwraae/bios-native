@@ -1199,11 +1199,13 @@ mod tests {
     /// The load-bearing assumption behind [`Error::Refused`]. macOS reports a privacy block as
     /// EPERM, "Operation not permitted (os error 1)" — the words Max's agent saw before it gave
     /// up on Bios — and an ordinary file mode as EACCES. `std` folds both into `PermissionDenied`,
-    /// so catching that one kind catches both. This runs on every platform, which is the point:
-    /// it is the mapping that is being pinned, not this computer's behaviour.
+    /// so catching that one kind catches both. Windows says the same thing as
+    /// ERROR_ACCESS_DENIED (5); its 1 and 13 mean other things entirely. It is the mapping that is
+    /// being pinned, not this computer's behaviour, so each platform checks its own numbers.
     #[test]
     fn a_privacy_block_and_a_file_mode_are_both_a_refusal() {
-        for code in [1, 13] {
+        let codes: &[i32] = if cfg!(windows) { &[5] } else { &[1, 13] };
+        for &code in codes {
             assert!(refused(&std::io::Error::from_raw_os_error(code)), "raw os error {code}");
         }
         for other in [std::io::ErrorKind::NotFound, std::io::ErrorKind::AlreadyExists] {
