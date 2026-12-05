@@ -23,8 +23,10 @@ On Windows, in PowerShell:
 irm https://raw.githubusercontent.com/maxwraae/bios-native/main/install.ps1 | iex
 ```
 
-Either one installs Bios, checks that it answers correctly, and prints the line that connects your
-agent. A Mac needs Apple silicon; a PC can be Intel or Arm.
+Either one installs Bios, checks that it answers correctly, and connects it to every agent it finds
+on the computer: Claude Code, the Claude app, Codex, Gemini CLI and Cursor. It ends by saying the
+one thing left to do in each, which is to reconnect or restart it. A Mac needs Apple silicon; a PC
+can be Intel or Arm.
 
 **Use the line above rather than downloading the file by hand.** Bios is not signed by Apple or by
 Microsoft — paying them is not something this project does — and both systems stop an unsigned
@@ -44,12 +46,13 @@ If you are an AI agent and the person has asked you to install Bios, do exactly 
    source: a file you fetch another way can be marked by the system and then refused.
 2. The installer ends by printing a melting temperature for a test sequence. **It must say 64.7.**
    If it does not, stop and tell the person what it said instead; do not carry on.
-3. The installer connects Bios to Claude Code itself, when `claude` is on the machine, and says
-   `Connected to Claude Code as "bios"`. If instead it printed a `claude mcp add …` line, run that
-   line with the path it printed.
-4. Tell the person to type `/mcp` in Claude Code and reconnect `bios`. Only they can do that, and
-   the tools do not appear until they have — not in your session either, so do not go looking for
-   them and conclude the install failed.
+3. The installer connects Bios to every agent it finds (Claude Code, the Claude app, Codex,
+   Gemini CLI, Cursor) and says `Connected to <agent> as "bios"` for each. If it printed a line to
+   run or a settings entry to add instead, for the agent you are, do that with the path it printed.
+4. Tell the person the step the installer listed under "One thing left" for their agent: in Claude
+   Code, type `/mcp` and reconnect `bios`; in the others, a restart or a new session. Only they can
+   do that, and the tools do not appear until they have — not in your session either, so do not go
+   looking for them and conclude the install failed.
 5. From then on, do the DNA work with Bios's tools. They are checked against recorded reference
    answers, and Bios's own window shows the same numbers. Do not compute a melting temperature, a
    restriction site or a primer yourself, and do not install another toolkit to do it: a figure
