@@ -128,35 +128,129 @@ try {
 
     Write-Host ''
 
-    # Connecting the agent is the half of the install that is easy to forget, so do it here when
-    # Claude Code is on this machine rather than printing a line and hoping. `claude mcp add`
-    # refuses a name it already has and leaves the old path in place, so an earlier `bios` is
-    # removed first: whoever runs this installer means *this* copy to be the one the agent talks
-    # to. Only the user scope is touched, so a project's shared settings are left alone.
-    $claude = Get-Command -Name 'claude' -ErrorAction SilentlyContinue
-    if ($claude) {
-        # Guarded, because Bios is installed and working by this point and nothing here is worth
-        # failing over: if Claude Code cannot be driven, the printed line is the way out. The
-        # exit code is read inside the guard too — `claude` may be a shim rather than a program,
-        # and under Set-StrictMode reading an exit code that was never set is itself an error.
-        $connected = $false
+    # Connecting the agent is the half of the install that is easy to forget, so it is done here
+    # for every agent on this machine rather than printing a line and hoping. Each is pointed at
+    # *this* copy, replacing an earlier `bios`: whoever runs this installer means this copy to be
+    # the one their agent talks to. Only per-user settings are touched, never a project's shared
+    # ones. Everything here is guarded: Bios is installed and working by this point, and nothing
+    # here is worth failing over, since the printed line is always the way out.
+    $next = @()
+
+    # Runs an agent's own command line. The exit code is read inside the guard: the command may be
+    # a shim rather than a program, and under Set-StrictMode reading an exit code that was never
+    # set is itself an error.
+    function Invoke-Agent($exe, [string[]]$remove, [string[]]$add) {
         try {
-            & $claude.Source mcp remove --scope user bios *> $null
-            & $claude.Source mcp add --scope user bios -- "$cli" mcp *> $null
-            $connected = ($LASTEXITCODE -eq 0)
+            & $exe @remove *> $null
+            & $exe @add *> $null
+            return ($LASTEXITCODE -eq 0)
         } catch {
-            $connected = $false
+            return $false
         }
-        if ($connected) {
-            Write-Host 'Connected to Claude Code as "bios".'
-            Write-Host 'Now type /mcp in Claude Code and reconnect "bios" - its tools appear only after that.'
+    }
+
+    $agents = @(
+        @{ Name = 'Claude Code'; Exe = 'claude'; Next = 'Claude Code: type /mcp and reconnect "bios".'
+           Remove = @('mcp', 'remove', '--scope', 'user', 'bios'); Add = @('mcp', 'add', '--scope', 'user', 'bios', '--', $cli, 'mcp') },
+        @{ Name = 'Codex'; Exe = 'codex'; Next = 'Codex: start a new session, or restart the app.'
+           Remove = @('mcp', 'remove', 'bios'); Add = @('mcp', 'add', 'bios', '--', $cli, 'mcp') },
+        @{ Name = 'Gemini CLI'; Exe = 'gemini'; Next = 'Gemini CLI: start a new session.'
+           Remove = @('mcp', 'remove', '--scope', 'user', 'bios'); Add = @('mcp', 'add', '--scope', 'user', 'bios', $cli, 'mcp') }
+    )
+    foreach ($agent in $agents) {
+        $found = Get-Command -Name $agent.Exe -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $found) { continue }
+        if (Invoke-Agent $found.Source $agent.Remove $agent.Add) {
+            Write-Host "Connected to $($agent.Name) as `"bios`"."
+            $next += $agent.Next
         } else {
-            Write-Host 'Bios is installed, but connecting it to Claude Code did not work. Run this yourself:'
-            Write-Host "  claude mcp add --scope user bios -- `"$cli`" mcp"
+            Write-Host "Connecting $($agent.Name) did not work. Run this yourself:"
+            $words = foreach ($word in $agent.Add) { if ($word -match ' ') { '"' + $word + '"' } else { $word } }
+            Write-Host ('  ' + $agent.Exe + ' ' + ($words -join ' '))
         }
+    }
+
+    # Apps with no command line keep their servers in an `mcpServers` JSON file. A file that is not
+    # a JSON object is left as it is: it belongs to the app, and a guess could break it. The file
+    # as it was is kept beside it. Written as UTF-8 without a byte-order mark, which Windows
+    # PowerShell 5.1's own Set-Content would add and a JSON reader may refuse.
+    $entry = [ordered]@{ command = $cli; args = @('mcp') }
+    function Set-BiosServer($file) {
+        try {
+            $config = $null
+            if (Test-Path -LiteralPath $file) {
+                Copy-Item -LiteralPath $file -Destination "$file.before-bios" -Force
+                $text = [System.IO.File]::ReadAllText($file)
+                if ($text.Trim()) { $config = ConvertFrom-Json -InputObject $text }
+            } else {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
+            }
+            if ($null -eq $config) { $config = [pscustomobject]@{} }
+            if ($config -isnot [System.Management.Automation.PSCustomObject]) { return $false }
+            # By name, not `.Properties.Name -contains`: on an object with no properties yet that
+            # reads a member of nothing, which Set-StrictMode turns into an error.
+            if ($null -eq $config.PSObject.Properties['mcpServers']) {
+                $config | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
+            }
+            if ($config.mcpServers -isnot [System.Management.Automation.PSCustomObject]) { return $false }
+            $config.mcpServers | Add-Member -NotePropertyName bios -NotePropertyValue $entry -Force
+            $json = ConvertTo-Json -InputObject $config -Depth 32
+            [System.IO.File]::WriteAllText($file, $json, (New-Object System.Text.UTF8Encoding $false))
+            return $true
+        } catch {
+            return $false
+        }
+    }
+    $line = '  "bios": ' + (ConvertTo-Json -InputObject $entry -Compress)
+
+    # The Claude app keeps its settings in %APPDATA%\Claude, or, installed from the Store, in its
+    # package's own copy of that folder. Each one that is there is told.
+    $desktops = @(Join-Path $env:APPDATA 'Claude' | Where-Object { Test-Path -LiteralPath $_ })
+    $packages = Join-Path $env:LOCALAPPDATA 'Packages'
+    if (Test-Path -LiteralPath $packages) {
+        $desktops += @(Get-ChildItem -Path $packages -Directory -Filter 'Claude_*' -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName 'LocalCache\Roaming\Claude' } | Where-Object { Test-Path -LiteralPath $_ })
+    }
+    $desktopDone = $false
+    foreach ($folder in $desktops) {
+        $file = Join-Path $folder 'claude_desktop_config.json'
+        if (Set-BiosServer $file) {
+            $desktopDone = $true
+        } else {
+            Write-Host 'Connecting the Claude app did not work: its settings file could not be read. Add this'
+            Write-Host "under `"mcpServers`" in ${file}:"
+            Write-Host $line
+        }
+    }
+    if ($desktopDone) {
+        Write-Host 'Connected to the Claude app as "bios".'
+        $next += 'Claude app: quit it (right-click its icon by the clock, Quit) and open it again.'
+    }
+
+    $cursor = Join-Path $env:USERPROFILE '.cursor'
+    if (Test-Path -LiteralPath $cursor) {
+        $file = Join-Path $cursor 'mcp.json'
+        if (Set-BiosServer $file) {
+            Write-Host 'Connected to Cursor as "bios".'
+            $next += 'Cursor: restart it.'
+        } else {
+            Write-Host "Connecting Cursor did not work: $file could not be read. Add this under `"mcpServers`" there:"
+            Write-Host $line
+        }
+    }
+
+    Write-Host ''
+    if ($next.Count -gt 0) {
+        # Every agent loads a new server only when it is reconnected or restarted, and only the
+        # person can do that. Until then Bios's tools do not appear, not even to an agent that ran this.
+        Write-Host 'One thing left, for the tools to appear:'
+        foreach ($step in $next) { Write-Host "  $step" }
     } else {
-        Write-Host 'Connect an agent (Claude Code):'
+        Write-Host 'No agent found on this computer to connect. For Claude Code, run:'
         Write-Host "  claude mcp add --scope user bios -- `"$cli`" mcp"
+        Write-Host 'Any other agent: add a stdio MCP server named "bios" whose command is'
+        Write-Host "  $cli"
+        Write-Host 'with the one argument: mcp'
     }
 }
 finally {

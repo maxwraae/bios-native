@@ -66,21 +66,110 @@ esac
 
 echo
 
-# Connecting the agent is the half of the install that is easy to forget, so do it here when
-# Claude Code is on this machine rather than printing a line and hoping. `claude mcp add` refuses
-# a name it already has and leaves the old path in place, so an earlier `bios` is removed first:
-# whoever runs this installer means *this* copy to be the one the agent talks to. Only the user
-# scope is touched, so a project's shared settings are left alone.
+# Connecting the agent is the half of the install that is easy to forget, so it is done here for
+# every agent on this machine rather than printing a line and hoping. Each is pointed at *this*
+# copy, replacing an earlier `bios`: whoever runs this installer means this copy to be the one
+# their agent talks to. Only per-user settings are touched, never a project's shared ones.
+next=""
+done_for() { next="$next  $1
+"; }
+
 if command -v claude >/dev/null 2>&1; then
+  # `claude mcp add` refuses a name it already has and leaves the old path in place.
   claude mcp remove --scope user bios >/dev/null 2>&1 || true
   if claude mcp add --scope user bios -- "$cli" mcp >/dev/null 2>&1; then
     echo "Connected to Claude Code as \"bios\"."
-    echo "Now type /mcp in Claude Code and reconnect \"bios\" — its tools appear only after that."
+    done_for "Claude Code: type /mcp and reconnect \"bios\"."
   else
-    echo "Bios is installed, but connecting it to Claude Code did not work. Run this yourself:"
+    echo "Connecting Claude Code did not work. Run this yourself:"
     echo "  claude mcp add --scope user bios -- \"$cli\" mcp"
   fi
+fi
+
+if command -v codex >/dev/null 2>&1; then
+  codex mcp remove bios >/dev/null 2>&1 || true
+  if codex mcp add bios -- "$cli" mcp >/dev/null 2>&1; then
+    echo "Connected to Codex as \"bios\"."
+    done_for "Codex: start a new session, or restart the app."
+  else
+    echo "Connecting Codex did not work. Run this yourself:"
+    echo "  codex mcp add bios -- \"$cli\" mcp"
+  fi
+fi
+
+if command -v gemini >/dev/null 2>&1; then
+  gemini mcp remove --scope user bios >/dev/null 2>&1 || true
+  if gemini mcp add --scope user bios "$cli" mcp >/dev/null 2>&1; then
+    echo "Connected to Gemini CLI as \"bios\"."
+    done_for "Gemini CLI: start a new session."
+  else
+    echo "Connecting Gemini CLI did not work. Run this yourself:"
+    echo "  gemini mcp add --scope user bios \"$cli\" mcp"
+  fi
+fi
+
+# Apps with no command line keep their servers in an `mcpServers` JSON file. It is edited with
+# JavaScript, which every Mac has (osascript), so the rest of the file is kept exactly as data.
+# A file that is not a JSON object is left as it is: it belongs to the app, and a guess could
+# break it. The file as it was is kept beside it.
+entry=$(printf '{"command":"%s","args":["mcp"]}' "$(printf '%s' "$cli" | sed 's/\\/\\\\/g; s/"/\\"/g')")
+put_server() {
+  [ -f "$1" ] && cp "$1" "$1.before-bios"
+  osascript -l JavaScript - "$1" "$cli" >/dev/null 2>&1 <<'JS'
+ObjC.import('Foundation')
+function run(argv) {
+  const [file, cli] = argv
+  let config = {}
+  if ($.NSFileManager.defaultManager.fileExistsAtPath(file)) {
+    const text = $.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, null)
+    if (text.isNil()) throw new Error('unreadable')
+    const said = ObjC.unwrap(text)
+    if (said.trim() !== '') config = JSON.parse(said)
+  }
+  const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
+  if (!isObject(config)) throw new Error('not an object')
+  if (config.mcpServers === undefined) config.mcpServers = {}
+  if (!isObject(config.mcpServers)) throw new Error('mcpServers is not an object')
+  config.mcpServers.bios = { command: cli, args: ['mcp'] }
+  const out = $(JSON.stringify(config, null, 2) + '\n')
+  if (!out.writeToFileAtomicallyEncodingError(file, true, $.NSUTF8StringEncoding, null)) throw new Error('unwritable')
+}
+JS
+}
+
+desktop="$HOME/Library/Application Support/Claude"
+if [ -d "$desktop" ]; then
+  if put_server "$desktop/claude_desktop_config.json"; then
+    echo "Connected to the Claude app as \"bios\"."
+    done_for "Claude app: quit it (Cmd-Q) and open it again."
+  else
+    echo "Connecting the Claude app did not work: its settings file could not be read. Add this"
+    echo "under \"mcpServers\" in $desktop/claude_desktop_config.json:"
+    echo "  \"bios\": $entry"
+  fi
+fi
+
+if [ -d "$HOME/.cursor" ]; then
+  if put_server "$HOME/.cursor/mcp.json"; then
+    echo "Connected to Cursor as \"bios\"."
+    done_for "Cursor: restart it."
+  else
+    echo "Connecting Cursor did not work: ~/.cursor/mcp.json could not be read. Add this under"
+    echo "\"mcpServers\" there:"
+    echo "  \"bios\": $entry"
+  fi
+fi
+
+echo
+if [ -n "$next" ]; then
+  # Every agent loads a new server only when it is reconnected or restarted, and only the person
+  # can do that. Until then Bios's tools do not appear, not even to an agent that ran this.
+  echo "One thing left, for the tools to appear:"
+  printf '%s' "$next"
 else
-  echo "Connect an agent (Claude Code):"
+  echo "No agent found on this computer to connect. For Claude Code, run:"
   echo "  claude mcp add --scope user bios -- \"$cli\" mcp"
+  echo "Any other agent: add a stdio MCP server named \"bios\" whose command is"
+  echo "  $cli"
+  echo "with the one argument: mcp"
 fi
