@@ -586,7 +586,7 @@ fn job_folders(session: &Session) -> Result<Vec<String>, Failure> {
         out.push(ROOT.to_string());
     }
     for folder in project.folders()? {
-        let name = folder.display().to_string();
+        let name = refs::slashed(&folder);
         if project.input_file(&name, COMBINATIONS)?.is_some() {
             out.push(name);
         }
@@ -870,7 +870,7 @@ fn match_listed(cell: &str, listed: &[Listed]) -> Vec<Listed> {
         return listed
             .iter()
             .filter(|l| {
-                let path = l.path.display().to_string();
+                let path = refs::slashed(&l.path);
                 prefix.is_empty() || path.starts_with(&format!("{prefix}/"))
             })
             .cloned()
@@ -1126,8 +1126,8 @@ fn order_named(session: &Session, job: &Job, given: &str) -> Result<String, Fail
         .folder_metas()
         .map_err(|e| Failure(e.to_string()))?
         .into_iter()
-        .filter(|(path, meta)| meta.kind == "order" && path.display().to_string().starts_with(&base))
-        .map(|(path, _)| path.display().to_string())
+        .filter(|(path, meta)| meta.kind == "order" && refs::slashed(path).starts_with(&base))
+        .map(|(path, _)| refs::slashed(&path))
         .collect();
     fail(format!(
         "{given:?} is not an order of {:?}. {}",
@@ -1140,7 +1140,7 @@ fn frozen_orders(session: &Session, job: &Job, listed: &[Listed]) -> Result<Vec<
     let base = if job.folder == ROOT { ORDERS.to_string() } else { format!("{}/{ORDERS}", job.folder) };
     let mut out = Vec::new();
     for (path, meta) in session.project().folder_metas()? {
-        let name = path.display().to_string();
+        let name = refs::slashed(&path);
         if meta.kind != "order" || !name.starts_with(&base) {
             continue;
         }
@@ -1685,7 +1685,7 @@ fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
             summary: format!("Frozen in {folder}, built from {} by {}", parent.name, job.method.name),
         };
         let kept = project.create_construct(made, &format!("{folder}/plasmids"), Some(&row.parent.id), session.who(), change)?;
-        written.push(json!({ "name": row.name, "plasmid": kept.path.display().to_string(), "length": child.sequence.len() }));
+        written.push(json!({ "name": row.name, "plasmid": refs::slashed(&kept.path), "length": child.sequence.len() }));
     }
 
     project.write_folder_meta(&folder, &record(&job, &planned))?;
