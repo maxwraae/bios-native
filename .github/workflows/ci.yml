@@ -10,6 +10,8 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  # Release calls this first and builds nothing until it passes.
+  workflow_call:
 
 permissions:
   contents: read
