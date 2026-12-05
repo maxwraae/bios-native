@@ -185,10 +185,10 @@ try {
             } else {
                 New-Item -ItemType Directory -Path (Split-Path -Parent $file) -Force | Out-Null
             }
-            if ($null -eq $config) { $config = New-Object PSObject }
+            if ($null -eq $config) { $config = [pscustomobject]@{} }
             if ($config -isnot [System.Management.Automation.PSCustomObject]) { return $false }
             if (-not ($config.PSObject.Properties.Name -contains 'mcpServers')) {
-                $config | Add-Member -NotePropertyName mcpServers -NotePropertyValue (New-Object PSObject)
+                $config | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
             }
             if ($config.mcpServers -isnot [System.Management.Automation.PSCustomObject]) { return $false }
             $config.mcpServers | Add-Member -NotePropertyName bios -NotePropertyValue $entry -Force
