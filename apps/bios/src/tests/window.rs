@@ -189,13 +189,10 @@ fn every_window_carries_the_bios_icon_and_not_eframes() {
 }
 
 #[test]
-fn the_map_and_rows_give_way_to_the_side_panel_and_the_find_bar_instead_of_running_under_them() {
+fn the_map_and_rows_give_way_to_the_side_panel_instead_of_running_under_it() {
     let pane = egui::Rect::from_min_max(egui::pos2(232.0, 38.0), egui::pos2(1440.0, 900.0));
-    assert_eq!(crate::content_rect(pane, false, false), pane);
-    let beside = crate::content_rect(pane, true, false);
+    assert_eq!(crate::content_rect(pane, false), pane);
+    let beside = crate::content_rect(pane, true);
     assert_eq!(beside.right(), 1440.0 - bios_ui::side_panel::WIDTH - 24.0, "the panel's strip is taken out");
     assert_eq!((beside.left(), beside.top(), beside.bottom()), (232.0, 38.0, 900.0));
-    let finding = crate::content_rect(pane, false, true);
-    assert_eq!(finding.top(), 38.0 + bios_ui::find_bar::BAND_H, "the bar's band is taken off the top");
-    assert_eq!(finding.right(), 1440.0);
 }

@@ -122,13 +122,15 @@ pub enum Outcome {
 /// `.enzymes-note`: 4px above, 8px padding round a 12px line.
 const NOTE_H: f32 = 4.0 + 8.0 + 15.0 + 8.0;
 
-/// Draws the open panel, centred over `row_center` with its bottom 10px above `trigger`'s top, as
-/// the web places it under the row of pills. `sites` is what is drawn now, for the foot.
-pub fn show(ui: &mut Ui, row_center: f32, trigger: Rect, view: CutsiteView, sites: &[CutSite], names_on: bool) -> Option<Outcome> {
+/// Draws the open panel hanging 10px under `trigger`, centred on it but no further right than the
+/// tool row's own right edge (`row`): the row stands in the top right corner (Max, 2026-12-05).
+/// `sites` is what is drawn now, for the foot.
+pub fn show(ui: &mut Ui, row: Rect, trigger: Rect, view: CutsiteView, sites: &[CutSite], names_on: bool) -> Option<Outcome> {
     // The names being off only matters when there is something to name.
     let names_off = !names_on && view.limit != Some(0) && !sites.is_empty();
     let height = 4.0 + 2.0 * DIAL_H + if names_off { NOTE_H } else { 0.0 } + FOOT_H;
-    let rect = Rect::from_min_size(pos2((row_center - WIDTH / 2.0).round(), trigger.top() - 10.0 - height), vec2(WIDTH, height));
+    let left = (trigger.center().x - WIDTH / 2.0).min(row.right() - WIDTH).round();
+    let rect = Rect::from_min_size(pos2(left, trigger.bottom() + 10.0), vec2(WIDTH, height));
     let mut outcome = None;
     Area::new(Id::unique("enzymes-panel")).order(Order::Foreground).fixed_pos(rect.min).fade_in(false).show(ui.ctx(), |ui| {
         ui.set_min_size(rect.size());

@@ -112,11 +112,6 @@ fn alignment_is_worked_out_off_the_window_and_its_first_fit_selected_and_kept_as
     assert_eq!(app.ed.cursor.selection, Some((matches[0].start, matches[0].end)));
     assert_eq!(app.ed.oligos.aligner.hits(app.revision).len(), 1);
 
-    app.add_binder(query);
-    let c = app.opened.as_ref().unwrap().construct.clone();
-    let id = app.opened.as_ref().unwrap().id.clone();
-    app.ed.oligos.refresh(Some(&id), &c, app.revision);
-    assert_eq!(app.ed.oligos.binders_of(&id).count(), 1);
     app.ed.oligos.aligner.clear();
     assert!(app.ed.oligos.aligner.hits(app.revision).is_empty());
 }

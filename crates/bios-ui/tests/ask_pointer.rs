@@ -7,8 +7,8 @@ use bios_ui::rows::{self, Cursor, Gesture};
 use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 
 const SIZE: egui::Vec2 = vec2(1000.0, 700.0);
-/// Where the sheet's top right corner is put.
-const CORNER: Pos2 = pos2(980.0, 20.0);
+/// The verb the sheet rises from: it stands above this, centred on it.
+const POINT: Pos2 = pos2(500.0, 650.0);
 
 struct Window {
     ctx: egui::Context,
@@ -25,7 +25,7 @@ impl Window {
         self.ctx
             .run_ui(input, |ui| {
                 gesture = rows::show(ui, c, 1, plan, &Cursor::default());
-                outcome = ask::show(ui, CORNER, sheet);
+                outcome = ask::show(ui, POINT, Rect::from_min_size(Pos2::ZERO, SIZE), sheet, None);
             })
             .drop_without_applying_deltas();
         (gesture, outcome)
@@ -48,8 +48,8 @@ fn a_press_on_the_sheet_does_not_reach_the_sequence_under_it() {
     assert_eq!(window.frame(Vec::new()), (None, None));
     assert_eq!(window.frame(Vec::new()), (None, None));
 
-    // On the sheet's own paper, between its controls.
-    let on_sheet = CORNER + vec2(-ask::WIDTH / 2.0, 6.0);
+    // On the sheet's own paper, left of its buttons along its foot.
+    let on_sheet = POINT + vec2(-ask::WIDTH / 2.0 + 30.0, -17.0);
     assert_eq!(window.press(on_sheet), (None, None));
     // Well clear of the sheet the same press is a caret in the sequence.
     let (gesture, outcome) = window.press(pos2(120.0, 400.0));

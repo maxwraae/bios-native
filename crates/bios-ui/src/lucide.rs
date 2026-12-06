@@ -55,6 +55,12 @@ pub const CROSSHAIR: &[Node] = &[
     Line { x1: 12.0, y1: 22.0, x2: 12.0, y2: 18.0 },
 ];
 /// Lucide `Dna`.
+/// `equal`: Find's Exact mode.
+pub const EQUAL: &[Node] = &[Path("M5 9h14"), Path("M5 15h14")];
+
+/// `equal-approximately`: Find's Alignment mode, how a sequence fits with its mismatches.
+pub const EQUAL_APPROXIMATELY: &[Node] = &[Path("M5 15a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0"), Path("M5 9a6.5 6.5 0 0 1 7 0 6.5 6.5 0 0 0 7 0")];
+
 pub const DNA: &[Node] = &[
     Path("m10 16 1.5 1.5"),
     Path("m14 8-1.5-1.5"),

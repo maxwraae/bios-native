@@ -1,5 +1,7 @@
-//! The floating tool row at the foot of the editor pane, `.canvas-tools`: Back and Forward, the
-//! view, and the panels, opaque pills centred over whatever is drawn, with a scrim under them.
+//! The tool row, `.canvas-tools`: Back and Forward, the view, and the panels, white pills in the
+//! top right corner of the sequence, always there (Max, 2026-12-05). The foot of the pane is kept
+//! for what is being made or searched for: the row used to stand there, and Find, taking its place,
+//! took the view and Back with it.
 //!
 //! Native keeps only what changes what you EDIT down here (Max, 2026-11-25). The map's style and
 //! the layers moved to the map's own top right corner (`map_tools`), because they change what you
@@ -9,9 +11,8 @@
 //!
 //! The web's tooltips are its own ink pill after two seconds; here they are egui's.
 
-use bios_layout::pane::{Focus, TOOLS_AIR, TOOLS_H};
-use egui::epaint::{Mesh, Vertex, WHITE_UV};
-use egui::{Pos2, Rect, Shape, Ui, pos2, vec2};
+use bios_layout::pane::{Focus, TOOLS_H};
+use egui::{Pos2, Rect, Ui, pos2, vec2};
 
 use crate::lucide;
 use crate::primitives::{Face, Material, Segment, group, group_width};
@@ -57,9 +58,6 @@ const ICON: f32 = 15.0;
 const GAP_OUTER: f32 = theme::TOKENS.space.tool_group_gap;
 const GAP_INNER: f32 = theme::TOKENS.space.sm;
 
-/// The scrim's run-up above the row, where it fades out.
-const SCRIM_RUN: f32 = bios_layout::pane::SCRIM_RUN as f32;
-
 /// Where the row put the panels' buttons, for a popover to hang from.
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
@@ -69,17 +67,12 @@ pub struct Placed {
     pub row: Rect,
 }
 
-/// Draws the row in `pane`, standing with its bottom at `bottom` (the floor less `--tools-air`).
-pub fn show(ui: &mut Ui, pane: Rect, bottom: f32, tools: &Tools) -> (Option<Action>, Placed) {
-    // Map only, nothing scrolls under the row, so there is nothing for a fade to lift it off.
-    if tools.focus != Focus::Map {
-        scrim(ui, pane, bottom);
-    }
-    let undo_tip = "Back (⌘Z)";
-    let redo_tip = "Forward (⌘⇧Z)";
+type Groups<'a> = ([Segment<'a>; 2], [Segment<'a>; 3], [Segment<'a>; 2]);
+
+fn groups(tools: &Tools) -> Groups<'static> {
     let history = [
-        Segment { face: Face::Icon(lucide::UNDO_2, ICON), active: false, enabled: tools.can_undo, tip: undo_tip },
-        Segment { face: Face::Icon(lucide::REDO_2, ICON), active: false, enabled: tools.can_redo, tip: redo_tip },
+        Segment { face: Face::Icon(lucide::UNDO_2, ICON), active: false, enabled: tools.can_undo, tip: "Back (⌘Z)" },
+        Segment { face: Face::Icon(lucide::REDO_2, ICON), active: false, enabled: tools.can_redo, tip: "Forward (⌘⇧Z)" },
     ];
     let views = [
         Segment { face: Face::Icon(lucide::SQUARE, ICON), active: tools.focus == Focus::Map, enabled: true, tip: "Map only" },
@@ -95,10 +88,26 @@ pub fn show(ui: &mut Ui, pane: Rect, bottom: f32, tools: &Tools) -> (Option<Acti
         },
         Segment { face: Face::Icon(lucide::TAGS, ICON), active: tools.side == Some(Side::Contents), enabled: true, tip: "Features & annotations" },
     ];
-    let widths = [group_width(ui, &history, false), group_width(ui, &views, true), group_width(ui, &panels, true)];
+    (history, views, panels)
+}
+
+fn widths(ui: &Ui, (history, views, panels): &Groups) -> [f32; 3] {
+    [group_width(ui, history, false), group_width(ui, views, true), group_width(ui, panels, true)]
+}
+
+/// The row's width, for whoever has to make room for it.
+pub fn width(ui: &Ui, tools: &Tools) -> f32 {
+    widths(ui, &groups(tools)).iter().sum::<f32>() + GAP_OUTER + GAP_INNER
+}
+
+/// Draws the row with its top right corner at `corner`.
+pub fn show(ui: &mut Ui, corner: Pos2, tools: &Tools) -> (Option<Action>, Placed) {
+    let all = groups(tools);
+    let widths = widths(ui, &all);
+    let (history, views, panels) = all;
     let total: f32 = widths.iter().sum::<f32>() + GAP_OUTER + GAP_INNER;
-    let top = bottom - TOOLS_H as f32;
-    let mut x = (pane.center().x - total / 2.0).round();
+    let top = corner.y.round();
+    let mut x = (corner.x - total).round();
     let row = Rect::from_min_size(pos2(x, top), vec2(total, TOOLS_H as f32));
     let mut action = None;
     if let Some(i) = group(ui, pos2(x, top), &history, Material::Float, false) {
@@ -115,30 +124,4 @@ pub fn show(ui: &mut Ui, pane: Rect, bottom: f32, tools: &Tools) -> (Option<Acti
     // 1px ring + 2px padding, then 30-wide segments 1px apart.
     let seg = |i: f32| Rect::from_min_size(pos2(x + 3.0 + i * 31.0, top + 2.0), vec2(30.0, 30.0));
     (action, Placed { enzymes: seg(0.0), contents: seg(1.0), row })
-}
-
-/// The fade under the row (`.canvas-tools::before`): the paper coming back up under the buttons. A
-/// `--cell` gradient from full at the floor to 55% at the top, under a mask that holds 92% for the
-/// bottom third and fades to nothing. The web also blurs what is behind by 7px; that is not drawn.
-fn scrim(ui: &Ui, pane: Rect, bottom: f32) {
-    let floor = bottom + TOOLS_AIR as f32;
-    let height = TOOLS_H as f32 + TOOLS_AIR as f32 + SCRIM_RUN;
-    let painter = ui.painter().with_clip_rect(pane);
-    let mut mesh = Mesh::default();
-    let steps = 24;
-    for k in 0..=steps {
-        let t = k as f32 / steps as f32;
-        let y = floor - t * height;
-        let ground = 1.0 - 0.45 * t;
-        let mask = if t <= 0.34 { 0.92 } else { 0.92 * (1.0 - (t - 0.34) / 0.66) };
-        let color = theme::alpha(theme::TOKENS.color.cell, ground * mask);
-        let base = mesh.vertices.len() as u32;
-        mesh.vertices.push(Vertex { pos: Pos2::new(pane.left(), y), uv: WHITE_UV, color });
-        mesh.vertices.push(Vertex { pos: Pos2::new(pane.right(), y), uv: WHITE_UV, color });
-        if k > 0 {
-            mesh.add_triangle(base - 2, base - 1, base);
-            mesh.add_triangle(base - 1, base + 1, base);
-        }
-    }
-    painter.add(Shape::mesh(mesh));
 }

@@ -82,7 +82,7 @@ fn the_tag_button_asks_for_contents() {
     let mut asked = Vec::new();
     for events in [Vec::new(), press, release] {
         let input = RawInput { screen_rect: Some(screen), events, ..RawInput::default() };
-        let out = ctx.run_ui(input, |ui| asked.push(canvas_tools::show(ui, screen, 516.0, &tools).0));
+        let out = ctx.run_ui(input, |ui| asked.push(canvas_tools::show(ui, pos2(531.0, 482.0), &tools).0));
         out.drop_without_applying_deltas();
     }
     assert!(asked.contains(&Some(Action::Panel(Panel::Contents))), "{asked:?}");

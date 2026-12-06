@@ -29,6 +29,9 @@ fn release(at: Pos2) -> Vec<Event> {
     vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]
 }
 
+/// The row's top right corner: it is 262 wide, so it starts at 269 and stands 482 to 516.
+const CORNER: Pos2 = pos2(531.0, 482.0);
+
 fn tools() -> Tools {
     Tools { can_undo: false, can_redo: true, focus: Focus::Split, open: None, side: None }
 }
@@ -42,7 +45,7 @@ fn row(batches: Vec<Vec<Event>>) -> Vec<Option<Action>> {
     for events in std::iter::once(Vec::new()).chain(batches) {
         let mut action = None;
         let out = ctx.run_ui(input(events), |ui| {
-            action = canvas_tools::show(ui, Rect::from_min_size(Pos2::ZERO, SCREEN), 516.0, &tools).0;
+            action = canvas_tools::show(ui, CORNER, &tools).0;
         });
         out.drop_without_applying_deltas();
         asked.push(action);
@@ -52,7 +55,7 @@ fn row(batches: Vec<Vec<Event>>) -> Vec<Option<Action>> {
 
 #[test]
 fn a_press_on_a_segment_asks_for_it() {
-    // The row is 262 wide, centred at 400, so it starts at 269. "Map only" is the first segment
+    // The row is 262 wide and starts at 269. "Map only" is the first segment
     // of the view group, which now follows the history straight away: 269 + 77 + 14 + 3 + 15.
     let at = pos2(378.0, 499.0);
     let asked = row(vec![press(at), release(at)]);
