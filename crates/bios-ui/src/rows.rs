@@ -11,7 +11,7 @@ use bios_core::acts::{Graph, Target};
 use bios_core::binders::{BinderSite, annealed_bases, site_label};
 use bios_core::duplex::AlignRun;
 use bios_core::enzymes::{self, COMMON_ENZYMES, CutSite, OverhangKind};
-use bios_core::find_align::{AlignHit, DRAWN_LIMIT, hit_runs, probe_name, template_aligned_bases};
+use bios_core::find_align::{AlignHit, DRAWN_LIMIT, hit_runs, template_aligned_bases};
 use bios_core::parts::is_part;
 use bios_core::{Construct, Feature, Strand, seq};
 use bios_layout::cuts::{self, Cut, RowCut};
@@ -42,10 +42,13 @@ const SELECTION_EDGE: f32 = 0.6;
 const CARET_TAG_Y: f64 = -track::ROW_GAP / 2.0;
 /// How near a fiftieth's number may be to the caret's before it gives way.
 const CARET_CLEAR: f64 = 36.0;
-/// Air over the first row: the half gap every row has below it, and half a gap more, so the
-/// caret's number over the first row stands whole under the divider. With only the half gap the
-/// tag's top half was cut off whenever the rows were scrolled to the top (Max, 2026-12-04).
-const TOP_AIR: f64 = layout::SHEET_AIR + track::ROW_GAP / 2.0;
+/// Air over the first row: the tool row in the top right corner (Max, 2026-12-05: "always there"),
+/// then a whole gap, so the caret's number over the first row stands whole under it. With only the
+/// half gap the tag's top half was cut off whenever the rows were scrolled to the top (Max,
+/// 2026-12-04).
+const TOP_AIR: f64 = TOOLS_INSET as f64 + bios_layout::pane::TOOLS_H + track::ROW_GAP;
+/// How far the tool row stands in from the rows' top and right edges.
+pub const TOOLS_INSET: f32 = 8.0;
 
 /// An oligo drawn in the primer lane that is not one of the construct's features: a held binder's
 /// site, or one of Find's alignments. Neither is in the file.
@@ -390,7 +393,8 @@ fn shown_probe(index: usize, h: &AlignHit, c: &Construct) -> Shown {
     Shown {
         index: usize::MAX,
         oligo: Some(Oligo::Probe(index)),
-        name: probe_name(h),
+        // Only its name: how it fits is the selection pill's to say, and its hover card's.
+        name: "probe".to_string(),
         color: theme::TOKENS.color.primer_edge,
         start: (h.alignment.start % n) as i64,
         end: (h.alignment.end % n) as i64,
@@ -774,6 +778,9 @@ pub struct Seen {
     /// The middle of the clear air between the row that piece is in and the row above it, where
     /// the selection's pill stands without covering bases or lanes.
     pub selection_gap: Option<f32>,
+    /// The number tagging the selection's last base, or its first when the last is not on screen:
+    /// where + Primer and + Annotate stand, by the thing being made.
+    pub selection_end: Option<Rect>,
     /// The feature or primer bar under the pointer: which of the construct's features, and its
     /// box on screen.
     pub bar: Option<(usize, Rect)>,
@@ -814,6 +821,7 @@ pub fn seen(ctx: &egui::Context) -> Seen {
     Seen {
         selection: rows.selection,
         selection_gap: rows.selection_gap,
+        selection_end: rows.selection_end,
         bar: rows.bar.or(strip.bar),
         cut: rows.cut.or(strip.cut),
         cut_distance: rows.cut_distance.or(strip.cut_distance),
@@ -1573,8 +1581,11 @@ impl Sheet<'_> {
         self.leaving(row, off, &bands);
         self.cut_site(row, off, &bands);
         let caret = self.caret_in(row);
+        // The numbers the rule gives way to: the caret's, or a selection's two ends.
+        let ends = Self::ends(&pieces);
+        let clear: Vec<f64> = caret.map(|(_, x)| x).into_iter().chain(ends.iter().map(|e| e.1)).collect();
         if self.plan.tracks.axis {
-            self.rules(row, off + track::SPACER, off + bands.after_strands, caret);
+            self.rules(row, off + track::SPACER, off + bands.after_strands, &clear);
         }
         // Under every bar and name, so they show in the air between the lanes and across the
         // bases and never cut through a label.
@@ -1610,6 +1621,7 @@ impl Sheet<'_> {
         // the molecule and everything else in the row is about one place in it.
         self.interactions(&content.inter);
         self.caret_position(caret);
+        self.end_positions(&ends);
     }
 
     /// Whether this feature steps back: the layer is asking what is wired to the lit feature, and
@@ -1829,6 +1841,47 @@ impl Sheet<'_> {
         self.painter.line_segment([pos2(self.at(x, 0.0).x, tag.bottom()), self.at(x, 0.0)], Stroke::new(1.5, theme::TOKENS.color.ink));
     }
 
+    /// A selection's ends in this row: the base each edge closes, 1-based, its x, and whether it
+    /// is the left edge. An edge that only carries on into the next row has no number.
+    fn ends(pieces: &[layout::Span]) -> Vec<(usize, f64, bool)> {
+        let mut ends = Vec::new();
+        for span in pieces {
+            if !span.clipped_left {
+                ends.push((usize::try_from(span.start + 1).unwrap_or(0), span.x_start, true));
+            }
+            if !span.clipped_right {
+                ends.push((usize::try_from(span.end + 1).unwrap_or(0), span.x_start + span.width, false));
+            }
+        }
+        ends
+    }
+
+    /// The selection's first and last base, on its two edges where the caret's number stands
+    /// (Max, 2026-12-04: marking something should say where it starts and ends). Each number
+    /// stands outside its edge, the left one ending at the left edge and the right one starting
+    /// at the right, so a short selection never puts one on the other.
+    fn end_positions(&self, ends: &[(usize, f64, bool)]) {
+        let width = self.plan.metrics.content_width;
+        for &(base, x, left) in ends {
+            let text = crate::selection_readout::thousands(base);
+            let galley =
+                self.painter.layout_no_wrap(text, theme::mono_weight(theme::TOKENS.text.ruler, Weight::Semibold), theme::TOKENS.color.on_accent);
+            let size = galley.size() + vec2(8.0, 2.0);
+            let w = f64::from(size.x);
+            let x0 = if left { x - w } else { x };
+            let x0 = x0.clamp(0.0, (width - w).max(0.0));
+            let tag = Rect::from_min_size(self.at(x0, CARET_TAG_Y) - vec2(0.0, size.y / 2.0), size);
+            self.painter.rect_filled(tag, theme::TOKENS.radius.tag, theme::TOKENS.color.sana_blue);
+            self.painter.galley(tag.center() - galley.size() / 2.0, galley, theme::TOKENS.color.on_accent);
+            if self.painter.clip_rect().contains_rect(tag) {
+                let mut seen = self.seen.borrow_mut();
+                if !left || seen.selection_end.is_none() {
+                    seen.selection_end = Some(tag);
+                }
+            }
+        }
+    }
+
     /// The horizontal zebra: every other row on a faint band of the ink, so a row and everything
     /// stacked on it read as one block. Paper, not a highlight; drawn under everything.
     fn band(&self, row: Row) {
@@ -1842,7 +1895,7 @@ impl Sheet<'_> {
     /// stands in the gap over the row, over its own base. It used to hang from a line run the whole
     /// height of the row, which cut through every bar and name in between and looked like the caret
     /// one base away.
-    fn rules(&self, row: Row, top: f64, bottom: f64, caret: Option<(i64, f64)>) {
+    fn rules(&self, row: Row, top: f64, bottom: f64, clear: &[f64]) {
         if bottom <= top {
             return;
         }
@@ -1855,8 +1908,8 @@ impl Sheet<'_> {
                 ((top - REACH).max(0.0), (bottom + REACH).min(row_bottom), if fiftieth { RULE_FIFTIETH } else { RULE_TENTH })
             };
             self.line((rule.x, y1), (rule.x, y2), rule.w as f32, theme::alpha(theme::TOKENS.color.ink, strength));
-            // The caret's own number takes the place of one it would sit on.
-            if fiftieth && caret.is_none_or(|(_, x)| (x - rule.x).abs() > CARET_CLEAR) {
+            // The caret's own number, or a selection end's, takes the place of one it would sit on.
+            if fiftieth && clear.iter().all(|x| (x - rule.x).abs() > CARET_CLEAR) {
                 // The base the rule closes, 1-based, standing over that base.
                 let over = layout::center_of_base(rule.bp, row, self.plan.metrics.char_width);
                 self.text(

@@ -1,13 +1,22 @@
 //! The small sheet that turns a selection into a feature or a primer: a name, which way it
-//! reads, and for a feature why it is here, what it serves and what it is (Bios
-//! `editor/AskSheet.tsx`). Only the name has to be filled in; nothing hides behind a click, so the
-//! chips are on screen at once. Enter lands it from the name field and Escape lets go.
+//! reads, for a primer whether it is unique and clean, and for a feature why it is here, what it
+//! serves and what it is (Bios `editor/AskSheet.tsx`). Only the name has to be filled in; nothing
+//! hides behind a click, so the chips are on screen at once. Enter lands it from the name field
+//! and Escape lets go.
+//!
+//! Where native differs (Max, 2026-12-04): both verbs open this one sheet, a popover rising from
+//! the verb that was pressed on the selection's pill, in the bar's white. The primer was a form
+//! squeezed into the pill and the feature a sheet over the map, two looks in two places.
 
-use egui::{Align, Align2, Key, Layout, RichText, Stroke, vec2};
+use egui::{Align, Align2, Color32, Key, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke, pos2, vec2};
 
 use crate::theme;
 
 pub const WIDTH: f32 = 460.0;
+/// The primer's sheet asks less, so it is narrower.
+const PRIMER_WIDTH: f32 = 320.0;
+/// The point under the sheet, aimed at the verb.
+const ARROW: f32 = 7.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum What {
@@ -98,6 +107,8 @@ pub struct Ask {
     all_targets: bool,
     /// The name field takes the keyboard on the first frame.
     focused: bool,
+    /// The selection it was opened for (first and last base); another selection lets it go.
+    pub span: Option<(usize, usize)>,
 }
 
 impl Ask {
@@ -112,7 +123,14 @@ impl Ask {
             targets: Vec::new(),
             all_targets: false,
             focused: false,
+            span: None,
         }
+    }
+
+    /// The same sheet, opened for the selection `span`.
+    pub fn over(mut self, span: (usize, usize)) -> Ask {
+        self.span = Some(span);
+        self
     }
 
     /// The same sheet offering `targets` to serve, the nearest to `span` (first and last base)
@@ -122,6 +140,7 @@ impl Ask {
         let here = mid(span.0, span.1);
         targets.sort_by(|a, b| (mid(a.start, a.end) - here).abs().total_cmp(&(mid(b.start, b.end) - here).abs()));
         self.targets = targets;
+        self.span = Some(span);
         self
     }
 
@@ -162,27 +181,71 @@ pub enum Outcome {
     Cancelled,
 }
 
-/// Draws the sheet with its top right corner at `corner` and says whether it was settled.
-pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outcome> {
+/// A choice in the sheet: the tool row's lit chip when picked, a hairline ring when not.
+fn pick(ui: &mut egui::Ui, label: &str, on: bool) -> bool {
+    let text = RichText::new(label).font(theme::sans(theme::TOKENS.text.ui)).color(theme::TOKENS.color.ink);
+    let button = egui::Button::new(text)
+        .fill(if on { theme::TOKENS.color.cell_active } else { Color32::TRANSPARENT })
+        .stroke(Stroke::new(1.0, if on { theme::TOKENS.color.cell_active } else { theme::TOKENS.color.hairline_strong }))
+        .corner_radius(theme::TOKENS.radius.pill);
+    ui.add(button).clicked()
+}
+
+/// The sheet's one action: the selection's blue.
+fn primary(ui: &mut egui::Ui, label: &str) -> bool {
+    let text = RichText::new(label).font(theme::sans_weight(theme::TOKENS.text.ui, theme::Weight::Medium)).color(theme::TOKENS.color.on_accent);
+    let button = egui::Button::new(text).fill(theme::TOKENS.color.sana_blue).stroke(Stroke::NONE).corner_radius(theme::TOKENS.radius.pill);
+    ui.add(button).clicked()
+}
+
+/// A field's well: the row's hover grey, so it reads as a place to type on the white.
+fn well() -> egui::Frame {
+    egui::Frame::new().fill(theme::TOKENS.color.row_hover).corner_radius(theme::TOKENS.radius.sm).inner_margin(egui::Margin::symmetric(10, 7))
+}
+
+fn label(ui: &mut egui::Ui, words: &str) {
+    ui.label(RichText::new(words).font(theme::sans(theme::TOKENS.text.small)).color(theme::TOKENS.color.muted));
+}
+
+/// Draws the sheet rising from `point`, the top middle of the verb that opened it, kept inside
+/// `room`, and says whether it was settled. `verdict` is the primer's: where it anneals and whether
+/// the design is clean ([`crate::selection_readout::verdict`]).
+pub fn show(ui: &mut egui::Ui, point: Pos2, room: Rect, ask: &mut Ask, verdict: Option<&(String, bool, Vec<String>)>) -> Option<Outcome> {
     let mut outcome = None;
+    let width = match ask.what {
+        What::Feature => WIDTH,
+        What::Primer => PRIMER_WIDTH,
+    };
+    let radius = theme::TOKENS.radius.popover;
     // In a layer of its own above the sequence, so that a press on the sheet is the sheet's and
     // never a caret in the bases under it.
-    let area = egui::Area::new(egui::Id::unique("ask")).order(egui::Order::Foreground).pivot(Align2::RIGHT_TOP).fixed_pos(corner).fade_in(false);
-    area.show(ui.ctx(), |ui| {
+    let area = egui::Area::new(egui::Id::unique("ask"))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(pos2(point.x, point.y - 4.0 - ARROW))
+        .constrain_to(room)
+        .fade_in(false);
+    let shown = area.show(ui.ctx(), |ui| {
         egui::Frame::new()
-            .fill(theme::TOKENS.color.canvas)
-            .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline_strong))
-            .corner_radius(theme::TOKENS.radius.tab)
+            .fill(theme::TOKENS.color.float)
+            .stroke(Stroke::new(1.0, theme::TOKENS.color.glass_edge))
+            .corner_radius(radius)
+            .shadow(egui::Shadow { offset: [0, 10], blur: 32, spread: 0, color: Color32::from_black_alpha(46) })
             .inner_margin(theme::TOKENS.space.lg)
             .show(ui, |ui| {
-                ui.set_width(WIDTH - 24.0);
+                ui.set_width(width - 24.0);
                 ui.spacing_mut().item_spacing = vec2(theme::TOKENS.space.sm, theme::TOKENS.space.md);
-                let hint = match ask.what {
-                    What::Feature => "Name",
-                    What::Primer => "Name this primer",
+                let (title, hint) = match ask.what {
+                    What::Feature => ("Annotate", "Name what this is"),
+                    What::Primer => ("New primer", "Name this primer"),
                 };
+                label(ui, title);
                 let field = ui.add(
-                    egui::TextEdit::singleline(&mut ask.name).hint_text(hint).desired_width(f32::INFINITY).font(theme::sans(theme::TOKENS.text.lead)),
+                    egui::TextEdit::singleline(&mut ask.name)
+                        .hint_text(hint)
+                        .frame(well())
+                        .desired_width(f32::INFINITY)
+                        .font(theme::sans(theme::TOKENS.text.lead)),
                 );
                 if !ask.focused {
                     field.request_focus();
@@ -196,29 +259,45 @@ pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outc
                     ui.add(
                         egui::TextEdit::multiline(&mut ask.why)
                             .hint_text("Why it's here — e.g. so GFP can be seen on a western")
+                            .frame(well())
                             .desired_rows(2)
                             .desired_width(f32::INFINITY)
                             .font(theme::sans(theme::TOKENS.text.body)),
                     );
                 }
                 ui.horizontal(|ui| {
-                    if chip(ui, "top strand →", ask.forward) {
+                    if pick(ui, "top strand →", ask.forward) {
                         ask.forward = true;
                     }
-                    if chip(ui, "← bottom strand", !ask.forward) {
+                    if pick(ui, "← bottom strand", !ask.forward) {
                         ask.forward = false;
                     }
                 });
+                if let Some((words, warn, flags)) = verdict.filter(|_| ask.what == What::Primer) {
+                    let (ink, dot) = if *warn {
+                        (theme::TOKENS.color.warn_text, theme::TOKENS.color.warn_dot)
+                    } else {
+                        (theme::TOKENS.color.ink, theme::TOKENS.color.accent)
+                    };
+                    let font = theme::sans(theme::TOKENS.text.ui);
+                    let galley = ui.painter().layout_no_wrap(words.clone(), font, ink);
+                    let (r, response) = ui.allocate_exact_size(vec2(12.0 + galley.size().x, galley.size().y.max(16.0)), Sense::hover());
+                    ui.painter().circle_filled(pos2(r.left() + 3.5, r.center().y), 3.5, dot);
+                    ui.painter().galley(pos2(r.left() + 12.0, r.center().y - galley.size().y / 2.0), galley, ink);
+                    if !flags.is_empty() {
+                        response.on_hover_text(flags.join(" · "));
+                    }
+                }
                 if ask.what == What::Feature {
-                    ui.label(RichText::new("What it serves").font(theme::sans(theme::TOKENS.text.small)).color(theme::TOKENS.color.muted));
+                    label(ui, "What it serves");
                     ui.horizontal_wrapped(|ui| {
-                        if chip(ui, "the construct", ask.serves == Some(Serves::Construct)) {
+                        if pick(ui, "the construct", ask.serves == Some(Serves::Construct)) {
                             ask.serves = if ask.serves == Some(Serves::Construct) { None } else { Some(Serves::Construct) };
                         }
                         let mut picked = None;
                         for t in ask.shown_targets() {
                             let on = ask.serves == Some(Serves::Feature(t.id.clone()));
-                            if chip(ui, &t.name, on) {
+                            if pick(ui, &t.name, on) {
                                 picked = Some(if on { None } else { Some(Serves::Feature(t.id.clone())) });
                             }
                         }
@@ -226,14 +305,14 @@ pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outc
                             ask.serves = serves;
                         }
                         let hidden = ask.targets.len() - ask.shown_targets().len();
-                        if hidden > 0 && chip(ui, &format!("+{hidden} more"), false) {
+                        if hidden > 0 && pick(ui, &format!("+{hidden} more"), false) {
                             ask.all_targets = true;
                         }
                     });
-                    ui.label(RichText::new("What it is").font(theme::sans(theme::TOKENS.text.small)).color(theme::TOKENS.color.muted));
+                    label(ui, "What it is");
                     ui.horizontal_wrapped(|ui| {
-                        for (i, (label, _, _)) in KINDS.iter().enumerate() {
-                            if chip(ui, label, ask.kind == Some(i)) {
+                        for (i, (name, _, _)) in KINDS.iter().enumerate() {
+                            if pick(ui, name, ask.kind == Some(i)) {
                                 ask.kind = if ask.kind == Some(i) { None } else { Some(i) };
                             }
                         }
@@ -244,15 +323,25 @@ pub fn show(ui: &mut egui::Ui, corner: egui::Pos2, ask: &mut Ask) -> Option<Outc
                         What::Feature => "Make feature",
                         What::Primer => "Add primer",
                     };
-                    if chip(ui, go, true) {
+                    if primary(ui, go) {
                         outcome = Some(Outcome::Done);
                     }
-                    if chip(ui, "Cancel", false) {
+                    if pick(ui, "Cancel", false) {
                         outcome = Some(Outcome::Cancelled);
                     }
                 });
             });
     });
+    // The point, aimed at the verb, in the sheet's white over its own edge.
+    let sheet = shown.response.rect;
+    let x = point.x.clamp(sheet.left() + radius + ARROW, sheet.right() - radius - ARROW);
+    let base = sheet.bottom() - 1.0;
+    let painter = ui.ctx().layer_painter(shown.response.layer_id);
+    let edge = Stroke::new(1.0, theme::TOKENS.color.glass_edge);
+    let (l, r, tip) = (pos2(x - ARROW - 1.0, base), pos2(x + ARROW + 1.0, base), pos2(x, base + ARROW));
+    painter.add(Shape::convex_polygon(vec![l, r, tip], theme::TOKENS.color.float, Stroke::NONE));
+    painter.line_segment([l, tip], edge);
+    painter.line_segment([tip, r], edge);
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         outcome = Some(Outcome::Cancelled);
     }

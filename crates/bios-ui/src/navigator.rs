@@ -67,15 +67,14 @@ struct Held {
     width: f64,
 }
 
-/// Draws the seam in `rect` (the full-bleed band at the pane's floor, `--navigator-h` tall) and
+/// Draws the seam in `rect` (the band under the map, `--navigator-h` tall) and
 /// moves `vp` as the hand asks. `ring` is the map style's choice, which decides ring or line as
 /// the width changes.
 pub fn show(ui: &mut Ui, rect: Rect, l: i64, rail: Rail<'_>, vp: &mut Viewport, ring: bool) {
     let Rail { features, primers, cuts } = rail;
     let painter = ui.painter().with_clip_rect(rect);
-    painter.rect_filled(rect, 0.0, theme::TOKENS.color.cell_sunken);
-    painter.hline(rect.x_range(), rect.top() + 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
-    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
+    // No ground and no rules of its own: it is the map's lower edge, on the map's paper (Max,
+    // 2026-12-04: the grey band felt like a third thing wedged between the map and the rows).
     if l <= 0 {
         return;
     }

@@ -6,7 +6,7 @@ use bios_core::enzymes::OverhangKind;
 use bios_core::find_align::describe_hit;
 use bios_core::seq::clean_seq;
 use bios_engine::editor::edit::Direction;
-use bios_ui::ask::{self, Ask};
+use bios_ui::ask;
 use bios_ui::binder_card;
 use bios_ui::cut_hover;
 use bios_ui::feature_card::{self, FeatureCard};
@@ -15,7 +15,7 @@ use bios_ui::primer_card::{self, PrimerFacts};
 use bios_ui::row_menu::{self, Action, CutHere, Outcome as MenuOutcome, RowMenu, Thing, menu_groups};
 use bios_ui::rows;
 use bios_ui::selection_readout::{self, Outcome, Selected};
-use egui::{Rect, pos2, vec2};
+use egui::{Rect, pos2};
 use serde_json::json;
 
 use crate::{App, menus};
@@ -114,14 +114,16 @@ impl App {
 
     /// Everything that floats over the rows and the map, drawn after both.
     /// `pane` is the editor's whole area, which the read-out keeps inside.
-    /// `content` is what the map and the rows were given: the pane less the side panel and Find's
-    /// band, which the Find bar centres on.
-    pub(crate) fn floating(&mut self, ui: &mut egui::Ui, pane: Rect, rows_rect: Rect, tools: Rect, content: Rect) {
+    /// `content` is what the map and the rows were given, the pane less the side panel, stepped left
+    /// as far as the Find bar has to be for the pill: the Find bar centres on it. `foot` is where
+    /// the foot's pills stand their bottoms.
+    pub(crate) fn floating(&mut self, ui: &mut egui::Ui, pane: Rect, rows_rect: Rect, foot: f32, content: Rect) {
         let seen = rows::seen(ui.ctx());
         // The panel first: its Escape gives way to a field of the others that has the keys.
         self.feature_card(ui, rows_rect, &seen);
-        self.readout(ui, pane, &seen, tools);
-        self.find_bar(ui, Rect::from_x_y_ranges(content.x_range(), pane.y_range()));
+        // The foot is for what is being searched for and made: Find, and the read-out beside it.
+        let bar = self.find_bar(ui, content, foot);
+        self.readout(ui, pane, rows_rect, &seen, bar, foot);
         self.row_menu(ui, &seen);
         self.hover_cards(ui.ctx(), &seen);
         self.primer_drag_frame(ui.ctx());
@@ -154,7 +156,7 @@ impl App {
         if let Some((rows::Oligo::Probe(index), rect)) = seen.oligo
             && let Some(hit) = self.ed.oligos.aligner.hits(self.revision).get(index)
         {
-            let mut parts = vec![bios_core::find_align::probe_name(hit)];
+            let mut parts = vec!["probe".to_string()];
             parts.extend(bios_core::find_align::describe_hit(hit, Some(opened.construct.len())).split(" · ").map(str::to_string));
             cut_hover::show(ctx, &parts, rect);
         }
@@ -420,10 +422,9 @@ impl App {
         self.show_editing(None, true);
     }
 
-    fn find_bar(&mut self, ui: &mut egui::Ui, pane: Rect) {
-        let Some((mut bar, mut matches, revision)) = self.ed.find.take() else {
-            return;
-        };
+    /// The Find bar, at the foot of `pane` with its bottom at `bottom`; gives the rect it took.
+    fn find_bar(&mut self, ui: &mut egui::Ui, pane: Rect, bottom: f32) -> Option<Rect> {
+        let (mut bar, mut matches, revision) = self.ed.find.take()?;
         // The query goes to the aligner, off this thread; its answer re-seeds the list at the first
         // fit, as a new query does.
         let bases = bar.aligns().then(|| clean_seq(&bar.query));
@@ -443,7 +444,7 @@ impl App {
             matches = self.matches_of(&bar);
             bar.index = bar.index.min(matches.len().saturating_sub(1));
         }
-        let outcome = find_bar::show(ui, pane, &mut bar, &matches, &aligning);
+        let (outcome, took) = find_bar::show(ui, pane, bottom, &mut bar, &matches, &aligning);
         self.ed.find = Some((bar, matches, self.revision));
         if arrived {
             self.find_again();
@@ -463,13 +464,6 @@ impl App {
                 self.show_sequence();
                 self.find_again();
             }
-            Some(find_bar::Outcome::Keep) => {
-                if let Some(query) = bases {
-                    self.add_binder(&query);
-                }
-                self.ed.oligos.aligner.clear();
-                self.ed.find = None;
-            }
             Some(find_bar::Outcome::Step(by)) => {
                 if let Some((bar, matches, _)) = &mut self.ed.find
                     && !matches.is_empty()
@@ -485,63 +479,73 @@ impl App {
             }
             None => {}
         }
+        Some(took)
     }
 
-    /// The selection's pill, or the sheet it turns into for + Feature. It stands down while the
-    /// pointer is over a primer, whose own card says the same things (`primerHover.ts`).
-    fn readout(&mut self, ui: &mut egui::Ui, pane: Rect, seen: &rows::Seen, tools: Rect) {
+    /// The selection's pill at the foot, beside the Find bar while it is open; the two verbs by
+    /// the selection's own number in the rows; and the sheet a verb opens, above the pill, so it
+    /// covers nothing being made. Shown whenever there is a selection: while dragging, over a
+    /// primer, and on a Find hit, which it then describes (Max, 2026-12-04: things hidden, and not
+    /// where you expect them; 2026-12-05: the verbs "right there where I am making it").
+    fn readout(&mut self, ui: &mut egui::Ui, pane: Rect, rows_rect: Rect, seen: &rows::Seen, bar: Option<Rect>, foot: f32) {
         let Some(opened) = &self.opened else {
             return;
         };
+        self.ed.bar_widths = (bar.map_or(0.0, |b| b.width()), 0.0);
         let Some((start, end)) = self.ed.cursor.selection else {
-            self.ed.primer_ask = None;
+            self.ed.ask = None;
             return;
         };
+        // A new selection lets go of a sheet opened for the last one.
+        if self.ed.ask.as_ref().is_some_and(|a| a.span.is_some_and(|span| span != (start, end))) {
+            self.ed.ask = None;
+        }
+        let selected = Selected::of(&opened.construct, start, end);
+        // What Find found here, when the selection is exactly one of its hits.
+        let note = self
+            .ed
+            .find
+            .as_ref()
+            .and_then(|(_, matches, _)| matches.iter().find(|m| (m.start, m.end) == (start, end)))
+            .and_then(|m| selection_readout::hit_note(&m.label));
+        // A side panel keeps its strip.
+        let side = if self.ed.pane.side.is_some() { bios_ui::side_panel::WIDTH + 24.0 } else { 0.0 };
+        let room = Rect::from_min_max(pane.min, pos2(pane.right() - side, pane.bottom()));
+        let open = self.ed.ask.as_ref().map(|a| a.what);
+        // The verbs stand by the number on the selection's end, once the selection is let go of;
+        // a drag going on is still choosing what to make. With that number off screen, in the pill.
+        let dragging = ui.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging());
+        let tag = seen.selection_end.filter(|tag| rows_rect.intersects(*tag));
+        let by_selection = tag.filter(|_| !dragging).map(|tag| selection_readout::verbs(ui, tag, rows_rect, &selected, open));
+        let drawn = selection_readout::show(ui, &selected, note.as_deref(), selection_readout::Foot { bar, bottom: foot, room }, tag.is_none(), open);
+        self.ed.bar_widths.1 = drawn.full;
         if let Some(mut sheet) = self.ed.ask.take() {
-            let top_left = selection_readout::placement(seen.selection, None, vec2(ask::WIDTH, 330.0), pane);
-            match ask::show(ui, top_left + vec2(ask::WIDTH, 0.0), &mut sheet) {
+            let verdict = (sheet.what == ask::What::Primer).then(|| selection_readout::verdict(&selected.bases, selected.sites)).flatten();
+            // Over the pill, at the foot: what is being made stands where the person looks for it,
+            // and off the bases it is made from.
+            let point = if tag.is_none() {
+                if sheet.what == ask::What::Primer { drawn.primer.center_top() } else { drawn.feature.center_top() }
+            } else {
+                drawn.rect.center_top()
+            };
+            match ask::show(ui, point, room.shrink(8.0), &mut sheet, verdict.as_ref()) {
                 Some(ask::Outcome::Done) => self.land(&sheet),
                 Some(ask::Outcome::Cancelled) => {}
                 None => self.ed.ask = Some(sheet),
             }
-            return;
         }
-        // A new selection lets go of an ask opened for the last one.
-        if self.ed.primer_ask.as_ref().is_some_and(|a| a.span != (start, end)) {
-            self.ed.primer_ask = None;
-        }
-        if !ui.input(|i| i.pointer.primary_down()) {
-            self.ed.sweeping = false;
-        }
-        if self.ed.sweeping && self.ed.primer_ask.is_none() {
-            return;
-        }
-        let on_primer = seen.bar.and_then(|(i, _)| opened.construct.features.get(i)).is_some_and(|f| f.kind == "primer_bind");
-        if on_primer && self.ed.primer_ask.is_none() {
-            return;
-        }
-        // Where the Find bar already describes this exact span, the pill would only repeat it.
-        let hits: Vec<(usize, usize)> =
-            self.ed.find.as_ref().map(|(_, matches, _)| matches.iter().map(|m| (m.start, m.end)).collect()).unwrap_or_default();
-        if self.ed.primer_ask.is_none() && find_bar::readout_yields_to_find(Some((start, end)), &hits) {
-            return;
-        }
-        let selected = Selected::of(&opened.construct, start, end);
-        // Beside the tool row, out of the way of what is being read; a side panel keeps its strip.
-        let side = if self.ed.pane.side.is_some() { bios_ui::side_panel::WIDTH + 24.0 } else { 0.0 };
-        let room = Rect::from_min_max(pane.min, pos2(pane.right() - side, pane.bottom()));
-        let at = selection_readout::At::Docked { tools, room };
-        match selection_readout::show(ui, &selected, at, pane, self.ed.primer_ask.as_mut(), true) {
-            Some(Outcome::Primer) => self.command(menus::NEW_PRIMER),
-            Some(Outcome::Feature) => self.command(menus::NEW_FEATURE),
-            Some(Outcome::Make { forward, name }) => {
-                self.ed.primer_ask = None;
-                let mut primer = Ask::new(ask::What::Primer, forward);
-                primer.name = name;
-                self.land(&primer);
+        // A verb opens its sheet, and pressed again while its sheet is up, closes it.
+        let what = match by_selection.and_then(|v| v.outcome).or(drawn.outcome) {
+            Some(Outcome::Primer) => Some(ask::What::Primer),
+            Some(Outcome::Feature) => Some(ask::What::Feature),
+            None => None,
+        };
+        if let Some(what) = what {
+            if open == Some(what) {
+                self.ed.ask = None;
+            } else {
+                self.command(if what == ask::What::Primer { menus::NEW_PRIMER } else { menus::NEW_FEATURE });
             }
-            Some(Outcome::Cancel) => self.ed.primer_ask = None,
-            None => {}
         }
     }
 }

@@ -259,17 +259,6 @@ impl App {
         }
     }
 
-    /// Holds an oligo someone handed over (a kept Find query) against the open plasmid.
-    pub(crate) fn add_binder(&mut self, bases: &str) {
-        let Some(id) = self.opened.as_ref().map(|o| o.id.clone()) else {
-            return;
-        };
-        let number = self.ed.oligos.next();
-        if let Some(binder) = binder_from_bases(bases, None, number) {
-            self.ed.oligos.hold(&id, binder);
-        }
-    }
-
     /// Holds a build's own oligos against the open plasmid, by name and bases.
     ///
     /// This is how the primers that open a parent are shown sitting on it: a plan says what to

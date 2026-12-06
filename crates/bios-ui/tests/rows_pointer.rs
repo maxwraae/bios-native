@@ -8,7 +8,8 @@ use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 
 const SIZE: egui::Vec2 = vec2(1000.0, 700.0);
 /// How far down the first row's letters are, found by pressing: see `letters_y`.
-const FIRST_ROW_Y: f32 = 60.0;
+/// 42 more since the rows start under the tool row in their top right corner (Max, 2026-12-05).
+const FIRST_ROW_Y: f32 = 102.0;
 
 /// 600 bases with one feature on bases 11 to 30 of the first row.
 fn construct() -> Construct {

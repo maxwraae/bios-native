@@ -49,6 +49,12 @@ pub fn glass(painter: &Painter, rect: Rect, radius: f32) {
     glass_over(painter, rect, radius, theme::TOKENS.color.glass);
 }
 
+/// The opaque white pill the tool row stands in (`Material::Float`), for anything else that floats
+/// at the foot of the pane: one material down there, so the bar reads as one bar.
+pub fn float(painter: &Painter, rect: Rect, radius: f32) {
+    glass_over(painter, rect, radius, theme::TOKENS.color.float);
+}
+
 /// The glass's ring, highlight and lift over `ground`.
 fn glass_over(painter: &Painter, rect: Rect, radius: f32, ground: Color32) {
     let r = corner(radius, rect);

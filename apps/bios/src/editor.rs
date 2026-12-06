@@ -14,7 +14,6 @@ use bios_ui::ask::Ask;
 use bios_ui::feature_card::FeatureCard;
 use bios_ui::find_bar::{FindBar, FindMatch};
 use bios_ui::row_menu::RowMenu;
-use bios_ui::selection_readout::PrimerAsk;
 use bios_ui::sidebar::Place;
 use bios_ui::tab_strip::TabStrip;
 use bios_ui::{app_layout, pane, rows, tab_strip, theme};
@@ -34,9 +33,6 @@ pub(crate) struct Editor {
     pub(crate) cursor: rows::Cursor,
     /// The gap a press started at, which a drag selects from.
     pub(crate) anchor: Option<usize>,
-    /// A press on the rows or the map is still down: the selection's pill waits for the release,
-    /// as a text selection's menu does, so it never jumps about under a drag (PARITY.md).
-    pub(crate) sweeping: bool,
     /// The same for a press on the map, and how many turns of the ring a shift-press stood away
     /// from where the pointer reads: a drag round the ring counts on from there.
     pub(crate) map_anchor: i64,
@@ -46,8 +42,9 @@ pub(crate) struct Editor {
     pub(crate) strip_plan: Option<rows::Plan>,
     /// The sheet naming a new feature or primer on the selection, while it is open.
     pub(crate) ask: Option<Ask>,
-    /// + Primer, being answered on the selection's pill.
-    pub(crate) primer_ask: Option<PrimerAsk>,
+    /// Last frame's widths of the tool row (or the Find bar) and of the selection's pill, which the
+    /// row steps aside for (`selection_readout::bar_shift`).
+    pub(crate) bar_widths: (f32, f32),
     /// ⌘F's bar while it is open, what it found, and in which revision of what is drawn.
     pub(crate) find: Option<(FindBar, Vec<FindMatch>, u64)>,
     /// The menu on a selection or on what is drawn over the bases, while it is open.
@@ -71,13 +68,12 @@ impl Editor {
             spot: None,
             cursor: rows::Cursor::default(),
             anchor: None,
-            sweeping: false,
             map_anchor: 0,
             map_turn: 0,
             plan: None,
             strip_plan: None,
             ask: None,
-            primer_ask: None,
+            bar_widths: (0.0, 0.0),
             find: None,
             row_menu: None,
             card: None,

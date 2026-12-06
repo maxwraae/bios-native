@@ -176,7 +176,7 @@ pub(crate) const ITEMS: &[(&str, &str, &str, Option<Chord>)] = &[
     ("Edit", FIND, "Find…", Some(Chord::new(Mods::CMD, Key::F))),
     ("Edit", FIND_PROJECT, "Find in Project", None),
     ("Edit", "", "---", None),
-    ("Edit", NEW_FEATURE, "New Feature from Selection…", Some(Chord::new(SHIFT_CMD, Key::F))),
+    ("Edit", NEW_FEATURE, "Annotate Selection…", Some(Chord::new(SHIFT_CMD, Key::F))),
     ("Edit", NEW_PRIMER, "New Primer from Selection…", Some(Chord::new(SHIFT_CMD, Key::P))),
     // The places and the panel, with the web's chords (keys/commands.ts: `mode.edit` Mod+Alt+1…,
     // `layout.toggleSessions` Mod+Shift+Backslash). Changes is the native column the web has not got.

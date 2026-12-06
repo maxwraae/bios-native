@@ -23,10 +23,9 @@ fn the_sheet_opens_only_on_a_selection_and_reads_the_way_it_was_dragged() {
     // Dragged from gap 340 back to gap 300: bases 301 to 340, made right to left.
     app.point(340, 300, 0.0);
     assert_eq!(app.ed.cursor.selection, Some((300, 339)));
-    // A primer is answered on the pill (SelectionReadout.tsx `PrimerInline`), a feature in the sheet.
+    // Both verbs open the one sheet, held to the selection it was opened for.
     app.command(menus::NEW_PRIMER);
-    assert_eq!(app.ed.primer_ask.as_ref().map(|a| (a.span, a.forward)), Some(((300, 339), false)));
-    assert_eq!(app.ed.ask, None);
+    assert_eq!(app.ed.ask.as_ref().map(|a| (a.what, a.span, a.forward)), Some((What::Primer, Some((300, 339)), false)));
     app.point(300, 340, 0.0);
     app.command(menus::NEW_FEATURE);
     assert_eq!(app.ed.ask.as_ref().map(|a| (a.what, a.forward)), Some((What::Feature, true)));

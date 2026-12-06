@@ -73,16 +73,17 @@ fn every_other_row_sits_on_a_faint_band_margin_to_margin() {
 }
 
 #[test]
-fn the_first_row_has_a_whole_gap_of_air_above_it_so_the_caret_s_number_shows_whole() {
+fn the_first_row_stands_under_the_tool_row_with_a_whole_gap_so_the_caret_s_number_shows_whole() {
     let c = construct(&"ACGT".repeat(150));
     let p = paint(&c, rows::Options::default());
     let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
     let second_row_band = p.rects.iter().find(|(_, fill)| *fill == band).map(|(r, _)| *r).expect("no band");
-    // A bare row is its fixed tracks and its gap; the second row's band starts half a gap above it,
-    // and the whole sheet starts a whole gap down: half for the first row's numbers, half more so
-    // the caret's tag over them is not cut off by the top of the rows (Max, 2026-12-04).
+    // A bare row is its fixed tracks and its gap; the second row's band starts half a gap above it.
+    // The whole sheet starts under the tool row in the top right corner (Max, 2026-12-05) and a
+    // whole gap more: half for the first row's numbers, half so the caret's tag over them is not
+    // cut off (Max, 2026-12-04).
     let bare = layout::row_height(layout::Lanes::default(), layout::Tracks::default());
-    let air = layout::track::ROW_GAP;
+    let air = f64::from(rows::TOOLS_INSET) + bios_layout::pane::TOOLS_H + layout::track::ROW_GAP;
     assert_eq!(second_row_band.top(), (air + bare - layout::track::ROW_GAP / 2.0) as f32);
 }
 

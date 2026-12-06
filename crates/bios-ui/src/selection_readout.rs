@@ -1,21 +1,24 @@
-//! What is selected, in numbers: one glass pill floating 8px above the selection's highlight,
-//! with the two verbs, + Primer and + Feature.
+//! What is selected, in numbers: one white pill at the foot of the pane, and the two verbs,
+//! + Primer and + Annotate, by the selection itself.
 //!
-//! Ported from the web app's `editor/SelectionReadout.tsx` (its numbers 52-103, its placement
-//! 163-213, the pill 337-371, `PrimerInline` 378-460 and `Verb` 464-477) and the rules in
-//! `styles.css` 5837-5974 (`.readout-pill`, `.selection-readout` and its `.sr-*` parts).
+//! Ported from the web app's `editor/SelectionReadout.tsx` (its numbers 52-103 and `Verb` 464-477)
+//! and the rules in `styles.css` 5837-5974 (`.readout-pill`, `.selection-readout`).
 //!
-//! The pill says three numbers and offers two verbs. + Primer is answered on the pill: a
-//! direction pre-guessed from the drag, a name, Enter, and the verdict beside it. + Feature turns
-//! the pill into the sheet that names a new feature (`ask.rs`), at the same anchor.
+//! Where native differs (PARITY.md, Max 2026-12-04/05): the pill has one home, the foot of the
+//! pane, centred, or beside the Find bar while Find is open; the foot is for what is being made or
+//! searched for, and nothing else stands there. It is never hidden while there is a selection: not
+//! while dragging, not over a primer, not on a Find hit, which it describes instead. It always says
+//! the same fields in the same order (a Tm it cannot give is "—"), so nothing jumps. The verbs stand
+//! by the number on the selection's last base, where the person is making it ("right there where
+//! I am making it"); only when that number is off screen do they ride in the pill. Both open the
+//! same sheet (`ask.rs`), above the pill.
 
 use bios_core::Construct;
 use bios_core::primer_quality::primer_flags;
 use bios_core::seq::{DNA_TM_DEFAULTS, revcomp, tm};
-use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, CornerRadius, CursorIcon, FontId, Id, Pos2, Rect, Sense, Ui, pos2, vec2};
 
-use crate::icon;
-use crate::lucide;
+use crate::ask::What;
 use crate::primitives::{self, text_width};
 use crate::theme::{self, Weight};
 
@@ -31,8 +34,6 @@ const OLIGO: std::ops::RangeInclusive<usize> = 12..=45;
 const HEIGHT: f32 = 34.0;
 const PAD: f32 = theme::TOKENS.space.xl;
 const GAP: f32 = theme::TOKENS.space.readout_gap;
-/// The bottom of the pane carries the toolbar, so a pill is kept above this band.
-const TOOLBAR_BAND: f32 = 120.0;
 
 /// The selected bases, 5' to 3' on the top strand. `end < start` runs through the origin.
 pub fn selected_bases(c: &Construct, start: usize, end: usize) -> String {
@@ -61,16 +62,17 @@ pub fn thousands(n: usize) -> String {
     out
 }
 
-/// The pill's three numbers, worded: `11 bp`, `Tm 31°C` (only where it means something) and
-/// `55% GC`.
+/// The pill's three numbers, worded: `11 bp`, `Tm 31°C` and `55% GC`. Where a Tm means nothing
+/// (under 8 or over 120 bases, an N in it) it is `Tm —`: the field stays, so nothing after it moves.
 pub fn numbers(bases: &str) -> Vec<String> {
     let len = bases.len();
     let mut out = vec![format!("{} bp", thousands(len))];
-    if TM_LENGTHS.contains(&len)
-        && let Some(t) = tm(bases, DNA_TM_DEFAULTS.concentration_nm, DNA_TM_DEFAULTS.sodium_mm).filter(|t| *t <= TM_CEILING)
-    {
-        out.push(format!("Tm {}°C", js_round(t)));
-    }
+    let t = TM_LENGTHS
+        .contains(&len)
+        .then(|| tm(bases, DNA_TM_DEFAULTS.concentration_nm, DNA_TM_DEFAULTS.sodium_mm))
+        .flatten()
+        .filter(|t| *t <= TM_CEILING);
+    out.push(t.map_or_else(|| "Tm —".to_string(), |t| format!("Tm {}°C", js_round(t))));
     let gc = bases.bytes().filter(|b| matches!(b.to_ascii_uppercase(), b'G' | b'C')).count();
     let fraction = if len == 0 { 0.0 } else { gc as f64 / len as f64 };
     out.push(format!("{}% GC", js_round(fraction * 100.0)));
@@ -141,72 +143,86 @@ impl Selected {
     }
 }
 
-/// + Primer while it is being answered on the pill.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct PrimerAsk {
-    /// The selection it was opened for; a new selection lets it go.
-    pub span: (usize, usize),
-    pub forward: bool,
-    pub name: String,
-    focused: bool,
-}
-
-impl PrimerAsk {
-    pub fn new(span: (usize, usize), forward: bool) -> PrimerAsk {
-        PrimerAsk { span, forward, name: String::new(), focused: false }
-    }
-}
-
 /// What the person did on the pill.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
     /// + Primer was pressed.
     Primer,
-    /// + Feature was pressed.
+    /// + Annotate was pressed: a feature is made.
     Feature,
-    /// The primer ask was answered: make it.
-    Make { forward: bool, name: String },
-    /// The primer ask was let go.
-    Cancel,
 }
 
-/// Where the pill goes (`SelectionReadout.tsx` `place`): above the highlight's top piece, below
-/// it when there is no room, kept off the toolbar band and inside the pane. Without a highlight
-/// on screen, bottom-centre of the pane. Gives the pill's top-left.
+/// The pill as drawn: what was pressed, where it stands, and where its two verbs are, which the
+/// sheet a verb opens points at.
+pub struct Drawn {
+    pub outcome: Option<Outcome>,
+    pub rect: Rect,
+    /// The width of its fullest version, which [`bar_shift`] makes room for.
+    pub full: f32,
+    pub primer: Rect,
+    pub feature: Rect,
+}
+
+/// Where the pill stands, given the width of each version of it, fullest first. With Find open
+/// (`bar`), on its line, to its right, else to its left, and only then a shorter version; above
+/// the bar only when no version fits on either side. Without, centred at the foot, its bottom at
+/// `bottom`. Gives which version and its top-left.
 ///
-/// Where native differs (PARITY.md): given `air`, the middle of the clear space between the
-/// highlight's row and the row above, the pill stands centred in it rather than 8 px above the
-/// highlight, so it sits between rows instead of on the lanes stacked over the bases.
-pub fn placement(highlight: Option<Rect>, air: Option<f32>, size: egui::Vec2, pane: Rect) -> Pos2 {
-    let Some(top) = highlight else {
-        return pos2(pane.center().x - size.x / 2.0, pane.bottom() - 16.0 - size.y);
+/// One place, whatever is going on (Max, 2026-12-04: "not always where you expect it to be").
+pub fn dock(widths: &[f32], bar: Option<Rect>, bottom: f32, room: Rect) -> (usize, Pos2) {
+    const SPACE: f32 = theme::TOKENS.space.lg;
+    let room_w = room.width() - 2.0 * SPACE;
+    let fits = |within: f32| widths.iter().position(|&w| w <= within).unwrap_or(widths.len().saturating_sub(1));
+    let Some(tools) = bar else {
+        let pick = fits(room_w);
+        let w = widths.get(pick).copied().unwrap_or(0.0);
+        return (pick, pos2((room.center().x - w / 2.0).max(room.left() + SPACE).round(), bottom - HEIGHT));
     };
-    let gap = theme::TOKENS.space.md;
-    let mut y = air.map_or(top.top() - size.y - gap, |air| air - size.y / 2.0) - pane.top();
-    if y < 4.0 {
-        y = top.bottom() - pane.top() + gap;
+    let y = tools.center().y - HEIGHT / 2.0;
+    let right = room.right() - SPACE - (tools.right() + SPACE);
+    let left = tools.left() - SPACE - (room.left() + SPACE);
+    for (i, &w) in widths.iter().enumerate() {
+        if w <= right {
+            return (i, pos2(tools.right() + SPACE, y));
+        }
+        if w <= left {
+            return (i, pos2(tools.left() - SPACE - w, y));
+        }
     }
-    let max_y = pane.height() - size.y - TOOLBAR_BAND;
-    if y > max_y {
-        y = max_y.max(4.0);
-    }
-    let half = size.x / 2.0 + 6.0;
-    let x = (top.center().x - pane.left()).min(pane.width() - half).max(half);
-    pos2(pane.left() + x - size.x / 2.0, pane.top() + y)
+    let last = fits(room_w);
+    let w = widths.get(last).copied().unwrap_or(0.0);
+    let x = (tools.center().x - w / 2.0).min(room.right() - SPACE - w).max(room.left() + SPACE);
+    (last, pos2(x, tools.top() - SPACE - HEIGHT))
 }
 
-/// Where the pill goes while the tool row is on screen: beside the row, on its line, where nothing
-/// is being read; above it when `room` is too narrow for both. Standing between the rows it covered
-/// the next row's numbers and enzyme names (Max, 2026-12-02: things in the way). `room` is the part
-/// of the pane the pill may use, the side panel's strip taken out.
-pub fn docked(size: egui::Vec2, tools: Rect, room: Rect) -> Pos2 {
+/// How far left the Find bar stands off the middle of `room`, so that the pill fits beside it on
+/// its line: nothing while it fits as it is, else enough to centre
+/// the two together, no further than keeps the row inside `room`. `bar` and `pill` are their
+/// widths (the pill's fullest, 0 with no selection). The pill's width is rounded up to a step, so
+/// the row does not creep as a drag changes a number.
+pub fn bar_shift(bar: f32, pill: f32, room: Rect) -> f32 {
     const SPACE: f32 = theme::TOKENS.space.lg;
-    let beside = tools.right() + SPACE;
-    if beside + size.x <= room.right() - SPACE {
-        return pos2(beside, tools.center().y - size.y / 2.0);
+    const STEP: f32 = 40.0;
+    if pill <= 0.0 {
+        return 0.0;
     }
-    let x = (tools.center().x - size.x / 2.0).min(room.right() - SPACE - size.x).max(room.left() + SPACE);
-    pos2(x, tools.top() - SPACE - size.y)
+    let pill = (pill / STEP).ceil() * STEP;
+    let right = room.center().x + bar / 2.0 + SPACE + pill + SPACE;
+    if right <= room.right() {
+        return 0.0;
+    }
+    let most = (room.center().x - bar / 2.0 - (room.left() + SPACE)).max(0.0);
+    ((SPACE + pill) / 2.0).min(most).round()
+}
+
+/// The most room the pill has on the Find bar's line, on whichever side has more, or the whole
+/// foot without it.
+fn line_room(bar: Option<Rect>, room: Rect) -> f32 {
+    const SPACE: f32 = theme::TOKENS.space.lg;
+    match bar {
+        Some(tools) => (room.right() - SPACE - (tools.right() + SPACE)).max(tools.left() - SPACE - (room.left() + SPACE)),
+        None => room.width() - 2.0 * SPACE,
+    }
 }
 
 /// The selected bases as a person counts them: "1,200–1,800", or one number for one base.
@@ -214,232 +230,245 @@ pub fn range(start: usize, end: usize) -> String {
     if start == end { thousands(start + 1) } else { format!("{}–{}", thousands(start + 1), thousands(end + 1)) }
 }
 
-/// A part of the pill and how wide it is.
-enum Part<'a> {
+/// What a Find hit adds to the pill's numbers: its label less what the numbers already say (its
+/// length, a Tm). `None` when nothing is left.
+pub fn hit_note(label: &str) -> Option<String> {
+    let kept: Vec<&str> = label
+        .split(" · ")
+        .filter(|p| !(p.starts_with("Tm ") || p.ends_with(" bp") && p.trim_end_matches(" bp").replace(',', "").parse::<usize>().is_ok()))
+        .collect();
+    (!kept.is_empty()).then(|| kept.join(" · "))
+}
+
+/// A part of the pill.
+enum Part {
     Words(String),
+    /// What a Find hit is, in the quieter ink.
+    Note(String),
     Dot,
-    Verb(&'a str, &'a str, Outcome),
-    Ask,
+    Verb(&'static str, &'static str, Outcome),
 }
 
+/// The numbers, in the sans the row's buttons speak.
 fn mono() -> FontId {
-    theme::mono(theme::TOKENS.text.item)
+    theme::sans(theme::TOKENS.text.item)
 }
 
+/// The row's segment label: 13px Book.
 fn verb_font() -> FontId {
-    theme::sans_weight(theme::TOKENS.text.label, Weight::Semibold)
+    theme::sans_weight(13.0, Weight::Book)
 }
 
-/// The width of the primer ask: direction, name, ✓ and the verdict.
-fn ask_width(ui: &Ui, verdict: Option<&(String, bool, Vec<String>)>) -> f32 {
-    let mut w = 4.0 + direction_width(ui) + 6.0 + 108.0 + 6.0 + 34.0;
-    if let Some((words, _, _)) = verdict {
-        w += 6.0 + 7.0 + 5.0 + text_width(ui, words, theme::mono(theme::TOKENS.text.small));
+/// The pill's parts: the range, the three numbers, the hit's note and, with `verbs`, the verbs;
+/// less GC when `gc` is false, less the range when `range` is false and less the note when `note` is.
+fn parts(selected: &Selected, note: Option<&str>, keep: (bool, bool, bool), verbs: bool) -> Vec<Part> {
+    let (with_range, with_gc, with_note) = keep;
+    let mut words = Vec::new();
+    if with_range {
+        words.push(Part::Words(range(selected.start, selected.end)));
     }
-    w
+    let numbers = numbers(&selected.bases);
+    for (i, n) in numbers.into_iter().enumerate() {
+        if i == 2 && !with_gc {
+            continue;
+        }
+        words.push(Part::Words(n));
+    }
+    if let Some(note) = note.filter(|_| with_note) {
+        words.push(Part::Note(note.to_string()));
+    }
+    let mut out = Vec::new();
+    for (i, w) in words.into_iter().enumerate() {
+        if i > 0 {
+            out.push(Part::Dot);
+        }
+        out.push(w);
+    }
+    if verbs {
+        for (label, tip, then) in VERBS {
+            out.push(Part::Verb(label, tip, then));
+        }
+    }
+    out
 }
 
-fn direction_width(ui: &Ui) -> f32 {
-    (text_width(ui, "3'←5'", theme::mono(theme::TOKENS.text.caption)) + 16.0).max(48.0)
-}
+/// The two verbs, wherever they stand.
+const VERBS: [(&str, &str, Outcome); 2] = [
+    ("+ Primer", "Make a primer from this selection (⌘⇧P)", Outcome::Primer),
+    ("+ Annotate", "Annotate this selection: name what it is (⌘⇧F)", Outcome::Feature),
+];
 
-/// Where the pill stands.
-pub enum At {
-    /// By the selection: `highlight` is its top piece on screen, `air` the gap over its row.
-    Selection { highlight: Option<Rect>, air: Option<f32> },
-    /// Beside the tool row, in `room`: see [`docked`].
-    Docked { tools: Rect, room: Rect },
-}
-
-/// Draws the pill for `selected`, with the primer ask on it when one is open, and says what the
-/// person did. `pane` is the editor's.
-pub fn show(ui: &mut Ui, selected: &Selected, at: At, pane: Rect, asking: Option<&mut PrimerAsk>, feature_verb: bool) -> Option<Outcome> {
-    let verdict = verdict(&selected.bases, selected.sites);
-    // Which bases first: away from the selection, the pill has to say what it is about.
-    let mut parts: Vec<Part> = vec![Part::Words(range(selected.start, selected.end))];
-    for n in numbers(&selected.bases) {
-        parts.push(Part::Dot);
-        parts.push(Part::Words(n));
-    }
-    let open = asking.is_some();
-    if open {
-        parts.push(Part::Ask);
-    } else {
-        parts.push(Part::Verb("+ Primer", "Make a primer from this selection (⌘⇧P)", Outcome::Primer));
-    }
-    if feature_verb && !open {
-        parts.push(Part::Verb("+ Feature", "Make a feature from this selection (⌘⇧F)", Outcome::Feature));
-    }
-    let width_of = |ui: &Ui, part: &Part| match part {
-        Part::Words(w) => text_width(ui, w, mono()),
+fn width_of(ui: &Ui, part: &Part) -> f32 {
+    match part {
+        Part::Words(w) | Part::Note(w) => text_width(ui, w, mono()),
         Part::Dot => text_width(ui, "·", mono()),
         Part::Verb(label, ..) => 4.0 + text_width(ui, label, verb_font()) + 22.0 + 2.0,
-        Part::Ask => ask_width(ui, verdict.as_ref()),
-    };
-    let inner: f32 = parts.iter().map(|p| width_of(ui, p)).sum::<f32>() + GAP * (parts.len().saturating_sub(1)) as f32;
-    let size = vec2(inner + 2.0 * PAD, HEIGHT);
+    }
+}
+
+fn pill_width(ui: &Ui, parts: &[Part]) -> f32 {
+    parts.iter().map(|p| width_of(ui, p)).sum::<f32>() + GAP * (parts.len().saturating_sub(1)) as f32 + 2.0 * PAD
+}
+
+/// Where the pill stands: at the foot of `room` (the pane less a side panel's strip), its bottom
+/// at `bottom`, or beside the Find bar (`bar`) while it is open.
+#[derive(Clone, Copy, Debug)]
+pub struct Foot {
+    pub bar: Option<Rect>,
+    pub bottom: f32,
+    pub room: Rect,
+}
+
+/// Draws the pill for `selected` at `foot`. `note` is what a Find hit adds; `verbs` puts the two
+/// verbs in it, for when the selection's own number is off screen; `open` is the verb whose sheet
+/// is up, which stays lit.
+pub fn show(ui: &mut Ui, selected: &Selected, note: Option<&str>, foot: Foot, verbs: bool, open: Option<What>) -> Drawn {
+    let Foot { bar, bottom, room } = foot;
+    // What it gives up when the bar is short of room, in order: GC, then the range (the rows tag
+    // the ends), then the note. The same fields in the same order otherwise, always.
+    let keeps = [(true, true, true), (true, false, true), (false, false, true), (false, false, false)];
+    let mut versions: Vec<Vec<Part>> = keeps.iter().map(|&k| parts(selected, note, k, verbs)).collect();
+    // Before the note goes altogether, it is cut to what the line has room for.
+    if let Some(note) = note {
+        let spare = line_room(bar, room) - pill_width(ui, &versions[3]) - 2.0 * GAP - text_width(ui, "·", mono());
+        if spare >= 80.0 {
+            let cut = crate::session_nav::clip(ui, note, &mono(), spare);
+            versions.insert(3, parts(selected, Some(&cut), (false, false, true), verbs));
+        }
+    }
+    let widths: Vec<f32> = versions.iter().map(|v| pill_width(ui, v)).collect();
+    let (pick, at) = dock(&widths, bar, bottom, room);
+    let parts = versions.into_iter().nth(pick).unwrap_or_default();
+    let size = vec2(widths.get(pick).copied().unwrap_or(0.0), HEIGHT);
     // `animation: sr-in 0.14s ease-out`: it fades in, rising 5 px, each time it appears.
     let shown = primitives::entrance(ui.ctx(), Id::unique("selection-readout"), 0.14);
-    let at = match at {
-        At::Selection { highlight, air } => placement(highlight, air, size, pane),
-        At::Docked { tools, room } => docked(size, tools, room),
-    };
     let rect = Rect::from_min_size(at + vec2(0.0, 5.0 * (1.0 - shown)), size);
-    let mut outcome = None;
-    // Above the rows, so a press on a verb or in the name is the pill's and not a caret.
+    let mut drawn = Drawn { outcome: None, rect, full: widths.first().copied().unwrap_or(0.0), primer: rect, feature: rect };
+    // Above the rows, so a press on a verb is the pill's and not a caret.
     let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique("selection-readout"));
     let mut pill = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(rect));
     pill.set_opacity(shown);
-    // `backdrop-filter: blur(14px)` is not drawn; what it does over the bases is wash them out to
-    // the paper they stand on, so the paper goes under the glass.
-    pill.painter().rect_filled(rect, CornerRadius::from(theme::TOKENS.radius.glass), theme::TOKENS.color.cell);
-    primitives::glass(pill.painter(), rect, HEIGHT / 2.0);
+    // The white pill: everything at the foot of the pane is one material (Max, 2026-12-04).
+    primitives::float(pill.painter(), rect, HEIGHT / 2.0);
     let mut x = rect.left() + PAD;
     let mid = rect.center().y;
-    let mut asking = asking;
     for part in &parts {
         let w = width_of(&pill, part);
         match part {
             Part::Words(words) => {
                 pill.painter().text(pos2(x, mid), Align2::LEFT_CENTER, words, mono(), theme::TOKENS.color.ink);
             }
+            Part::Note(words) => {
+                let r = pill.painter().text(pos2(x, mid), Align2::LEFT_CENTER, words, mono(), theme::TOKENS.color.muted);
+                // Cut short, the whole of it is under the pointer.
+                if let Some(whole) = note.filter(|whole| whole != words) {
+                    pill.interact(r, Id::unique("sr-note"), Sense::hover()).on_hover_text(whole);
+                }
+            }
             Part::Dot => {
                 pill.painter().text(pos2(x, mid), Align2::LEFT_CENTER, "·", mono(), theme::TOKENS.color.hairline_strong);
             }
             Part::Verb(label, tip, then) => {
-                let r = Rect::from_min_size(pos2(x + 4.0, mid - 11.0), vec2(w - 4.0, 22.0));
-                if verb(&mut pill, r, label, tip) {
-                    outcome = Some(then.clone());
+                let r = Rect::from_min_size(pos2(x + 4.0, mid - 14.0), vec2(w - 4.0, 28.0));
+                let lit = match then {
+                    Outcome::Primer => open == Some(What::Primer),
+                    Outcome::Feature => open == Some(What::Feature),
+                };
+                if verb(&mut pill, r, label, tip, lit) {
+                    drawn.outcome = Some(*then);
                 }
-            }
-            Part::Ask => {
-                if let Some(ask) = asking.as_deref_mut() {
-                    outcome = primer_ask(&mut pill, pos2(x + 4.0, mid), ask, verdict.as_ref()).or(outcome);
+                match then {
+                    Outcome::Primer => drawn.primer = r,
+                    Outcome::Feature => drawn.feature = r,
                 }
             }
         }
         x += w + GAP;
     }
-    outcome
+    drawn
 }
 
-/// `.sr-verb`: a white pill with a strong hairline, ink and a solid ring on hover.
-fn verb(ui: &mut Ui, r: Rect, label: &str, tip: &str) -> bool {
+/// The verbs as drawn by the selection: what was pressed and where each stands.
+pub struct Verbs {
+    pub outcome: Option<Outcome>,
+    pub rect: Rect,
+    pub primer: Rect,
+    pub feature: Rect,
+}
+
+/// The verbs' small pill, by `tag`, the number on the selection's last base: its length and Tm,
+/// then the verbs (Max, 2026-12-05: "also show the bp and Tm up here"). In the same clear gap over
+/// the row, just past the number, or just before it where `clip` (the rows) has no room past it.
+/// Never over the bases. `open` is the verb whose sheet is up.
+pub fn verbs(ui: &mut Ui, tag: Rect, clip: Rect, selected: &Selected, open: Option<What>) -> Verbs {
+    const H: f32 = 22.0;
+    const INSET: f32 = 3.0;
+    const PAD: f32 = 10.0;
+    let font = small_verb_font();
+    let facts: String = numbers(&selected.bases).into_iter().take(2).collect::<Vec<_>>().join("  ·  ");
+    let facts_w = text_width(ui, &facts, font.clone()) + PAD;
+    let widths: Vec<f32> = VERBS.iter().map(|(label, ..)| text_width(ui, label, font.clone()) + 16.0).collect();
+    let w = facts_w + widths.iter().sum::<f32>() + 2.0 * INSET;
+    let after = tag.right() + 4.0;
+    let x = if after + w <= clip.right() - 4.0 { after } else { (tag.left() - 4.0 - w).max(clip.left() + 4.0) };
+    let rect = Rect::from_min_size(pos2(x.round(), (tag.center().y - H / 2.0).round()), vec2(w, H));
+    let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique("selection-verbs"));
+    let mut pill = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(rect));
+    pill.set_clip_rect(clip);
+    primitives::float(pill.painter(), rect, H / 2.0);
+    let mut drawn = Verbs { outcome: None, rect, primer: rect, feature: rect };
+    pill.painter().text(pos2(rect.left() + PAD, rect.center().y), Align2::LEFT_CENTER, facts, font.clone(), theme::TOKENS.color.ink);
+    let mut x = rect.left() + INSET + facts_w;
+    for ((label, tip, then), w) in VERBS.iter().zip(widths) {
+        let r = Rect::from_min_size(pos2(x, rect.top() + INSET), vec2(w, H - 2.0 * INSET));
+        let lit = match then {
+            Outcome::Primer => open == Some(What::Primer),
+            Outcome::Feature => open == Some(What::Feature),
+        };
+        if verb_in(&mut pill, r, label, tip, lit, font.clone()) {
+            drawn.outcome = Some(*then);
+        }
+        match then {
+            Outcome::Primer => drawn.primer = r,
+            Outcome::Feature => drawn.feature = r,
+        }
+        x += w;
+    }
+    drawn
+}
+
+/// The verbs' type by the selection, a step under the pill's, to sit in the gap over a row.
+fn small_verb_font() -> FontId {
+    theme::sans_weight(12.0, Weight::Book)
+}
+
+fn verb(ui: &mut Ui, r: Rect, label: &str, tip: &str, open: bool) -> bool {
+    verb_in(ui, r, label, tip, open, verb_font())
+}
+
+/// A verb on the pill, drawn as a segment of the tool row: bare ink, and on hover, or while its
+/// sheet is open, the chip a segment shows.
+fn verb_in(ui: &mut Ui, r: Rect, label: &str, tip: &str, open: bool, font: FontId) -> bool {
     let response = ui.interact(r, Id::unique(("sr-verb", label)), Sense::click()).on_hover_text(tip);
     let hovered = response.hovered();
     if hovered {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    // `transition: background 0.12s ease, border-color 0.12s ease`.
-    let lit = primitives::hover_amount(ui, response.id, hovered);
+    let lit = if open { 1.0 } else { primitives::hover_amount(ui, response.id, hovered) };
     let painter = ui.painter();
-    let fill = Color32::from_rgba_unmultiplied(255, 255, 255, (179.0 + 76.0 * lit).round() as u8);
-    painter.rect_filled(r, CornerRadius::from(theme::TOKENS.radius.pill), fill);
-    painter.rect_stroke(
-        r,
-        CornerRadius::from(theme::TOKENS.radius.pill),
-        Stroke::new(1.0, theme::mix(theme::TOKENS.color.ink, theme::TOKENS.color.hairline_strong, lit)),
-        StrokeKind::Inside,
-    );
-    painter.text(r.center(), Align2::CENTER_CENTER, label, verb_font(), theme::TOKENS.color.ink);
+    if lit > 0.0 {
+        painter.rect_filled(r, CornerRadius::from(theme::TOKENS.radius.pill), theme::alpha(theme::TOKENS.color.cell_active, lit));
+    }
+    painter.text(r.center(), Align2::CENTER_CENTER, label, font, theme::TOKENS.color.ink);
     response.clicked()
-}
-
-/// `PrimerInline`: the direction, the name, ✓ and the verdict, starting at `at` (left, middle).
-fn primer_ask(ui: &mut Ui, at: Pos2, ask: &mut PrimerAsk, verdict: Option<&(String, bool, Vec<String>)>) -> Option<Outcome> {
-    let mut outcome = None;
-    let dir_w = direction_width(ui);
-    let dir = Rect::from_min_size(pos2(at.x, at.y - 9.5), vec2(dir_w, 19.0));
-    let tip = if ask.forward {
-        "Forward primer (reads the plus strand) — click for reverse"
-    } else {
-        "Reverse primer (reads the minus strand) — click for forward"
-    };
-    // `.sr-dir { cursor: pointer }`.
-    let response = ui.interact(dir, Id::unique("sr-dir"), Sense::click()).on_hover_text(tip).on_hover_cursor(CursorIcon::PointingHand);
-    if response.clicked() {
-        ask.forward = !ask.forward;
-    }
-    let ink = if ask.forward { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
-    let painter = ui.painter();
-    painter.rect_filled(dir, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.glass_edge);
-    painter.rect_stroke(
-        dir,
-        CornerRadius::from(theme::TOKENS.radius.pill),
-        Stroke::new(1.0, if ask.forward { theme::TOKENS.color.ink } else { theme::TOKENS.color.hairline_strong }),
-        StrokeKind::Inside,
-    );
-    painter.text(dir.center(), Align2::CENTER_CENTER, if ask.forward { "5'→3'" } else { "3'←5'" }, theme::mono(theme::TOKENS.text.caption), ink);
-
-    // `.sr-primer-name`: 108 wide, white, a pill; the ring goes ink while it has the keys.
-    let name = Rect::from_min_size(pos2(dir.right() + 6.0, at.y - 11.0), vec2(108.0, 22.0));
-    let font = theme::sans(theme::TOKENS.text.ui);
-    let edit = egui::TextEdit::singleline(&mut ask.name)
-        .id(Id::unique("sr-primer-name"))
-        .frame(
-            egui::Frame::NONE.inner_margin(Margin::symmetric(theme::TOKENS.space.readout_field_x as i8, theme::TOKENS.space.readout_field_y as i8)),
-        )
-        .font(font.clone())
-        .text_color(theme::TOKENS.color.ink)
-        .hint_text(egui::RichText::new("name").font(font).color(theme::TOKENS.color.muted))
-        .align(Align2::LEFT_CENTER);
-    ui.painter().rect_filled(name, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.float);
-    let field = ui.put(name, edit);
-    ui.painter().rect_stroke(
-        name,
-        CornerRadius::from(theme::TOKENS.radius.pill),
-        Stroke::new(1.0, if field.has_focus() { theme::TOKENS.color.ink } else { theme::TOKENS.color.hairline_strong }),
-        StrokeKind::Inside,
-    );
-    if !ask.focused {
-        field.request_focus();
-        ask.focused = true;
-    }
-    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-        outcome = Some(Outcome::Make { forward: ask.forward, name: ask.name.clone() });
-    }
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
-        outcome = Some(Outcome::Cancel);
-    }
-
-    // `.sr-primer-go`: ✓ on ink.
-    let go = Rect::from_min_size(pos2(name.right() + 6.0, at.y - 10.0), vec2(34.0, 20.0));
-    let response = ui.interact(go, Id::unique("sr-primer-go"), Sense::click()).on_hover_text("Make primer (Enter)");
-    if response.hovered() {
-        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-    }
-    ui.painter().rect_filled(go, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.ink);
-    icon::paint(ui.painter(), go.center(), 12.0, lucide::CHECK, theme::TOKENS.color.on_accent);
-    if response.clicked() {
-        outcome = Some(Outcome::Make { forward: ask.forward, name: ask.name.clone() });
-    }
-
-    if let Some((words, warn, flags)) = verdict {
-        let font = theme::mono(theme::TOKENS.text.small);
-        let w = 7.0 + 5.0 + text_width(ui, words, font.clone());
-        let r = Rect::from_min_size(pos2(go.right() + 6.0, at.y - 8.0), vec2(w, 16.0));
-        let (ink, dot) = if *warn {
-            (theme::TOKENS.color.warn_text, theme::TOKENS.color.warn_dot)
-        } else {
-            (theme::TOKENS.color.accent, theme::TOKENS.color.accent)
-        };
-        ui.painter().circle_filled(pos2(r.left() + 3.5, at.y), 3.5, dot);
-        ui.painter().text(pos2(r.left() + 12.0, at.y), Align2::LEFT_CENTER, words, font, ink);
-        // `.sr-verdict { cursor: help }`, whether or not there are flags to say.
-        let verdict = ui.interact(r, Id::unique("sr-verdict"), Sense::hover()).on_hover_cursor(CursorIcon::Help);
-        if !flags.is_empty() {
-            verdict.on_hover_text(flags.join(" · "));
-        }
-    }
-    outcome
 }
 
 #[cfg(test)]
 mod tests {
     use bios_core::Construct;
-    use egui::{Rect, pos2, vec2};
+    use egui::{Rect, pos2};
 
-    use super::{anneal_sites, docked, numbers, placement, range, selected_bases, verdict};
+    use super::{anneal_sites, bar_shift, dock, hit_note, numbers, range, selected_bases, verdict};
 
     fn construct(sequence: &str) -> Construct {
         Construct { name: "t".into(), circular: true, sequence: sequence.into(), ..Construct::default() }
@@ -453,14 +482,14 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_gives_a_tm_only_where_it_means_something() {
+    fn the_pill_always_has_the_same_three_fields_and_a_dash_where_a_tm_means_nothing() {
         let c = construct(&"ACGTACGTAG".repeat(80));
         // The web's own pill on wrap_demo, bases 72 to 82: "11 bp · Tm 31°C · 55% GC".
         assert_eq!(numbers(&selected_bases(&c, 71, 81)), ["11 bp", "Tm 31°C", "55% GC"]);
-        assert_eq!(numbers("ACGTAC"), ["6 bp", "50% GC"], "under 8 bases a Tm is not said");
-        assert_eq!(numbers(&"ACGTACGTAG".repeat(13)), ["130 bp", "50% GC"], "nor above 120");
-        assert_eq!(numbers(&"ACGTACGTAG".repeat(100)), ["1,000 bp", "50% GC"]);
-        assert_eq!(numbers("ACGTNACGTACG"), ["12 bp", "50% GC"], "no Tm is worded as nothing, not as a lie");
+        assert_eq!(numbers("ACGTAC"), ["6 bp", "Tm —", "50% GC"], "under 8 bases a Tm is a dash");
+        assert_eq!(numbers(&"ACGTACGTAG".repeat(13)), ["130 bp", "Tm —", "50% GC"], "and above 120");
+        assert_eq!(numbers(&"ACGTACGTAG".repeat(100)), ["1,000 bp", "Tm —", "50% GC"]);
+        assert_eq!(numbers("ACGTNACGTACG"), ["12 bp", "Tm —", "50% GC"], "no Tm is a dash, not a lie");
     }
 
     #[test]
@@ -486,26 +515,51 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_floats_above_the_highlight_and_drops_below_it_at_the_top() {
-        let pane = Rect::from_min_max(pos2(266.0, 38.0), pos2(1440.0, 900.0));
-        let size = vec2(378.0, 34.0);
-        let high = Rect::from_min_max(pos2(336.0, 600.0), pos2(500.0, 640.0));
-        assert_eq!(placement(Some(high), None, size, pane), pos2(272.0, 558.0), "kept inside the pane's left edge");
-        let top = Rect::from_min_max(pos2(700.0, 40.0), pos2(800.0, 80.0));
-        assert_eq!(placement(Some(top), None, size, pane).y, 88.0);
-        assert_eq!(placement(None, None, size, pane), pos2(664.0, 850.0));
+    fn the_pill_stays_on_the_find_bars_line_and_gives_up_fields_before_it_moves_off_it() {
+        let tools = Rect::from_min_max(pos2(700.0, 816.0), pos2(960.0, 850.0));
+        let room = Rect::from_min_max(pos2(232.0, 38.0), pos2(1440.0, 900.0));
+        assert_eq!(dock(&[378.0, 330.0], Some(tools), 850.0, room), (0, pos2(972.0, 816.0)), "on the row's line, 12 to its right");
+        // A side panel takes the right: the left of the row, still on its line.
+        let narrow = Rect::from_min_max(pos2(232.0, 38.0), pos2(1200.0, 900.0));
+        assert_eq!(dock(&[378.0, 330.0], Some(tools), 850.0, narrow), (0, pos2(700.0 - 12.0 - 378.0, 816.0)));
+        // Neither side has room for all of it: a shorter version, still on the line.
+        let tight = Rect::from_min_max(pos2(500.0, 38.0), pos2(1200.0, 900.0));
+        assert_eq!(dock(&[378.0, 200.0], Some(tools), 850.0, tight), (1, pos2(972.0, 816.0)));
+        // Nothing fits on the line: above the row, the last resort.
+        let tiny = Rect::from_min_max(pos2(650.0, 38.0), pos2(1000.0, 900.0));
+        let (pick, at) = dock(&[378.0, 200.0], Some(tools), 850.0, tiny);
+        assert_eq!((pick, at.y), (1, 816.0 - 12.0 - 34.0));
     }
 
     #[test]
-    fn docked_the_pill_stands_beside_the_tool_row_or_above_it_when_there_is_no_room() {
-        let tools = Rect::from_min_max(pos2(700.0, 816.0), pos2(960.0, 850.0));
+    fn without_find_the_pill_stands_alone_centred_at_the_foot() {
+        let room = Rect::from_min_max(pos2(232.0, 38.0), pos2(1432.0, 900.0));
+        assert_eq!(dock(&[378.0, 330.0], None, 884.0, room), (0, pos2(643.0, 850.0)), "centred, its bottom on the foot");
+        let narrow = Rect::from_min_max(pos2(232.0, 38.0), pos2(600.0, 900.0));
+        assert_eq!(dock(&[378.0, 330.0], None, 884.0, narrow), (1, pos2(251.0, 850.0)), "a shorter version before it spills");
+    }
+
+    #[test]
+    fn the_row_steps_left_only_as_far_as_the_pill_needs_and_stays_in_the_room() {
         let room = Rect::from_min_max(pos2(232.0, 38.0), pos2(1440.0, 900.0));
-        let size = vec2(378.0, 34.0);
-        assert_eq!(docked(size, tools, room), pos2(972.0, 816.0), "on the row's line, 12 to its right");
-        let narrow = Rect::from_min_max(pos2(232.0, 38.0), pos2(1200.0, 900.0));
-        let above = docked(size, tools, narrow);
-        assert_eq!(above.y, 816.0 - 12.0 - 34.0, "above the row");
-        assert!(above.x + size.x <= 1200.0 - 12.0, "and inside the room: {above:?}");
+        assert_eq!(bar_shift(260.0, 400.0, room), 0.0, "fits to the right as it is");
+        assert_eq!(bar_shift(670.0, 0.0, room), 0.0, "no selection, no pill");
+        // Find's wide bar and a 330 pill: the two centred together, the pill rounded to 360.
+        assert_eq!(bar_shift(670.0, 330.0, room), 186.0);
+        // Never past the room's left edge.
+        let narrow = Rect::from_min_max(pos2(232.0, 38.0), pos2(1000.0, 900.0));
+        assert_eq!(bar_shift(670.0, 330.0, narrow), 37.0);
+    }
+
+    #[test]
+    fn a_find_hit_adds_only_what_the_numbers_do_not_say() {
+        assert_eq!(hit_note("18 bp · minus strand").as_deref(), Some("minus strand"));
+        assert_eq!(hit_note("18 bp"), None);
+        assert_eq!(hit_note("EcoRI").as_deref(), Some("EcoRI"));
+        assert_eq!(
+            hit_note("18/20 nt aligned · 90% identity · 3 bp missing · Tm 52°C · would prime").as_deref(),
+            Some("18/20 nt aligned · 90% identity · 3 bp missing · would prime")
+        );
     }
 
     #[test]
@@ -513,17 +567,5 @@ mod tests {
         assert_eq!(range(1199, 1799), "1,200–1,800");
         assert_eq!(range(0, 0), "1");
         assert_eq!(range(6000, 99), "6,001–100", "through the origin");
-    }
-
-    #[test]
-    fn given_the_air_between_rows_the_pill_stands_centred_in_it() {
-        let pane = Rect::from_min_max(pos2(266.0, 38.0), pos2(1440.0, 900.0));
-        let size = vec2(378.0, 34.0);
-        let high = Rect::from_min_max(pos2(700.0, 600.0), pos2(900.0, 640.0));
-        // The row above ends, and its air is centred at 560: well clear of the highlight at 600.
-        assert_eq!(placement(Some(high), Some(560.0), size, pane).y, 543.0);
-        // Air too near the top of the pane: below the highlight, as before.
-        let top = Rect::from_min_max(pos2(700.0, 40.0), pos2(800.0, 80.0));
-        assert_eq!(placement(Some(top), Some(30.0), size, pane).y, 88.0);
     }
 }

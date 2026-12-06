@@ -50,7 +50,6 @@ use bios_project::{Actor, ConstructId, Entry, Listed, Project, Who};
 use bios_ui::ask::{self, Ask};
 use bios_ui::changes::{self, Action, Lineage};
 use bios_ui::feature_card::FeatureCard;
-use bios_ui::selection_readout::PrimerAsk;
 use bios_ui::session_nav::{self, Nav};
 use bios_ui::sidebar::{self, Place};
 use bios_ui::{app_layout, canvas_tools, enzymes_menu, map, map_tools, navigator, pane, plasmid_title, rows, theme, view_tab};
@@ -676,18 +675,16 @@ impl App {
             }
             // The other strand of what is selected, read 5' to 3': what you order to prime against it.
             (menus::COPY_REVERSE, Some(_)) => self.copy(true),
-            // The verbs on the selection's pill: a primer is answered on the pill itself, a feature
-            // in the sheet the pill turns into. Either reads the way the selection was made:
-            // dragged leftwards, it reads in reverse.
+            // The verbs on the selection's pill: each opens the sheet above it. Either reads the way
+            // the selection was made: dragged leftwards, it reads in reverse.
             (menus::NEW_PRIMER, Some(_)) => {
                 if let Some((start, end)) = self.ed.cursor.selection {
-                    self.ed.ask = None;
-                    self.ed.primer_ask = Some(PrimerAsk::new((start, end), self.ed.anchor.is_none_or(|anchor| anchor <= start)));
+                    let forward = self.ed.anchor.is_none_or(|anchor| anchor <= start);
+                    self.ed.ask = Some(Ask::new(ask::What::Primer, forward).over((start, end)));
                 }
             }
             (menus::NEW_FEATURE, Some(_)) => {
                 if let Some((start, _)) = self.ed.cursor.selection {
-                    self.ed.primer_ask = None;
                     let forward = self.ed.anchor.is_none_or(|anchor| anchor <= start);
                     let span = self.ed.cursor.selection.unwrap_or((start, start));
                     self.ed.ask = Some(Ask::new(ask::What::Feature, forward).serving(self.ask_targets(), span));
@@ -1610,7 +1607,6 @@ impl App {
     /// A press or a drag on the map. A drag round the ring keeps counting past the origin, so it
     /// selects through it; a shift-press extends the short way round.
     fn map_gesture(&mut self, gesture: map::MapGesture, now: f64) {
-        self.ed.sweeping = matches!(gesture, map::MapGesture::Press { .. } | map::MapGesture::Drag { .. });
         // The feature panel stays open while the person works elsewhere, as in the web app; only
         // a press on another feature re-points it.
         self.ed.ask = None;
@@ -1655,7 +1651,6 @@ impl App {
 
     fn gesture(&mut self, gesture: rows::Gesture, now: f64) {
         self.ed.ask = None;
-        self.ed.sweeping = matches!(gesture, rows::Gesture::Press { .. } | rows::Gesture::Drag { .. });
         match gesture {
             // A shift-click extends from the end the last gesture did not finish on, as a text
             // editor does: the anchor stays put however many times you shift-click.
@@ -1794,7 +1789,7 @@ impl App {
         // of running on under the one and the other: the panel covered the ends of the rows, cut
         // mid-base, and the bar the top of the map.
         let pane_rect = rect;
-        let rect = content_rect(rect, self.ed.pane.side.is_some(), focused && self.ed.find.is_some());
+        let rect = content_rect(rect, self.ed.pane.side.is_some());
         // What the layers let the map and the rows draw of it.
         let drawn = pane::drawn(c, self.ed.pane.layers);
         let c = drawn.as_ref();
@@ -1831,7 +1826,6 @@ impl App {
         self.ed.cursor.reveal = None;
         self.ed.oligos.refresh(self.opened.as_ref().map(|o| &o.id), c, revision);
         let lit = rows::lit_feature(ui.ctx());
-        let seamed = layout.seam.is_some();
         // The map's pane: the map, or past the letters in the split, the strip.
         let found = found_of(self.ed.find.as_ref());
         // A BUILD'S OVERLAY BELONGS TO THE BUILD PLACE. The same plasmid opened in Edit is just
@@ -1854,8 +1848,7 @@ impl App {
         let mut strip_out = rows::StripOut::default();
         let map_gesture = match (map_band, strip.as_mut()) {
             (Some(band), Some(strip)) => {
-                let options =
-                    row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, seamed, revision, lit, None);
+                let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, revision, lit, None);
                 strip_out = rows::show_strip(ui, band, c, revision, strip, &mut self.ed.strip_plan, &cursor, options);
                 None
             }
@@ -1877,8 +1870,12 @@ impl App {
         {
             self.ed.pane.map_frac = frac;
         }
-        // The seam keeps the pane's whole width: the side panel stops above it.
-        if let Some(seam) = layout.seam.map(|b| pane::band_rect(Rect::from_x_y_ranges(pane_rect.x_range(), rect.y_range()), b)) {
+        // The seam, between the map and the rows, keeps their width. With no handle under it (the
+        // sequence alone), a hairline of its own says where the rows begin.
+        if let Some(seam) = layout.seam.map(|b| pane::band_rect(rect, b)) {
+            if layout.handle.is_none() && layout.rows.is_some() {
+                ui.painter().hline(seam.x_range(), seam.bottom() - 0.5, egui::Stroke::new(1.0, theme::TOKENS.color.hairline));
+            }
             let scene = map::scene_with(c, self.ed.pane.layers.splice_scan);
             let features: Vec<navigator::Feature> = scene
                 .features
@@ -1917,8 +1914,7 @@ impl App {
         plasmid_title::show(ui, map_rect, c);
 
         let plan = &mut self.ed.plan;
-        let options =
-            row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, seamed, revision, lit, center_on);
+        let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, revision, lit, center_on);
         let gesture = layout.rows.and_then(|_| {
             ui.scope_builder(UiBuilder::new().max_rect(rows_rect), |ui| {
                 ui.set_clip_rect(rows_rect);
@@ -1937,10 +1933,13 @@ impl App {
             open: self.ed.pane.panel,
             side: self.ed.pane.side,
         };
-        let tools_bottom = rect.top() + bios_layout::pane::tools_bottom(f64::from(rect.height()), layout.seam.is_some()) as f32;
-        let (tool, placed) = canvas_tools::show(ui, rect, tools_bottom, &tools);
+        let tools_bottom = rect.top() + bios_layout::pane::tools_bottom(f64::from(rect.height())) as f32;
+        // The Find bar steps left when the selection's pill would not fit beside it.
+        let (bar_w, pill_w) = self.ed.bar_widths;
+        let bar_area = rect.translate(vec2(-bios_ui::selection_readout::bar_shift(bar_w, pill_w, rect), 0.0));
         // What you SEE is set in the map's own corner; it is there only while a map is.
         let mut corner = None;
+        let mut map_corner = Rect::NOTHING;
         let view_at = match map_band {
             Some(band) => {
                 let tools = map_tools::MapTools {
@@ -1951,10 +1950,18 @@ impl App {
                 };
                 let (action, placed) = map_tools::show(ui, band, &tools);
                 corner = action;
+                map_corner = placed.row;
                 placed.view
             }
             None => map_tools::view_anchor_without_map(rect),
         };
+        // The tool row stands in the top right corner of the sequence, always (Max, 2026-12-05);
+        // with no sequence shown, on the map's top line beside what is set there.
+        let tools_at = match (layout.rows, map_band) {
+            (Some(_), _) | (None, None) => pos2(rows_rect.right() - rows::TOOLS_INSET, rows_rect.top() + rows::TOOLS_INSET),
+            (None, Some(_)) => pos2(map_corner.left() - bios_ui::theme::TOKENS.space.tool_group_gap, map_corner.top()),
+        };
+        let (tool, placed) = canvas_tools::show(ui, tools_at, &tools);
         match corner {
             Some(map_tools::Action::Style(style)) => self.ed.pane.set_style(&key, style),
             Some(map_tools::Action::View) => {
@@ -1971,7 +1978,7 @@ impl App {
             }
         }
         if self.ed.pane.panel == Some(canvas_tools::Panel::Enzymes) {
-            match enzymes_menu::show(ui, placed.row.center().x, placed.enzymes, self.ed.pane.cut_view, &sites, self.ed.pane.layers.cut_names) {
+            match enzymes_menu::show(ui, placed.row, placed.enzymes, self.ed.pane.cut_view, &sites, self.ed.pane.layers.cut_names) {
                 Some(enzymes_menu::Outcome::Changed(view)) => self.ed.pane.cut_view = view,
                 Some(enzymes_menu::Outcome::Close) => self.ed.pane.panel = None,
                 Some(enzymes_menu::Outcome::OpenList) => {
@@ -2011,7 +2018,7 @@ impl App {
         self.side_panels(ui, pane_rect, tools_bottom);
         // The selection's read-out, the feature panel, the menu and Find (floating.rs).
         if focused {
-            self.floating(ui, pane_rect, rows_rect, placed.row, rect);
+            self.floating(ui, pane_rect, rows_rect, tools_bottom, bar_area);
         }
     }
 
@@ -3037,14 +3044,13 @@ fn row_options<'a>(
     found: &'a [rows::Found],
     joins: &'a [rows::Join],
     leaving: Option<(usize, usize)>,
-    seamed: bool,
     revision: u64,
     lit: Option<usize>,
     center_on: Option<usize>,
 ) -> rows::Options<'a> {
     rows::Options {
         key: rows_key,
-        run_off: bios_layout::pane::rows_run_off(seamed) as f32,
+        run_off: bios_layout::pane::rows_run_off() as f32,
         foot: bios_layout::pane::tools_shadow() as f32,
         sites: Some(sites),
         layers: pane.layers,
@@ -3387,11 +3393,10 @@ pub fn run() -> eframe::Result {
 }
 
 /// What the map and the rows of an editor pane lay out in: the pane less the side panel's strip
-/// on the right when one is open, and less the Find bar's band at the top while Find is open.
-fn content_rect(pane: Rect, side: bool, finding: bool) -> Rect {
+/// on the right when one is open. Find takes the tool row's place at the foot, so it takes nothing.
+fn content_rect(pane: Rect, side: bool) -> Rect {
     let right = if side { pane.right() - bios_ui::side_panel::WIDTH - 24.0 } else { pane.right() };
-    let top = if finding { pane.top() + bios_ui::find_bar::BAND_H } else { pane.top() };
-    Rect::from_min_max(pos2(pane.left(), top.min(pane.bottom())), pos2(right.max(pane.left()), pane.bottom()))
+    Rect::from_min_max(pane.min, pos2(right.max(pane.left()), pane.bottom()))
 }
 
 #[cfg(test)]

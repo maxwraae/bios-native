@@ -1,5 +1,7 @@
-//! The editor pane's column: the map, the split handle, the sequence, and the navigator seam at the
-//! floor. Ported from Bios `editor/PlasmidEditor.tsx` (the pane's children and `onSplitMove`, lines
+//! The editor pane's column, top to bottom: the map, the navigator seam, the split handle, and the
+//! sequence. The seam is the map's lower edge, what you see whole, and the handle's hairline is
+//! the one rule between that and what you read letter by letter; the floor is left to the
+//! floating tool row (Max, 2026-12-04: map, minimap, text editor). Ported from Bios `editor/PlasmidEditor.tsx` (the pane's children and `onSplitMove`, lines
 //! 406-452, 626-652, 832-1216) and `styles.css` (`.editor-pane`, `.overview-host`, `.split-handle`,
 //! lines 2675-2740).
 //!
@@ -50,13 +52,10 @@ pub const TOOLS_AIR: f64 = 16.0;
 pub const TITLE_BAND: f64 = 8.0 + 50.0 + 8.0;
 /// The tool row's own height (`.oge-btn-group`).
 pub const TOOLS_H: f64 = 34.0;
-/// The fade the tool row stands in, how far it runs up above the row.
-pub const SCRIM_RUN: f64 = 72.0;
-
-/// How much of a pane's bottom the floating tool row and its fade cover: what a row brought into
-/// view must stay above to be read.
+/// How much of a pane's bottom the floating tool row covers: what a row brought into view must stay
+/// above to be read. The row stands on nothing: no fade under it (Max, 2026-12-04).
 pub fn tools_shadow() -> f64 {
-    TOOLS_AIR + TOOLS_H + SCRIM_RUN
+    TOOLS_AIR + TOOLS_H + TOOLS_AIR
 }
 
 /// A band of the pane, as y from the pane's top.
@@ -143,26 +142,32 @@ pub fn width_below_letters(want: f64, box_w: f64, length: i64) -> f64 {
 }
 
 /// Lays out a pane `h` high. `seam` says whether the navigator is mounted (it is not for Fold, which
-/// has no window to show).
+/// has no window to show). The seam sits under the map, or at the top where there is no map; the
+/// rows run on to the floor, under the tool row.
 pub fn pane_layout(h: f64, focus: Focus, map_frac: f64, seam: bool) -> PaneLayout {
     let h = h.max(0.0);
     let seam_h = if seam { NAVIGATOR_H.min(h) } else { 0.0 };
-    let floor = h - seam_h;
-    let seam = seam.then_some(Band { top: floor, bottom: h });
+    let band = |top: f64| seam.then_some(Band { top, bottom: (top + seam_h).min(h) });
     match focus {
-        // The map ends above the floating tool row: running on under it, its lowest labels faded
-        // out in the row's scrim and slid under the buttons.
+        // The map and its seam end above the floating tool row: running on under it, the map's
+        // lowest labels slid under the buttons.
         Focus::Map => {
-            PaneLayout { map: Some(Band { top: 0.0, bottom: (floor - TOOLS_AIR - TOOLS_H - TOOLS_AIR).max(0.0) }), handle: None, rows: None, seam }
+            let map_bottom = (h - seam_h - TOOLS_AIR - TOOLS_H - TOOLS_AIR).max(0.0);
+            PaneLayout { map: Some(Band { top: 0.0, bottom: map_bottom }), handle: None, rows: None, seam: band(map_bottom) }
         }
-        Focus::Sequence => PaneLayout { map: None, handle: None, rows: Some(Band { top: TITLE_BAND.min(floor), bottom: floor }), seam },
+        Focus::Sequence => {
+            let top = TITLE_BAND.min(h);
+            let rows_top = (top + seam_h).min(h);
+            PaneLayout { map: None, handle: None, rows: Some(Band { top: rows_top, bottom: h }), seam: band(top) }
+        }
         Focus::Split => {
-            let handle_h = SPLIT_HANDLE_H.min(floor);
-            let free = (floor - handle_h).max(0.0);
+            let handle_h = SPLIT_HANDLE_H.min(h);
+            let free = (h - handle_h - seam_h).max(0.0);
             let map_h = free * clamp_frac(map_frac);
             let map = Band { top: 0.0, bottom: map_h };
-            let handle = Band { top: map_h, bottom: map_h + handle_h };
-            PaneLayout { map: Some(map), handle: Some(handle), rows: Some(Band { top: handle.bottom, bottom: floor }), seam }
+            let handle_top = (map_h + seam_h).min(h);
+            let handle = Band { top: handle_top, bottom: (handle_top + handle_h).min(h) };
+            PaneLayout { map: Some(map), handle: Some(handle), rows: Some(Band { top: handle.bottom, bottom: h }), seam: band(map_h) }
         }
     }
 }
@@ -175,22 +180,19 @@ fn clamp_frac(f: f64) -> f64 {
 /// against the height the map and the rows share, since the seam at the floor is not theirs to
 /// split (`onSplitMove`).
 pub fn drag_map_frac(y: f64, h: f64, seam_h: f64) -> f64 {
-    let f = y / 1f64.max(h - seam_h);
+    let f = (y - seam_h - SPLIT_HANDLE_H / 2.0) / 1f64.max(h - seam_h - SPLIT_HANDLE_H);
     clamp_frac(f)
 }
 
-/// The bottom of the floating tool row, as y from the pane's top: the floor it stands on (the
-/// seam's top where there is a seam), less `--tools-air` (`.canvas-tools { bottom }`).
-pub fn tools_bottom(h: f64, seam: bool) -> f64 {
-    let floor = if seam { NAVIGATOR_H } else { 0.0 };
-    h - floor - TOOLS_AIR
+/// The bottom of the floating tool row, as y from the pane's top: the floor less `--tools-air`.
+pub fn tools_bottom(h: f64) -> f64 {
+    h - TOOLS_AIR
 }
 
 /// What the rows keep clear under their last row so it can scroll out from under the tool row
-/// (`.seq-rows-content { padding-bottom }`): the floor, the air, the row and one more air.
-pub fn rows_run_off(seam: bool) -> f64 {
-    let floor = if seam { NAVIGATOR_H } else { 0.0 };
-    floor + TOOLS_AIR + TOOLS_H + TOOLS_AIR
+/// (`.seq-rows-content { padding-bottom }`): the air, the row and one more air.
+pub fn rows_run_off() -> f64 {
+    TOOLS_AIR + TOOLS_H + TOOLS_AIR
 }
 
 #[cfg(test)]
@@ -236,20 +238,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn split_shares_what_the_handle_and_seam_leave() {
+    fn split_is_map_seam_handle_then_rows_to_the_floor() {
         let p = pane_layout(800.0, Focus::Split, 0.5, true);
         let free = 800.0 - 11.0 - 68.0;
         assert_eq!(p.map, Some(Band { top: 0.0, bottom: free / 2.0 }));
-        assert_eq!(p.handle, Some(Band { top: free / 2.0, bottom: free / 2.0 + 11.0 }));
-        assert_eq!(p.rows, Some(Band { top: free / 2.0 + 11.0, bottom: 732.0 }));
-        assert_eq!(p.seam, Some(Band { top: 732.0, bottom: 800.0 }));
+        assert_eq!(p.seam, Some(Band { top: free / 2.0, bottom: free / 2.0 + 68.0 }));
+        assert_eq!(p.handle, Some(Band { top: free / 2.0 + 68.0, bottom: free / 2.0 + 68.0 + 11.0 }));
+        assert_eq!(p.rows, Some(Band { top: free / 2.0 + 68.0 + 11.0, bottom: 800.0 }));
     }
 
     #[test]
-    fn one_panel_takes_everything_above_the_seam_the_map_stopping_above_the_tool_row() {
+    fn one_panel_keeps_the_seam_between_it_and_what_it_is_not() {
         let p = pane_layout(800.0, Focus::Map, 0.3, true);
-        assert_eq!(p.map, Some(Band { top: 0.0, bottom: 732.0 - TOOLS_AIR - TOOLS_H - TOOLS_AIR }));
+        let map_bottom = 800.0 - 68.0 - TOOLS_AIR - TOOLS_H - TOOLS_AIR;
+        assert_eq!(p.map, Some(Band { top: 0.0, bottom: map_bottom }));
+        assert_eq!(p.seam, Some(Band { top: map_bottom, bottom: map_bottom + 68.0 }));
         assert!(p.handle.is_none() && p.rows.is_none());
+        let p = pane_layout(800.0, Focus::Sequence, 0.3, true);
+        assert_eq!(p.seam, Some(Band { top: TITLE_BAND, bottom: TITLE_BAND + 68.0 }));
+        assert_eq!(p.rows, Some(Band { top: TITLE_BAND + 68.0, bottom: 800.0 }));
         let p = pane_layout(800.0, Focus::Sequence, 0.3, false);
         assert_eq!(p.rows, Some(Band { top: TITLE_BAND, bottom: 800.0 }));
         assert!(p.map.is_none() && p.seam.is_none());
@@ -257,11 +264,14 @@ mod tests {
 
     #[test]
     fn the_drag_is_measured_against_the_shared_height_and_held_in_range() {
-        assert_eq!(drag_map_frac(366.0, 800.0, 68.0), 0.5);
+        // The handle stands under the seam, so a pointer on the handle's middle keeps the share.
+        let p = pane_layout(800.0, Focus::Split, 0.5, true);
+        let handle = p.handle.unwrap_or(Band { top: 0.0, bottom: 0.0 });
+        assert!((drag_map_frac((handle.top + handle.bottom) / 2.0, 800.0, 68.0) - 0.5).abs() < 1e-9);
         assert_eq!(drag_map_frac(10.0, 800.0, 68.0), MAP_FRAC_MIN);
         assert_eq!(drag_map_frac(790.0, 800.0, 68.0), MAP_FRAC_MAX);
         // A pane no taller than its seam divides by 1, never by zero.
-        assert_eq!(drag_map_frac(0.5, 10.0, 68.0), 0.5);
+        assert_eq!(drag_map_frac(74.0, 10.0, 68.0), 0.5);
     }
 
     #[test]
@@ -273,9 +283,9 @@ mod tests {
     }
 
     #[test]
-    fn the_tool_row_stands_on_the_seam() {
-        assert_eq!(tools_bottom(800.0, true), 800.0 - 68.0 - 16.0);
-        assert_eq!(tools_bottom(800.0, false), 784.0);
-        assert_eq!(rows_run_off(true), 68.0 + 16.0 + 34.0 + 16.0);
+    fn the_tool_row_stands_on_the_floor() {
+        assert_eq!(tools_bottom(800.0), 784.0);
+        assert_eq!(rows_run_off(), 16.0 + 34.0 + 16.0);
+        assert_eq!(tools_shadow(), rows_run_off(), "no fade above the row");
     }
 }

@@ -8,17 +8,19 @@
 //! Alignment is the DEFAULT, as on the web: an imperfect fit is the normal case a researcher is
 //! looking at, and an exact-match tool answers "no" to most real questions.
 //!
-//! Where native differs from the web (PARITY.md): what the current hit is — its length and strand,
-//! or how the alignment fits — is said on a second line INSIDE the bar, in both modes, where the
-//! eye already is while typing and stepping. The web captions each alignment on the rows and puts
-//! Exact's label in a pill under the bar; both covered the bases and the map they described.
+//! Where native differs from the web (PARITY.md): the bar stands at the foot of the pane in the
+//! tool row's place, in the row's white pills (Max, 2026-12-04), and never moves the document. It
+//! holds the query, the count, the mode and the steps; what the current hit is (its strand, or how
+//! the alignment fits) is said by the selection's pill beside it, which describes the hit it
+//! selected, so the two never say the same thing twice. The web captions each alignment on the
+//! rows and puts Exact's label in a pill under the bar; both covered what they described.
 
 use bios_core::Construct;
 use bios_core::enzymes::{find_cut_sites, get_enzyme};
 use bios_core::find_align::FIND_MIN_NT;
 use bios_core::search::{SearchOptions, find_binding_sites};
 use bios_core::seq::{clean_seq, revcomp};
-use egui::{Align2, CornerRadius, Id, Key, Margin, Rect, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Id, Key, Margin, Rect, Ui, pos2, vec2};
 
 use crate::icon;
 use crate::lucide;
@@ -109,15 +111,6 @@ pub fn is_enzyme(query: &str) -> bool {
     get_enzyme(query.trim()).is_some()
 }
 
-/// Whether the selection's read-out stands down because the Find bar already describes this
-/// exact selection (`editor/readoutYield.ts`). Not "Find is open": a selection dragged somewhere
-/// else while searching is the person's own question and keeps its numbers. Spans are compared
-/// exactly, as stored (an end before the start wraps), because stepping to a hit selects exactly
-/// it; yielding on overlap would take the pill from a selection that merely brushes one.
-pub fn readout_yields_to_find(selection: Option<(usize, usize)>, hits: &[(usize, usize)]) -> bool {
-    selection.is_some_and(|sel| hits.contains(&sel))
-}
-
 /// The bar while it is open.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FindBar {
@@ -189,70 +182,81 @@ pub enum Outcome {
     Step(i32),
     /// The mode was switched.
     Mode(Mode),
-    /// Hold the query against the construct as a binder, and close.
-    Keep,
     Close,
 }
 
-/// `.find-bar-input` and `.find-bar-count`.
-const INPUT_W: f32 = 220.0;
-const COUNT_W: f32 = 56.0;
-const HEIGHT: f32 = 44.0;
-/// The second line, saying what the current hit is.
-const DETAIL_H: f32 = 22.0;
-/// The band the bar takes at the top of the pane while it is open, the map and the rows moved
-/// down out of its way. Always room for the second line, so nothing jumps when it comes and goes.
-pub const BAND_H: f32 = 8.0 + HEIGHT + DETAIL_H + 8.0;
+/// The field's least and most width, and the count's least width. The field grows with what is
+/// typed, so a pasted sequence is seen whole (Max, 2026-12-05).
+const INPUT_W: f32 = 190.0;
+const INPUT_MAX: f32 = 520.0;
+const COUNT_W: f32 = 40.0;
+/// One height for everything at the foot of the pane: the tool row's.
+const HEIGHT: f32 = bios_layout::pane::TOOLS_H as f32;
+const GAP: f32 = theme::TOKENS.space.tool_group_gap;
 
-/// Draws the bar top-centre of `pane`, in the band [`BAND_H`] the content leaves for it, and says
-/// what the person did.
-pub fn show(ui: &mut Ui, pane: Rect, bar: &mut FindBar, matches: &[FindMatch], aligning: &Aligning) -> Option<Outcome> {
-    let segments = [
+/// Draws the bar at the foot of `pane`, its bottom at `bottom`, where the tool row stands: Find
+/// takes the row's place while it is open instead of pushing the map and the rows down (Max,
+/// 2026-12-04: the document never moves). Every part is the row's white pill. Gives what the
+/// person did and the rect the bar took.
+pub fn show(ui: &mut Ui, pane: Rect, bottom: f32, bar: &mut FindBar, matches: &[FindMatch], aligning: &Aligning) -> (Option<Outcome>, Rect) {
+    let modes = [
         Segment {
-            face: Face::Label("Alignment"),
+            face: Face::Icon(lucide::EQUAL_APPROXIMATELY, 15.0),
             active: bar.mode == Mode::Alignment,
             enabled: true,
             tip: "Alignment — how does this sequence fit here, mismatches, inserts and overhangs included",
         },
-        Segment { face: Face::Label("Exact"), active: bar.mode == Mode::Exact, enabled: true, tip: "Exact match only" },
+        Segment {
+            face: Face::Icon(lucide::EQUAL, 15.0),
+            active: bar.mode == Mode::Exact,
+            enabled: true,
+            tip: "Exact — this sequence letter for letter, or an enzyme's site",
+        },
     ];
-    let group_w = primitives::group_width(ui, &segments, false);
+    let steps = [
+        Segment { face: Face::Icon(lucide::CHEVRON_UP, 15.0), active: false, enabled: !matches.is_empty(), tip: "Previous (⇧⏎)" },
+        Segment { face: Face::Icon(lucide::CHEVRON_DOWN, 15.0), active: false, enabled: !matches.is_empty(), tip: "Next (⏎)" },
+    ];
+    let small = theme::sans(theme::TOKENS.text.small);
     let count = bar.count(matches, aligning);
-    let count_w = text_width(ui, &count, theme::mono(theme::TOKENS.text.small)).max(COUNT_W);
-    // Keep: only once the query has landed somewhere, as an oligo, in Alignment mode.
-    let keep = bar.aligns() && aligning.too_long.is_none() && !matches.is_empty();
-    let keep_button = Button::label("Keep", Material::Glass);
-    let keep_w = if keep { keep_button.width(ui) + 6.0 } else { 0.0 };
-    let width = 8.0 + 14.0 + 6.0 + INPUT_W + 6.0 + count_w + 6.0 + keep_w + group_w + 3.0 * (6.0 + 34.0) + 8.0;
-    let detail = matches.get(bar.index).map(|m| m.label.as_str()).filter(|l| !l.is_empty());
-    let height = HEIGHT + if detail.is_some() { DETAIL_H } else { 0.0 };
-    let rect = Rect::from_min_size(pos2(pane.center().x - width / 2.0, pane.top() + 8.0), vec2(width, height));
+    let count_w = text_width(ui, &count, small.clone()).max(COUNT_W);
+    let close_button = Button::icon(lucide::X, 15.0, Material::Float);
+    let modes_w = primitives::group_width(ui, &modes, true);
+    let steps_w = primitives::group_width(ui, &steps, true);
+    let rest = modes_w + GAP + steps_w + GAP + close_button.width(ui);
+    let font = theme::sans(theme::TOKENS.text.body);
+    let typed_w = text_width(ui, &bar.query, font.clone()) + 12.0;
+    let field_chrome = 14.0 + 14.0 + 8.0 + 8.0 + count_w + 14.0;
+    let most = (pane.width() - 2.0 * GAP - rest - GAP - field_chrome).clamp(INPUT_W, INPUT_MAX);
+    let input_w = typed_w.clamp(INPUT_W, most).round();
+    let field_w = field_chrome + input_w;
+    let width = field_w + GAP + rest;
+    let top = bottom - HEIGHT;
+    let rect = Rect::from_min_size(pos2((pane.center().x - width / 2.0).round(), top), vec2(width, HEIGHT));
     let layer = egui::LayerId::new(egui::Order::Foreground, Id::unique("find-bar"));
     let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(rect.expand(40.0)));
     let painter = ui.painter().clone();
-    // `box-shadow: var(--shadow-cell), 0 0 0 1px var(--hairline)`.
-    primitives::shadow(&painter, rect, HEIGHT / 2.0, theme::TOKENS.shadow.cell);
-    painter.rect_filled(rect, CornerRadius::from(theme::TOKENS.radius.find), theme::TOKENS.color.cell);
-    painter.rect_stroke(rect, CornerRadius::from(theme::TOKENS.radius.find), Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Outside);
-    let mid = rect.top() + HEIGHT / 2.0;
-    let mut x = rect.left() + 8.0;
-    icon::paint(&painter, pos2(x + 7.0, mid), 14.0, lucide::SEARCH, theme::TOKENS.color.muted);
-    x += 14.0 + 6.0;
-
     let mut outcome = None;
-    let font = theme::sans(theme::TOKENS.text.body);
-    let field_rect = Rect::from_min_size(pos2(x, mid - 10.0), vec2(INPUT_W, 20.0));
+
+    // The field's pill: the glass, what is typed and how many.
+    let field = Rect::from_min_size(rect.min, vec2(field_w, HEIGHT));
+    primitives::float(&painter, field, HEIGHT / 2.0);
+    let mid = field.center().y;
+    let mut x = field.left() + 14.0;
+    icon::paint(&painter, pos2(x + 7.0, mid), 14.0, lucide::SEARCH, theme::TOKENS.color.muted);
+    x += 14.0 + 8.0;
+    let field_rect = Rect::from_min_size(pos2(x, mid - 10.0), vec2(input_w, 20.0));
     let id = Id::unique("find-bar-input");
     let edit = egui::TextEdit::singleline(&mut bar.query)
         .id(id)
         .frame(egui::Frame::NONE.inner_margin(Margin::ZERO))
         .font(font.clone())
         .text_color(theme::TOKENS.color.ink)
-        .hint_text(egui::RichText::new("Find enzyme or sequence…").font(font).color(theme::TOKENS.color.muted))
+        .hint_text(egui::RichText::new("Find enzyme or sequence").font(font).color(theme::TOKENS.color.muted))
         .align(Align2::LEFT_CENTER);
-    let field = ui.put(field_rect, edit);
+    let typed = ui.put(field_rect, edit);
     if bar.focus {
-        field.request_focus();
+        typed.request_focus();
         // `inputRef.current?.select()`: what is there is chosen, so typing replaces it.
         let mut state = egui::TextEdit::load_state(ui.ctx(), id).unwrap_or_default();
         let all = egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(bar.query.chars().count()));
@@ -260,98 +264,43 @@ pub fn show(ui: &mut Ui, pane: Rect, bar: &mut FindBar, matches: &[FindMatch], a
         state.store(ui.ctx(), id);
         bar.focus = false;
     }
-    if field.changed() {
+    if typed.changed() {
         outcome = Some(Outcome::Changed);
     }
-    if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+    if typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
         outcome = Some(Outcome::Step(if ui.input(|i| i.modifiers.shift) { -1 } else { 1 }));
-        field.request_focus();
+        typed.request_focus();
     }
-    x += INPUT_W + 6.0;
-    painter.text(pos2(x + count_w, mid), Align2::RIGHT_CENTER, count, theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.muted);
-    x += count_w + 6.0;
-    if keep {
-        let tip = "Hold this oligo against the construct — it stays drawn while you work, and never reaches the file";
-        if keep_button.show_at(&mut ui, pos2(x, mid - 17.0)).on_hover_text(tip).clicked() {
-            outcome = Some(Outcome::Keep);
-        }
-        x += keep_w;
-    }
-    match primitives::group(&mut ui, pos2(x, mid - 17.0), &segments, Material::Glass, false) {
+    x += input_w + 8.0;
+    painter.text(pos2(x + count_w, mid), Align2::RIGHT_CENTER, count, small, theme::TOKENS.color.muted);
+
+    let mut x = field.right() + GAP;
+    match primitives::group(&mut ui, pos2(x, top), &modes, Material::Float, true) {
         Some(0) if bar.mode != Mode::Alignment => outcome = Some(Outcome::Mode(Mode::Alignment)),
         Some(1) if bar.mode != Mode::Exact => outcome = Some(Outcome::Mode(Mode::Exact)),
         _ => {}
     }
-    x += group_w + 6.0;
-    let buttons: [(&[icon::Node], &str, bool, Option<Outcome>); 3] = [
-        (lucide::CHEVRON_UP, "Previous (⇧⏎)", !matches.is_empty(), Some(Outcome::Step(-1))),
-        (lucide::CHEVRON_DOWN, "Next (⏎)", !matches.is_empty(), Some(Outcome::Step(1))),
-        (lucide::X, "Close (Esc)", true, Some(Outcome::Close)),
-    ];
-    for (nodes, tip, enabled, then) in buttons {
-        let button = Button { enabled, ..Button::icon(nodes, 15.0, Material::Glass) };
-        if button.show_at(&mut ui, pos2(x, mid - 17.0)).on_hover_text(tip).clicked() {
-            outcome = then;
-        }
-        x += 34.0 + 6.0;
+    x += modes_w + GAP;
+    match primitives::group(&mut ui, pos2(x, top), &steps, Material::Float, true) {
+        Some(0) => outcome = Some(Outcome::Step(-1)),
+        Some(1) => outcome = Some(Outcome::Step(1)),
+        _ => {}
+    }
+    x += steps_w + GAP;
+    if close_button.show_at(&mut ui, pos2(x, top)).on_hover_text("Close (Esc)").clicked() {
+        outcome = Some(Outcome::Close);
     }
     if ui.input(|i| i.key_pressed(Key::Escape)) {
         outcome = Some(Outcome::Close);
     }
-    // What the current landing is, on the bar's second line, under the field it answers.
-    if let Some(detail) = detail {
-        let line =
-            Rect::from_min_max(pos2(rect.left() + 8.0 + 14.0 + 6.0, rect.top() + HEIGHT - 6.0), pos2(rect.right() - 22.0, rect.bottom() - 6.0));
-        let font = theme::mono(theme::TOKENS.text.small);
-        let shown = crate::session_nav::clip(&ui, detail, &font, line.width());
-        let r = painter.text(line.left_center(), Align2::LEFT_CENTER, shown, font, theme::TOKENS.color.muted);
-        ui.interact(r, Id::unique("find-bar-detail"), egui::Sense::hover()).on_hover_text(detail);
-    }
-    outcome
+    (outcome, rect)
 }
 
 #[cfg(test)]
 mod tests {
     use bios_core::Construct;
 
-    use super::{Aligning, FindBar, FindMatch, Mode, find_matches, readout_yields_to_find};
-
-    // `editor/readoutYield.test.ts`, in its order and with its numbers.
-    const HITS: [(usize, usize); 2] = [(100, 117), (400, 429)];
-
-    #[test]
-    fn the_read_out_yields_on_the_span_find_is_captioning() {
-        assert!(readout_yields_to_find(Some((100, 117)), &HITS));
-        assert!(readout_yields_to_find(Some((400, 429)), &HITS));
-    }
-
-    #[test]
-    fn a_selection_dragged_somewhere_else_keeps_its_numbers() {
-        assert!(!readout_yields_to_find(Some((900, 940)), &HITS));
-    }
-
-    #[test]
-    fn a_selection_that_merely_overlaps_a_hit_still_gets_its_numbers() {
-        assert!(!readout_yields_to_find(Some((100, 130)), &HITS));
-        assert!(!readout_yields_to_find(Some((90, 117)), &HITS));
-        assert!(!readout_yields_to_find(Some((105, 110)), &HITS));
-    }
-
-    #[test]
-    fn with_no_probe_there_is_nothing_to_yield_to() {
-        assert!(!readout_yields_to_find(Some((100, 117)), &[]));
-    }
-
-    #[test]
-    fn no_selection_is_not_a_yield() {
-        assert!(!readout_yields_to_find(None, &HITS));
-    }
-
-    #[test]
-    fn an_origin_spanning_selection_is_compared_literally_not_normalised() {
-        assert!(readout_yields_to_find(Some((5900, 40)), &[(5900, 40)]));
-        assert!(!readout_yields_to_find(Some((5900, 40)), &[(40, 5900)]));
-    }
+    use super::{Aligning, FindBar, FindMatch, Mode, find_matches};
 
     fn construct(sequence: &str, circular: bool) -> Construct {
         Construct { name: "t".into(), circular, sequence: sequence.into(), ..Construct::default() }
