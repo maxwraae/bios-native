@@ -12,9 +12,9 @@
 //! Settings > About, with a way to sign this computer out.
 
 use std::path::PathBuf;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, channel};
+use std::sync::{Arc, Once, OnceLock};
 use std::time::{Duration, Instant};
 
 use bios_engine::Session;
@@ -32,6 +32,13 @@ use crate::prefs::News;
 /// How long a thank-you stays before the window is the person's again. Check your email waits
 /// for Continue: it has something to do.
 const THANKS_FOR: Duration = Duration::from_millis(2500);
+
+/// One whole turn of the welcome panel's ring, in seconds: slow enough to be noticed only by
+/// someone looking at it.
+const TURN: f64 = 110.0;
+/// How often the turning ring is drawn again: under a point of travel at its rim each time, and
+/// little work for a window that is otherwise idle.
+const TURN_FRAME: Duration = Duration::from_millis(50);
 
 /// The answer of a command run off the window's thread.
 type Answer = Receiver<Result<Value, String>>;
@@ -64,6 +71,8 @@ pub struct SignUps {
     thanked: Option<Instant>,
     /// Who this computer is signed in as, for Settings > About: name and address.
     pub(crate) account: Option<(String, String)>,
+    /// When the screen came up, on the interface's clock: where the ring's turn is counted from.
+    shown: Option<f64>,
 }
 
 impl SignUps {
@@ -91,6 +100,32 @@ pub(crate) fn missing(sheet: &SignUpSheet) -> Option<&'static str> {
         (false, false) if !join::email_looks_right(email) => Some(MISSING[3]),
         (false, false) => None,
     }
+}
+
+/// Whether the system asks for less motion (on a Mac, Accessibility > Display > Reduce motion):
+/// asked once, off the window's thread, and `None` until it has answered. Elsewhere, no.
+fn reduce_motion() -> Option<bool> {
+    static REDUCE: OnceLock<bool> = OnceLock::new();
+    static ASKED: Once = Once::new();
+    ASKED.call_once(|| {
+        let _ = std::thread::Builder::new().name("bios-reduce-motion".into()).spawn(|| {
+            let _ = REDUCE.set(system_reduces_motion());
+        });
+    });
+    REDUCE.get().copied()
+}
+
+#[cfg(target_os = "macos")]
+fn system_reduces_motion() -> bool {
+    std::process::Command::new("/usr/bin/defaults")
+        .args(["read", "com.apple.universalaccess", "reduceMotion"])
+        .output()
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).trim() == "1")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn system_reduces_motion() -> bool {
+    false
 }
 
 /// An engine sentence, which starts small for an agent, as a person reads it on the screen.
@@ -411,8 +446,20 @@ impl App {
             }
         }
         let Some(sheet) = self.signups.sheet.as_mut() else {
+            self.signups.shown = None;
             return;
         };
+        // The ring turns while the screen shows it, unless the system asks for less motion; the
+        // window is drawn again only as often as the turn needs, and not at all once it is closed.
+        let clock = ui.input(|i| i.time);
+        let since = clock - *self.signups.shown.get_or_insert(clock);
+        let panel = full.width() >= bios_ui::theme::TOKENS.first_run.split_min;
+        let turning = panel && reduce_motion() == Some(false);
+        // Clockwise, as a clock turns: the start of the molecule moves right from the top.
+        let turn = if turning { -since / TURN } else { 0.0 };
+        if turning {
+            ui.ctx().request_repaint_after(TURN_FRAME);
+        }
         let now = missing(sheet);
         sheet.ready = now.is_none();
         // A plain "write your name" goes once what it asked for is there.
@@ -423,7 +470,7 @@ impl App {
         let mut head = |ui: &mut egui::Ui, band: Rect| {
             craft_window::title_bar::empty_area(ui, band);
         };
-        if let Some(what) = signup::show(ui, full, sheet, join::PRIVACY, &mut head) {
+        if let Some(what) = signup::show(ui, full, sheet, (join::PRIVACY, turn), &mut head) {
             self.signed_up(what);
         }
     }

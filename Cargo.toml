@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
 
 [workspace.package]
-version = "0.1.17"
+version = "0.1.18"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -60,6 +60,10 @@ trash = { version = "5.4", default-features = false, features = ["coinit_apartme
 # Blocking HTTP for bios-sync. TLS is the operating system's own, with its own root certificates:
 # the features that bundle root certificates pull in a licence that is not on the allowlist.
 ureq = { version = "3", default-features = false, features = ["native-tls-no-default"] }
+# The Windows programs' icon, compiled into each .exe as a resource by the Windows SDK's rc.exe, in
+# `apps/bios/build.rs` (MIT, and it brings only version_check, MIT OR Apache-2.0). Without its
+# default `toml` feature, which reads settings from Cargo.toml that Bios does not use.
+winresource = { version = "0.1.34", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

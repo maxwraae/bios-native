@@ -9,6 +9,11 @@
 //! SHA-256 GitHub publishes for it, and swaps the new `Bios.app` in where the running one is
 //! (`/Applications`, `~/Applications`, anywhere), never somewhere else.
 //!
+//! The release list comes from GitHub's API, which allows 60 requests an hour from one address: a
+//! lab behind one router, or a shared CI runner, uses that up. Then, or when the API cannot be
+//! reached at all, the release is read from github.com's own pages as `install.sh` reads it
+//! ([`newest_from_pages`]), which costs none of that allowance.
+//!
 //! On Windows the release carries `bios-<version>-windows-x64-portable.zip`, and the copy it
 //! replaces is the folder `install.ps1` made, holding `bios.exe` and `bios-cli.exe`. Those may be
 //! running, which Windows lets a program be renamed but not overwritten for, so the new files are
@@ -135,11 +140,57 @@ fn api_base() -> String {
 /// there yet).
 fn latest(http: &Http) -> Result<Option<Release>, String> {
     let url = format!("{}/repos/{REPO}/releases?per_page=30", api_base());
-    match http.get_api(&url, None)? {
-        Fetched::Body { text, .. } => craft_update::parse_github_release_list(&text, REPO, false),
-        Fetched::NotFound | Fetched::NotModified => Ok(None),
-        Fetched::RateLimited { .. } => Err("GitHub's limit on requests was reached; try again in an hour".into()),
+    newest(http.get_api(&url, None), || newest_from_pages(http))
+}
+
+/// The newest release from the API's answer `api`, which carries the release notes, or from
+/// `pages` when the API is out of requests for this address, could not be reached, or answered
+/// with something that is not a release list.
+fn newest(api: Result<Fetched, String>, pages: impl FnOnce() -> Result<Option<Release>, String>) -> Result<Option<Release>, String> {
+    let why = match api {
+        Ok(Fetched::Body { text, .. }) => match craft_update::parse_github_release_list(&text, REPO, false) {
+            Ok(release) => return Ok(release),
+            Err(e) => e,
+        },
+        Ok(Fetched::NotFound | Fetched::NotModified) => return Ok(None),
+        Ok(Fetched::RateLimited { .. }) => "GitHub's limit on requests was reached".to_string(),
+        Err(e) => e,
+    };
+    pages().map_err(|e| format!("{why}, and the release could not be read from github.com either ({e}); try again later"))
+}
+
+/// The newest stable release as github.com's pages give it, which uses none of the API's
+/// allowance: the tag `releases/latest` redirects to, and the files and checksums that release's
+/// `SHA256SUMS.txt` lists, the two things `install.sh` and `install.ps1` read. Nothing is
+/// downloaded but the sums.
+pub fn newest_from_pages(http: &Http) -> Result<Option<Release>, String> {
+    let location = http.redirect_target(&format!("https://github.com/{REPO}/releases/latest"))?;
+    let Some(tag) = tag_of_latest(location.as_deref())? else { return Ok(None) };
+    let sums_url = craft_update::release::expected_download_url(REPO, &tag, "SHA256SUMS.txt")
+        .ok_or_else(|| format!("the newest release's tag, {tag}, is not one Bios would download from"))?;
+    let sums = http.get_text(&sums_url)?.ok_or_else(|| format!("release {tag} publishes no SHA256SUMS.txt, so its files are not known"))?;
+    Ok(Some(release_from_sums(&tag, &sums)))
+}
+
+/// The tag github.com's `releases/latest` redirected to (`location`). `None` when nothing is
+/// published: it then sends to the list of releases, or answers 404 when there is no repository.
+/// Anywhere else is refused.
+fn tag_of_latest(location: Option<&str>) -> Result<Option<String>, String> {
+    let Some(location) = location else { return Ok(None) };
+    if let Some(tag) = craft_update::release::tag_from_redirect(location, REPO) {
+        return Ok(Some(tag));
     }
+    if location == APP.releases_url() {
+        return Ok(None);
+    }
+    Err("github.com's link to the newest release led somewhere that is not a release of Bios".into())
+}
+
+/// The release tagged `tag`, from the text of its `SHA256SUMS.txt`: one file per line, with the
+/// line's checksum and the release's own download link for it, and the sums file itself. It has
+/// no notes; its page is the release's.
+pub fn release_from_sums(tag: &str, sums: &str) -> Release {
+    craft_update::release::release_from_sums(REPO, tag, &craft_update::release::parse_sha256sums(sums))
 }
 
 /// What a check says, from the newest `release`, the version running, where this copy is
@@ -513,6 +564,92 @@ mod tests {
         assert_eq!(env("BIOS_REOPEN_PROGRAM"), Some(Some(folder.join("bios.exe").to_string_lossy().into_owned())));
         assert_eq!(env("BIOS_PRETEND_VERSION"), Some(None), "a pretend version lasts one run");
         assert_eq!(cmd.get_current_dir(), Some(folder));
+    }
+
+    /// Bios 0.1.17's `SHA256SUMS.txt` as published, with a line that names no plain file.
+    const SUMS: &str = "88560645450756fd6f98f65677ee8d55c9f6381e8c36a90d857fa05ae552f420  bios-0.1.17-macos-universal.dmg
+a2aceb7df4fce33dcab21d9fac9c82100a0e2f451f92afcfd2e4cd7be745cf4a  bios-0.1.17-windows-x64-portable.zip
+0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  ../elsewhere.dmg
+";
+
+    #[test]
+    fn a_release_is_known_from_its_tag_and_sha256sums_alone() {
+        const PC: Platform = Platform { os: Os::Windows, arch: Arch::X64 };
+        let r = release_from_sums("v0.1.17", SUMS);
+        assert_eq!((r.tag.as_str(), r.version_label().as_str(), r.repo.as_str()), ("v0.1.17", "0.1.17", REPO));
+        assert_eq!(r.html_url, format!("https://github.com/{REPO}/releases/tag/v0.1.17"));
+        let names: Vec<_> = r.assets.iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(
+            names,
+            ["bios-0.1.17-macos-universal.dmg", "bios-0.1.17-windows-x64-portable.zip", "SHA256SUMS.txt"],
+            "a line that is not a plain file is left out"
+        );
+        assert_eq!(
+            r.sums_asset().map(|a| a.url.as_str()),
+            Some(format!("https://github.com/{REPO}/releases/download/v0.1.17/SHA256SUMS.txt").as_str())
+        );
+
+        let dmg = pick(&r, ARM).unwrap();
+        assert_eq!(dmg.url, format!("https://github.com/{REPO}/releases/download/v0.1.17/bios-0.1.17-macos-universal.dmg"));
+        assert_eq!(dmg.sha256.as_deref(), Some("88560645450756fd6f98f65677ee8d55c9f6381e8c36a90d857fa05ae552f420"));
+        assert_eq!(pick(&r, INTEL), Some(dmg), "the universal image serves both Macs");
+        let zip = pick(&r, PC).unwrap();
+        assert_eq!(zip.url, format!("https://github.com/{REPO}/releases/download/v0.1.17/bios-0.1.17-windows-x64-portable.zip"));
+        assert_eq!(zip.sha256.as_deref(), Some("a2aceb7df4fce33dcab21d9fac9c82100a0e2f451f92afcfd2e4cd7be745cf4a"));
+        for asset in [dmg, zip] {
+            assert!(craft_update::install::check_download_link(&APP, &r, asset).is_ok(), "{} is downloaded like any release's file", asset.name);
+        }
+
+        let check = summarize(Some(&r), "0.1.16", Ok(PathBuf::from("/Applications/Bios.app")), Some(ARM));
+        assert!(check.newer);
+        assert_eq!((check.latest.as_deref(), check.cannot_install), (Some("0.1.17"), None));
+        assert_eq!(check.page, r.html_url);
+    }
+
+    #[test]
+    fn the_newest_tag_is_where_releases_latest_redirects_and_nowhere_else() {
+        let page = |rest: &str| format!("https://github.com/{REPO}/releases{rest}");
+        assert_eq!(tag_of_latest(Some(&page("/tag/v0.1.17"))), Ok(Some("v0.1.17".to_string())));
+        assert_eq!(tag_of_latest(Some(&page(""))), Ok(None), "nothing published: the list of releases");
+        assert_eq!(tag_of_latest(None), Ok(None), "no repository");
+        for elsewhere in [
+            "https://github.com/someone/else/releases/tag/v9.9.9".to_string(),
+            format!("http://github.com/{REPO}/releases/tag/v0.1.17"),
+            page("/tag/v0.1.17/../../../someone/else"),
+            page("/tag/"),
+            page("/tag/v0.1.17?x=1"),
+            "https://github.com/login?return_to=%2Fmaxwraae%2Fbios-native".to_string(),
+        ] {
+            assert!(tag_of_latest(Some(&elsewhere)).is_err(), "{elsewhere} was taken for a release");
+        }
+    }
+
+    /// The API is asked first, as it carries the notes. github.com's pages are read only when it
+    /// is out of requests, out of reach or makes no sense: the cases that left an update stuck.
+    #[test]
+    fn the_release_pages_are_read_only_when_the_api_cannot_answer() {
+        let asked = std::cell::Cell::new(0);
+        let pages = || -> Result<Option<Release>, String> {
+            asked.set(asked.get() + 1);
+            Ok(Some(release_from_sums("v0.1.17", SUMS)))
+        };
+        let tag = |r: Result<Option<Release>, String>| r.map(|r| r.map(|r| r.tag));
+
+        let api = newest(Ok(Fetched::Body { text: list("v0.2.0", ASSETS), etag: None }), pages).unwrap().unwrap();
+        assert_eq!((api.tag.as_str(), api.notes.as_str()), ("v0.2.0", "Faster rows."));
+        assert_eq!(newest(Ok(Fetched::NotFound), pages), Ok(None));
+        assert_eq!(asked.get(), 0, "an API that answers is believed");
+
+        let from_pages = Ok(Some("v0.1.17".to_string()));
+        assert_eq!(tag(newest(Ok(Fetched::RateLimited { reset: Some(1_791_500_000) }), pages)), from_pages);
+        assert_eq!(tag(newest(Ok(Fetched::RateLimited { reset: None }), pages)), from_pages);
+        assert_eq!(tag(newest(Err("couldn't reach GitHub (dns failed)".into()), pages)), from_pages);
+        assert_eq!(tag(newest(Err("GitHub answered HTTP 502".into()), pages)), from_pages);
+        assert_eq!(tag(newest(Ok(Fetched::Body { text: "<html>sign in to the network</html>".into(), etag: None }), pages)), from_pages);
+        assert_eq!(asked.get(), 5);
+
+        let neither = newest(Ok(Fetched::RateLimited { reset: None }), || Err("couldn't reach github.com (offline)".into())).unwrap_err();
+        assert!(neither.contains("limit on requests") && neither.contains("offline"), "it says why both failed: {neither}");
     }
 
     #[test]

@@ -133,6 +133,9 @@ try {
         $link.TargetPath = Join-Path $dest 'bios.exe'
         $link.WorkingDirectory = $dest
         $link.Description = 'Bios: designing DNA'
+        # The icon inside bios.exe, named outright: an entry made by an earlier install, from a
+        # bios.exe that had none, is rewritten here to point at it.
+        $link.IconLocation = (Join-Path $dest 'bios.exe') + ',0'
         $link.Save()
     } catch {
         Write-Host 'Bios is installed; a Start Menu entry could not be made.'

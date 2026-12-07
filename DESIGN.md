@@ -93,10 +93,12 @@ make it heavier, or give it room.
 ## The first screen
 
 A first launch opens one screen before the app: the sign-up for news in a column on the left, and
-on the right a panel in `welcome`, inset `first_run.panel_inset` and rounded `card`, holding the
-mark (`first_run.mark`), "Welcome to Bios" in the serif at `display_lg` and one line in `muted`.
-Nothing else is on the panel. Below `first_run.split_min` points wide the panel is left out and the
-form stands alone.
+on the right a panel in `welcome`, inset `first_run.panel_inset` and rounded `card`, holding
+pUC19's map as the editor draws it (`map::Turning`, as large as `first_run.map` and the panel
+allow), then "Welcome to Bios" in the serif at `display_lg` and one line in `muted`. Nothing else
+is on the panel. The ring turns clockwise, once in 110 seconds, drawn again 20 times a second while
+the screen shows it and not at all once it is closed; with the system's Reduce motion on it stands
+still. Below `first_run.split_min` points wide the panel is left out and the form stands alone.
 
 The column is `first_run.column` wide and everything in it shares its left edge and its width:
 the heading in the serif at `display`, one line in `muted`, Continue with Google as a ghost

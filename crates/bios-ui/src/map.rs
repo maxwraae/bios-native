@@ -302,6 +302,46 @@ pub fn draw_with(painter: &Painter, rect: Rect, c: &Construct, view: MapView, cu
     Drawn { tall }
 }
 
+/// A circular construct's ring that turns while it is looked at: the welcome panel's map. What is
+/// on the ring (its scene) is worked out once; each frame lays the ring out at the turn it has
+/// reached and paints it, as the editor's flywheel does, with nothing of the editor's on it.
+pub struct Turning {
+    scene: MapScene,
+}
+
+impl Turning {
+    /// The ring of `c`, with what [`draw`] shows on any map.
+    pub fn of(c: &Construct) -> Turning {
+        let layers = Layers::default();
+        let scene = scene_with(c, layers.splice_scan);
+        Turning { scene: if layers.primers { scene.with_primers(&primers_of(c)) } else { scene } }
+    }
+
+    /// The ring in `rect`, turned so that `turn`, a fraction of the molecule, stands at its top.
+    pub fn draw(&self, painter: &Painter, rect: Rect, turn: f64) {
+        let layers = Layers::default();
+        let measure = |text: &str, font_px: f64| f64::from(advance(painter, text, font_px as f32));
+        let frame = Frame {
+            center: turn.rem_euclid(1.0),
+            width: 1.0,
+            density: layers.density,
+            cut_names: layers.cut_names,
+            ..Frame::ring(f64::from(rect.width()), f64::from(rect.height()))
+        };
+        let map = layout_ring(&self.scene, frame, measure);
+        Paint {
+            painter,
+            origin: rect.min.to_vec2(),
+            scene: &self.scene,
+            frame,
+            cursor: MapCursor::default(),
+            wires: Wires::default(),
+            overlay: Overlay::default(),
+        }
+        .ring(&map);
+    }
+}
+
 /// What to draw of one piece standing on a shared stage.
 ///
 /// The spans are 0-based inclusive on the piece's OWN bases, as everything else about a construct
