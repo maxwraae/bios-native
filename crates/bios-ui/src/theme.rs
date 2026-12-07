@@ -25,6 +25,7 @@ pub struct Tokens {
     pub shadow: Shadows,
     pub ribbon: Ribbons,
     pub tint: Tints,
+    pub first_run: FirstRun,
 }
 
 /// The interface's colours. Emphasis is weight, not colour: the accent is ink.
@@ -102,6 +103,9 @@ pub struct Colors {
     pub scrim_light: Color32,
     /// The ground of a small tag on a card ("you said this", "suggested").
     pub tag_ground: Color32,
+    /// The welcome panel on the first screen: a soft step down from `canvas`, so the panel reads as
+    /// a place of its own without a line around it.
+    pub welcome: Color32,
 
     // A feature's colour, by the role its key plays in the construct, and the darker twin its
     // name and leader line are written in.
@@ -441,6 +445,28 @@ pub struct Ribbons {
     pub join: RibbonInk,
 }
 
+/// The first screen: the sign-up in a column on the left, the welcome on a panel on the right
+/// (Max, 2026-12-07). One focus, one column width, one rhythm of gaps.
+#[derive(Clone, Copy, Debug)]
+pub struct FirstRun {
+    /// The form's column: everything in it starts at one edge and is this wide.
+    pub column: f32,
+    /// A field's height, and a button's: generous, as a first screen can afford.
+    pub control_h: f32,
+    /// From a field's label down to the field.
+    pub label_gap: f32,
+    /// From one field, or button, to the next.
+    pub row_gap: f32,
+    /// Between the column's groups: the heading, Google, the fields, Sign Up.
+    pub group_gap: f32,
+    /// The welcome panel's distance from the window's edges.
+    pub panel_inset: f32,
+    /// The mark on the welcome panel.
+    pub mark: f32,
+    /// Narrower than this, the window keeps the form and leaves the welcome panel out.
+    pub split_min: f32,
+}
+
 /// How much of a feature's colour shows over the cell ground, by where it is drawn.
 #[derive(Clone, Copy, Debug)]
 pub struct Tints {
@@ -509,6 +535,7 @@ const COLORS: Colors = Colors {
     scrim: Color32::from_black_alpha(80),
     scrim_light: Color32::from_rgba_unmultiplied_const(20, 24, 28, 31),
     tag_ground: Color32::from_rgba_unmultiplied_const(0, 0, 0, 10),
+    welcome: hex(0xf0ede6),
 
     coding: hex(0x00a35b),
     coding_label: hex(0x00874c),
@@ -673,6 +700,16 @@ pub const TOKENS: Tokens = Tokens {
         join: RibbonInk { fill: hex(0xfde3d0), edge: COLORS.arm, ink: hex(0xa8490f), lift: hex(0xf0a977), lift_ink: hex(0x6b2c05) },
     },
     tint: Tints { ring: 0.30, row_bar: 0.45, mark: 0.65 },
+    first_run: FirstRun {
+        column: 360.0,
+        control_h: 40.0,
+        label_gap: 6.0,
+        row_gap: 14.0,
+        group_gap: 28.0,
+        panel_inset: 12.0,
+        mark: 112.0,
+        split_min: 1100.0,
+    },
 };
 
 /// `amount` of `a` over `b`, from 0 to 1.

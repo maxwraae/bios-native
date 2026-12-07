@@ -20,7 +20,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "update_bios",
-        description: "Update the Bios app: download the newest release of Bios, check it and install it in place of this copy; an open Bios window closes and opens again on the new version. Ask the person first. Afterwards this MCP connection still runs the old version: tell the person to reconnect Bios's MCP server (in Claude Code: /mcp, then reconnect bios) to get the new version's tools.",
+        description: "Update the Bios app: download the newest release of Bios, check it and install it in place of this copy, on a Mac or on Windows. On a Mac an open Bios window closes and opens again on the new version; on Windows it stays open on the old version until the person opens Bios again. The result's `window` says which happened: tell the person. Ask the person first. Afterwards this MCP connection still runs the old version: tell the person to reconnect Bios's MCP server (in Claude Code: /mcp, then reconnect bios) to get the new version's tools.",
         params: &[],
         effect: Effect::Write,
         run: Run::Call(update_bios),

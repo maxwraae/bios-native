@@ -21,6 +21,20 @@ pub struct Prefs {
     pub keys: std::collections::BTreeMap<String, String>,
     /// The places whose sheet has opened by itself once (intro/seen.ts).
     pub intro_seen: Vec<String>,
+    /// What became of the sign-up for news (`signup.rs`). Until it is answered it opens by itself
+    /// at each launch; signed up or skipped, only Help > Sign Up for News… brings it back.
+    pub news: News,
+}
+
+/// The sign-up for news, as the person left it.
+#[derive(Serialize, Deserialize, Default, Clone, Copy, PartialEq, Eq, Debug)]
+#[serde(rename_all = "snake_case")]
+pub enum News {
+    /// Never answered, or the window closed while it was up.
+    #[default]
+    Unanswered,
+    SignedUp,
+    Skipped,
 }
 
 /// How the window was arranged, as the web keeps it in local storage: the panel's width

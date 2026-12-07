@@ -2,9 +2,9 @@
 //! ⌘/ or the ? after that (web: intro/ModeIntro.tsx, intro/seen.ts). Which sheets have been seen
 //! is remembered with the window's settings.
 //!
-//! The welcome sheet opens by itself on the first launch that has settings to remember it in, and
-//! from Help > How Bios Works, or ⌘/ on the projects page, after that. Closing it is what marks it
-//! seen, so a launch that ended before it was read shows it again.
+//! The welcome sheet, four things to know, opens from Help > How Bios Works, or ⌘/ on the projects
+//! page. A first launch opens the first screen instead, the sign-up beside a welcome
+//! (`signup.rs`); the sheet opens by itself no longer. Closing it is still remembered as seen.
 
 use bios_ui::intro::{self, Sheet, Welcomed};
 use bios_ui::sidebar::Place;
@@ -71,15 +71,6 @@ impl App {
         }
     }
 
-    /// The window has started: the welcome sheet opens if it was never closed. A window without
-    /// remembered settings, or one taking a picture, does not show it by itself.
-    pub(crate) fn welcome_arrive(&mut self) {
-        if self.shot.is_some() || self.prefs.as_ref().is_none_or(|store| store.get().intro_seen.iter().any(|k| k == WELCOME_KEY)) {
-            return;
-        }
-        self.welcome_open();
-    }
-
     /// Help > How Bios Works: the welcome sheet, open or shut.
     pub(crate) fn welcome_toggle(&mut self) {
         if self.welcome.is_some() {
@@ -91,12 +82,20 @@ impl App {
 
     pub(crate) fn welcome_open(&mut self) {
         self.intro = None;
+        // One sheet at a time. A sign-up not answered yet follows the welcome sheet again.
+        self.signups.sheet = None;
         self.welcome = Some(Welcome::default());
     }
 
-    /// Shuts the welcome sheet and remembers it was seen.
+    /// Shuts the welcome sheet and remembers it was seen. A sign-up never answered comes next.
     fn welcome_close(&mut self) {
         self.welcome = None;
+        self.welcome_seen();
+        self.signup_arrive();
+    }
+
+    /// Remembers the welcome sheet was seen, once.
+    pub(crate) fn welcome_seen(&mut self) {
         if let Some(store) = &mut self.prefs
             && !store.get().intro_seen.iter().any(|k| k == WELCOME_KEY)
         {
@@ -112,6 +111,14 @@ impl App {
             Welcomed::Copy => {
                 self.to_clipboard = Some(crate::connect_line());
                 self.welcome = Some(Welcome { copied: true });
+            }
+            // The sheet makes way for Help > Connect an Agent's, which says what was connected. One
+            // sheet at a time: the sign-up that follows the welcome sheet comes when that one is
+            // closed (`close_connect`).
+            Welcomed::Connect => {
+                self.welcome = None;
+                self.welcome_seen();
+                self.connecting.open_from_welcome();
             }
             Welcomed::NewProject => {
                 self.welcome_close();

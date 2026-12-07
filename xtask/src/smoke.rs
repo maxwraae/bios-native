@@ -210,7 +210,9 @@ fn check_window(window: &Path, project: &Path, config: &Path, shot: &Path) -> Re
 
 pub fn run(root: &Path) -> Result<(), String> {
     let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let release = target.join("release");
+    // `BIOS_SMOKE_BIN` names another folder of built programs: a release's universal Mac build
+    // sits in `target/universal-apple-darwin/release`, and that is the one people download.
+    let release = std::env::var_os("BIOS_SMOKE_BIN").map_or_else(|| target.join("release"), PathBuf::from);
     let cli = release.join(program("bios-cli"));
     let window = release.join(program("bios"));
     for path in [&cli, &window] {

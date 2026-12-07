@@ -4,6 +4,7 @@
 mod ask;
 mod build;
 mod card;
+mod connect;
 mod edit;
 mod editors;
 mod find;
@@ -19,5 +20,6 @@ mod restore;
 mod settings;
 mod share;
 mod shell;
+mod signup;
 mod snapshot;
 mod window;

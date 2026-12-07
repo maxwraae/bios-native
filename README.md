@@ -74,9 +74,10 @@ claude mcp add --scope user bios -- "/Applications/Bios.app/Contents/MacOS/bios-
 claude mcp add --scope user bios -- "%LOCALAPPDATA%\Programs\bios\bios-cli.exe" mcp
 ```
 
-If Bios is installed somewhere else, Help → Connect an Agent copies the line with the right path.
-Other MCP clients (Claude Desktop, Cursor and the rest) take the same command: `bios-cli mcp`,
-beside the app.
+Or let Bios do it: Help → Connect an Agent connects every agent it finds on the computer (Claude
+Code, the Claude app, Codex, Gemini CLI and Cursor) to this copy of Bios, and says what is left
+to do in each. `bios-cli connect` does the same from a terminal. Other MCP clients take the same
+command: `bios-cli mcp`, beside the app.
 
 The agent sees the folders you have opened in Bios. Ask it, in plain words, to do something to a
 plasmid, and leave the window open to watch: what it changes shows up as it happens and can be
@@ -96,9 +97,10 @@ Help → How Bios Works shows the welcome sheet again.
 
 Bios checks GitHub Releases for a new version. To check now, use Help → Check for Updates.
 
-On a Mac it then replaces itself, wherever it is installed. On Windows it does not do that yet, so
-it tells you — and tells your agent — to run the `install.ps1` line again, which puts the new
-version where the old one already is and keeps your projects and settings untouched.
+It then replaces itself where it is installed, on a Mac and on Windows, and opens again on the new
+version. Your agent can do the same with `update_bios`, once you agree. On Windows an update your
+agent runs leaves an open Bios window on the old version until you close it and open Bios again.
+Your projects and settings are not touched.
 
 ## Build from source
 

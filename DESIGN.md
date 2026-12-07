@@ -78,7 +78,8 @@ There is one accent, and it is ink: `TOKENS.color.accent`, #1d1d1f. A primary bu
 white text; selection, emphasis and focus are ink or weight. Everything else is neutral:
 
 - Grounds: `canvas` (#f9f7f3) for the work area, `rail_ground` (#f4f1ea) for the sidebar, `cell`
-  (#f4f3f0) for a cell or card, `float` (white) for what floats over them.
+  (#f4f3f0) for a cell or card, `float` (white) for what floats over them, `welcome` (#f0ede6)
+  for the welcome panel on the first screen.
 - Ink: `ink` for text, `muted` (#6e6e73) for what is secondary, `glyph` (#3a3a3c) for an icon beside
   words in full ink.
 - Lines: `hairline` (#e3e3e6) and `hairline_strong` (#d2d2d7). Divide with a hairline, not a box.
@@ -88,6 +89,22 @@ green) on its icon and tab; a feature's colour by its role (coding, promoter, re
 one blue, `sana_blue`, for the selection on the map and in the rows; `danger_*`, `info_*` and
 `warn_*` for what something says about itself. Do not add a colour to make something stand out;
 make it heavier, or give it room.
+
+## The first screen
+
+A first launch opens one screen before the app: the sign-up for news in a column on the left, and
+on the right a panel in `welcome`, inset `first_run.panel_inset` and rounded `card`, holding the
+mark (`first_run.mark`), "Welcome to Bios" in the serif at `display_lg` and one line in `muted`.
+Nothing else is on the panel. Below `first_run.split_min` points wide the panel is left out and the
+form stands alone.
+
+The column is `first_run.column` wide and everything in it shares its left edge and its width:
+the heading in the serif at `display`, one line in `muted`, Continue with Google as a ghost
+button, a hairline "or", the two fields with their labels above, Sign Up solid, and Not Now as
+quiet words under it. Fields and buttons are `first_run.control_h` high; `label_gap` separates a
+label from its field, `row_gap` one control from the next, `group_gap` the groups. The consent
+line and its Privacy link sit at the foot of the left half in `small`. The wait for the browser
+and what came of a sign-up replace the form in the same column: a heading, a line, one button.
 
 ## The sidebar
 

@@ -18,6 +18,10 @@ local-mirror = ["craft-update/local-mirror"]
 bios-engine = { workspace = true }
 craft-update = { workspace = true }
 
+# The window's own record, to tell an agent on Windows whether a window still runs the old version.
+[target.'cfg(windows)'.dependencies]
+bios-project = { workspace = true }
+
 [dev-dependencies]
 tempfile = { workspace = true }
 sha2 = { workspace = true }

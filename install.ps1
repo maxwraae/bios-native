@@ -25,43 +25,71 @@ if ($env:OS -ne 'Windows_NT') {
 }
 
 # One x64 build serves every PC: an Arm PC runs it too.
-$pattern = 'bios-.*-windows-x64-portable\.zip$'
+$pattern = '^bios-.*-windows-x64-portable\.zip$'
 
-Write-Host 'Looking for the newest Bios'
-$release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ Accept = 'application/vnd.github+json' }
-$asset = $release.assets | Where-Object { $_.name -match $pattern } | Select-Object -First 1
-if (-not $asset) {
-    throw "No Bios release for Windows at https://github.com/$repo/releases"
+# The newest release is read from where github.com's own "latest" link leads, never from
+# api.github.com. The API answers 60 requests an hour per internet address without a login, and a
+# whole institute often shares one address; on the day 0.1.16 came out it refused this very check.
+# `$env:BIOS_VERSION` installs one particular version instead, to go back to it or to try updating
+# from it.
+if ($env:BIOS_VERSION) {
+    $tag = 'v' + $env:BIOS_VERSION.TrimStart('v')
+} else {
+    Write-Host 'Looking for the newest Bios'
+    $latest = Invoke-WebRequest -Uri "https://github.com/$repo/releases/latest" -Method Head -UseBasicParsing
+    # Where the redirect ended, which each PowerShell keeps in a different place: Windows
+    # PowerShell 5.1 on its response, PowerShell 7 on the request that was finally sent. Looked up
+    # by name, because `Set-StrictMode` turns reading a property that is not there into an error.
+    $landed = $null
+    if ($latest.BaseResponse.PSObject.Properties['ResponseUri']) {
+        $landed = $latest.BaseResponse.ResponseUri.AbsoluteUri
+    } elseif ($latest.BaseResponse.PSObject.Properties['RequestMessage']) {
+        $landed = $latest.BaseResponse.RequestMessage.RequestUri.AbsoluteUri
+    }
+    if (-not ($landed -match '/releases/tag/(v[^/]+)$')) {
+        throw "Could not find Bios's newest release at https://github.com/$repo/releases"
+    }
+    $tag = $Matches[1]
 }
+$base = "https://github.com/$repo/releases/download/$tag"
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("bios-install-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    $zip = Join-Path $tmp $asset.name
-    Write-Host "Downloading $($asset.name)"
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
-
     # The release publishes SHA256SUMS.txt beside the zip. A release without one is not installed:
-    # saying nothing here would mean installing whatever arrived.
-    $sumsAsset = $release.assets | Where-Object { $_.name -eq 'SHA256SUMS.txt' } | Select-Object -First 1
-    if (-not $sumsAsset) {
-        throw "That release has no SHA256SUMS.txt, so the download cannot be checked; nothing was installed."
-    }
-    # Saved and read back as text: GitHub serves it as application/octet-stream, for which
-    # Windows PowerShell 5.1 hands back `.Content` as bytes, and no line of bytes matches below.
+    # saying nothing here would mean installing whatever arrived. Saved and read back as text:
+    # GitHub serves it as application/octet-stream, for which Windows PowerShell 5.1 hands back
+    # `.Content` as bytes, and no line of bytes matches below.
     $sumsFile = Join-Path $tmp 'SHA256SUMS.txt'
-    Invoke-WebRequest -Uri $sumsAsset.browser_download_url -OutFile $sumsFile -UseBasicParsing
+    try {
+        Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile $sumsFile -UseBasicParsing
+    } catch {
+        throw "Found no Bios $tag with a SHA256SUMS.txt at https://github.com/$repo/releases, so nothing was installed."
+    }
     $sums = Get-Content -Raw -Path $sumsFile
+
+    # The checksums name every file in the release, so they also say which one is for Windows.
+    $name = $null
     $want = $null
     foreach ($line in ($sums -split "`r?`n")) {
         # "<hex>  <name>", with an optional * before the name, as shasum writes it.
-        if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$' -and $Matches[2].Trim() -eq $asset.name) {
-            $want = $Matches[1]
+        # Each `-match` replaces `$Matches`, so both groups are taken before the name is tested.
+        if ($line -match '^([0-9a-fA-F]{64})\s+\*?(.+)$') {
+            $hex = $Matches[1]
+            $file = $Matches[2].Trim()
+            if ($file -match $pattern) {
+                $want = $hex
+                $name = $file
+            }
         }
     }
-    if (-not $want) {
-        throw "SHA256SUMS.txt does not list $($asset.name); nothing was installed."
+    if (-not $name) {
+        throw "Bios $tag has no file for Windows."
     }
+
+    $zip = Join-Path $tmp $name
+    Write-Host "Downloading $name"
+    Invoke-WebRequest -Uri "$base/$name" -OutFile $zip -UseBasicParsing
     $got = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash
     if ($got -ine $want) {
         throw "The download does not match the release's checksum; nothing was installed."

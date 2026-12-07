@@ -1,31 +1,47 @@
 name: The install works
 
 # The claim this repository makes is that someone hands their agent a link and Bios ends up
-# working, on a Mac or on a PC. This is where that stops being a claim.
+# working, on a Mac or on a PC, and then keeps itself up to date. This is where that stops being a
+# claim.
 #
-# On a machine that has never seen Bios — no Rust, no repository, nothing — it runs the published
-# one-liner against the public repository, exactly as a person or their agent would, and then
-# makes the installed copy answer a question whose answer is known. It runs when a release is
-# published, so a broken install is found in minutes and the release can be withdrawn, and it can
-# be started by hand at any time to ask "does the install still work today?".
+# On machines that have never seen Bios — no Rust, no repository, nothing — it runs the published
+# one-liners exactly as a person or their agent would, and makes the installed copy answer a
+# question whose answer is known. Then it installs the release before the newest one and has it
+# update itself, the way every installed copy will. It runs when a release is published, so a
+# broken install or update is found in minutes and the release can be withdrawn, and it can be
+# started by hand at any time to ask "does the install still work today?".
 #
 # Note what is deliberately NOT done here: nothing is built, and nothing is taken from this
-# checkout. Everything comes from raw.githubusercontent.com and from the release, because a thing
-# that works only when built locally is not the thing people download.
+# checkout. The installers come from raw.githubusercontent.com and the programs from the releases,
+# because a thing that works only when built locally is not the thing people download. Started by
+# hand, `ref` can name a branch, so an installer is proven on clean machines before it reaches main.
 
 on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: The branch or commit whose install.sh and install.ps1 to run
+        default: main
 
 permissions:
   contents: read
 
+env:
+  RAW: https://raw.githubusercontent.com/${{ github.repository }}/${{ inputs.ref || 'main' }}
+
 jobs:
   mac:
-    name: A Mac that has never seen Bios
+    name: A Mac that has never seen Bios (${{ matrix.chip }})
     timeout-minutes: 15
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, chip: Apple silicon }
+          - { os: macos-15-intel, chip: Intel }
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Harden runner
         uses: step-security/harden-runner@v2.22.4
@@ -33,7 +49,7 @@ jobs:
           egress-policy: audit
 
       - name: Install it the way the README says
-        run: curl -fsSL https://raw.githubusercontent.com/${{ github.repository }}/main/install.sh | sh
+        run: curl -fsSL "$RAW/install.sh" | sh
 
       # install.sh checks the melting temperature itself and fails if it is wrong, so reaching
       # here already proves it. This says where it landed and proves Gatekeeper did not mark it.
@@ -43,6 +59,8 @@ jobs:
           app=/Applications/Bios.app
           [ -d "$app" ] || app="$HOME/Applications/Bios.app"
           echo "Installed at $app"
+          uname -m
+          lipo -info "$app/Contents/MacOS/bios-cli"
           if xattr -l "$app" | grep -i quarantine; then
             echo "The installed app is quarantined, so macOS would stop someone opening it." >&2
             exit 1
@@ -65,11 +83,11 @@ jobs:
       # the modern one would leave the version nearly everybody actually runs unproven.
       - name: Install it the way the README says, in Windows PowerShell 5.1
         shell: powershell
-        run: irm https://raw.githubusercontent.com/${{ github.repository }}/main/install.ps1 | iex
+        run: irm "$env:RAW/install.ps1" | iex
 
       - name: And again in PowerShell 7, over the top
         shell: pwsh
-        run: irm https://raw.githubusercontent.com/${{ github.repository }}/main/install.ps1 | iex
+        run: irm "$env:RAW/install.ps1" | iex
 
       # The point of the portable zip and of fetching it this way. A file that still carried the
       # Mark of the Web would meet SmartScreen on a real PC, and this is the only place that can
@@ -87,3 +105,91 @@ jobs:
             }
           }
           & (Join-Path $dest 'bios-cli.exe') run $env:TEMP sequence_stats '{"sequence":"ATGGTGAGCAAGGGCGAGGAGCTG"}'
+
+  # Every installed copy updates itself from the newest release, so the newest release must be one
+  # an older copy can find, download, check and put in its own place. The older copy is the
+  # release just before the newest, installed with BIOS_VERSION, and it is its own updater that
+  # runs: the code people already have, not the code in this release.
+  update-mac:
+    name: A Mac on the previous release updates itself
+    timeout-minutes: 20
+    runs-on: macos-latest
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@v2.22.4
+        with:
+          egress-policy: audit
+
+      - name: Which two releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tags=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 2 --json tagName --jq '.[].tagName')
+          echo "newest=$(echo "$tags" | sed -n 1p)" >> "$GITHUB_ENV"
+          echo "previous=$(echo "$tags" | sed -n 2p)" >> "$GITHUB_ENV"
+          echo "$tags"
+
+      - name: Install the previous release
+        run: curl -fsSL "$RAW/install.sh" | BIOS_VERSION="$previous" sh
+
+      # Copies from before 0.1.17 ask GitHub's API without a token, and a runner shares its address
+      # with many others, so a refusal for the hour's limit is retried rather than taken as a fault.
+      - name: It updates itself to the newest
+        env:
+          BIOS_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          app=/Applications/Bios.app
+          [ -d "$app" ] || app="$HOME/Applications/Bios.app"
+          for attempt in 1 2 3; do
+            said=$("$app/Contents/MacOS/bios-cli" run "$TMPDIR" update_bios '{}' 2>&1) && break
+            echo "$said"
+            case $said in *limit*) echo "Rate-limited; waiting a minute"; sleep 60 ;; *) exit 1 ;; esac
+          done
+          echo "$said"
+          now=$(defaults read "$app/Contents/Info" CFBundleShortVersionString)
+          echo "Installed version is now $now"
+          [ "v$now" = "$newest" ] || { echo "Expected $newest after updating from $previous." >&2; exit 1; }
+          "$app/Contents/MacOS/bios-cli" run "$TMPDIR" sequence_stats '{"sequence":"ATGGTGAGCAAGGGCGAGGAGCTG"}' | grep -q 64.7
+
+  update-windows:
+    name: A PC on the previous release updates itself
+    timeout-minutes: 20
+    runs-on: windows-latest
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@v2.22.4
+        with:
+          egress-policy: audit
+
+      - name: Which two releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tags = gh release list --repo $env:GITHUB_REPOSITORY --exclude-drafts --exclude-pre-releases --limit 2 --json tagName --jq '.[].tagName'
+          "newest=$($tags[0])" | Out-File -Append -FilePath $env:GITHUB_ENV
+          "previous=$($tags[1])" | Out-File -Append -FilePath $env:GITHUB_ENV
+          $tags
+
+      # Bios on Windows first replaced itself in 0.1.17. A copy older than that tells the person to
+      # run install.ps1 again, which is not what this job is here to prove.
+      - name: Install the previous release, and have it update itself
+        shell: pwsh
+        env:
+          BIOS_GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([version]$env:previous.TrimStart('v') -lt [version]'0.1.17') {
+            Write-Host "$env:previous cannot update itself on Windows; nothing to prove until the release after 0.1.17."
+            exit 0
+          }
+          $env:BIOS_VERSION = $env:previous
+          irm "$env:RAW/install.ps1" | iex
+          $cli = Join-Path $env:LOCALAPPDATA 'Programs\bios\bios-cli.exe'
+          & $cli run $env:TEMP update_bios '{}'
+          if ($LASTEXITCODE -ne 0) { throw 'update_bios failed' }
+          $now = (& $cli run $env:TEMP check_for_update '{}' | ConvertFrom-Json).current_version
+          Write-Host "Installed version is now $now"
+          if ("v$now" -ne $env:newest) { throw "Expected $env:newest after updating from $env:previous." }

@@ -189,7 +189,7 @@ pub const VERIFY: Sheet = Sheet {
 /// The keys row of each sheet (`KEYS`): which commands, and what to call them.
 pub const KEY_ROWS: [&str; 5] = ["Edit", "Build", "Verify", "next construct", "this sheet"];
 
-fn r(v: f32) -> CornerRadius {
+pub(crate) fn r(v: f32) -> CornerRadius {
     CornerRadius::same(v.round().clamp(0.0, 255.0) as u8)
 }
 
@@ -407,7 +407,9 @@ pub const WELCOME: [&[Span]; 4] = [
     &[B("Every change is kept."), T(" Go back to any version, whether you made the change or your agent did.")],
     &[
         B("Bring your own agent."),
-        T(" Connect Claude, or any agent that speaks MCP, and it can do everything Bios can do. For Claude Code, run this in a terminal:"),
+        T(
+            " Connect Claude, or any agent that speaks MCP, and it can do everything Bios can do. Connect adds Bios to every agent on this computer; for Claude Code you can also run this in a terminal:",
+        ),
     ],
     &[B("Bios updates itself."), T(" New versions arrive on their own.")],
 ];
@@ -422,6 +424,8 @@ pub enum Welcomed {
     Close,
     /// Copy, beside the connect line.
     Copy,
+    /// Connect, beside it: connect every agent on this computer, as Help > Connect an Agent does.
+    Connect,
     NewProject,
     OpenFolder,
 }
@@ -441,12 +445,18 @@ pub fn welcome(ui: &mut egui::Ui, area: Rect, connect: &str, copied: bool) -> Op
         let lede =
             ui.fonts_mut(|f| f.layout(WELCOME_LEDE.to_string(), theme::sans(theme::TOKENS.text.lead), theme::TOKENS.color.muted, inner_w - 120.0));
         let head_h = 30.0 + 6.0 + lede.size().y + 20.0;
-        // The connect line, in a well with Copy at its right.
+        // The connect line, in a well with Copy and Connect at its right.
         let copy_text = if copied { "Copied" } else { "Copy" };
         let copy_w = pill_width(ui, "Copied", None);
+        let connect_w = pill_width(ui, "Connect", None);
         let well_w = inner_w - 16.0;
         let line = ui.fonts_mut(|f| {
-            f.layout(connect.to_string(), theme::mono(theme::TOKENS.text.label), theme::TOKENS.color.ink, well_w - 24.0 - copy_w - 8.0)
+            f.layout(
+                connect.to_string(),
+                theme::mono(theme::TOKENS.text.label),
+                theme::TOKENS.color.ink,
+                well_w - 24.0 - copy_w - 8.0 - connect_w - 8.0,
+            )
         });
         let well_h = (line.size().y + 20.0).max(42.0);
         // Measure, then draw.
@@ -481,9 +491,13 @@ pub fn welcome(ui: &mut egui::Ui, area: Rect, connect: &str, copied: bool) -> Op
         let well = Rect::from_min_size(pos2(x0 + 16.0, well_top), vec2(well_w, well_h));
         painter.rect_filled(well, r(theme::TOKENS.radius.sm), theme::TOKENS.color.cell_sunken);
         painter.galley(pos2(well.left() + 12.0, well.center().y - line.size().y / 2.0), line, theme::TOKENS.color.ink);
-        let copy = Rect::from_min_size(pos2(well.right() - 8.0 - copy_w, well.center().y - 15.0), vec2(copy_w, 30.0));
+        let connect = Rect::from_min_size(pos2(well.right() - 8.0 - connect_w, well.center().y - 15.0), vec2(connect_w, 30.0));
+        let copy = Rect::from_min_size(pos2(connect.left() - 8.0 - copy_w, well.center().y - 15.0), vec2(copy_w, 30.0));
         if pill(ui, &painter, copy, copy_text, None, false) {
             chosen = Some(Welcomed::Copy);
+        }
+        if pill(ui, &painter, connect, "Connect", None, true) {
+            chosen = Some(Welcomed::Connect);
         }
         // The page's two tiles, as buttons at the foot.
         let foot = rect.bottom() - 30.0 - 30.0;
@@ -498,7 +512,9 @@ pub fn welcome(ui: &mut egui::Ui, area: Rect, connect: &str, copied: bool) -> Op
             chosen = Some(Welcomed::NewProject);
         }
     });
-    if ui.input(|i| i.key_pressed(Key::Escape)) {
+    // Taken, so the sign-up that follows the welcome sheet on a first launch does not read the
+    // same esc as its own Skip.
+    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape)) {
         chosen = Some(Welcomed::Close);
     }
     chosen

@@ -73,7 +73,7 @@ fn the_tools_are_the_commands_with_a_project_plus_listing_and_making_projects() 
     let tools = replies[1]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
     assert_eq!(&names[..6], ["list_projects", "open_project", "create_project", "rename_project", "delete_project", "remove_recent_project"]);
-    assert_eq!(names.len(), bios_engine::registry().count() + 6);
+    assert_eq!(names.len(), bios_engine::registry().filter(|c| c.for_agents()).count() + 6);
     let read = tools.iter().find(|t| t["name"] == "read_plasmid").unwrap();
     assert_eq!(read["inputSchema"]["properties"]["project"]["type"], "string");
     assert!(read["inputSchema"]["properties"]["plasmid"].is_object());

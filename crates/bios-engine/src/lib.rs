@@ -12,7 +12,9 @@
 
 mod args;
 mod commands;
+pub mod connect;
 pub mod editor;
+pub mod join;
 // Read mapping: Bios's own read mapper behind the `mapper` feature, and without it a stand-in
 // whose commands say read mapping is not in this build.
 #[cfg(feature = "mapper")]
@@ -110,6 +112,12 @@ impl CommandSpec {
     pub fn needs_project(&self) -> bool {
         !commands::is_app_wide(self.name)
     }
+
+    /// Whether MCP offers the command to agents. All but the person's own are: `connect_agents`,
+    /// `sign_up_with_google`, `check_sign_in` and `sign_out`, which the window and `bios-cli` run.
+    pub fn for_agents(&self) -> bool {
+        commands::is_for_agents(self.name)
+    }
 }
 
 /// Why a command did nothing, in words the caller can act on.
@@ -156,11 +164,19 @@ pub struct Session {
     updater: Option<std::sync::Arc<dyn update::Updater>>,
     /// Where `report_problem` sends, in place of the one the program set up.
     reporter: Option<std::sync::Arc<dyn report::Reporter>>,
+    /// Where `sign_up_for_news` sends, in place of the one the program set up.
+    joiner: Option<std::sync::Arc<dyn join::Joiner>>,
+    /// Where `sign_up_with_google` opens Google sign-in, in place of the one the program set up.
+    browser: Option<std::sync::Arc<dyn join::Browser>>,
+    /// Where this computer's account is kept, in place of the file in Bios's settings folder.
+    account_file: Option<std::path::PathBuf>,
     /// What `draw_plasmid` draws with, in place of the one the program set up.
     painter: Option<std::sync::Arc<dyn picture::Painter>>,
     /// Where the window writes down what it shows (`what_is_open`), in place of the one in Bios's
     /// settings folder.
     window_file: Option<std::path::PathBuf>,
+    /// Where `connect_agents` looks for agents, in place of this computer.
+    places: Option<Box<connect::Places>>,
 }
 
 /// The Bios server this session may share projects through.
@@ -215,8 +231,12 @@ impl Session {
             control: std::sync::Mutex::new(verify::Control::default()),
             updater: None,
             reporter: None,
+            joiner: None,
+            browser: None,
+            account_file: None,
             painter: None,
             window_file: None,
+            places: None,
         }
     }
 
@@ -246,6 +266,39 @@ impl Session {
         self.reporter.clone().or_else(report::installed)
     }
 
+    /// The same session, sending sign-ups with `joiner` instead of the one set up for the whole
+    /// program ([`join::set_joiner`]).
+    pub fn with_joiner(mut self, joiner: std::sync::Arc<dyn join::Joiner>) -> Self {
+        self.joiner = Some(joiner);
+        self
+    }
+
+    pub(crate) fn joiner(&self) -> Option<std::sync::Arc<dyn join::Joiner>> {
+        self.joiner.clone().or_else(join::installed)
+    }
+
+    /// The same session, opening pages with `browser` instead of the one set up for the whole
+    /// program ([`join::set_browser`]).
+    pub fn with_browser(mut self, browser: std::sync::Arc<dyn join::Browser>) -> Self {
+        self.browser = Some(browser);
+        self
+    }
+
+    pub(crate) fn browser(&self) -> Option<std::sync::Arc<dyn join::Browser>> {
+        self.browser.clone().or_else(join::installed_browser)
+    }
+
+    /// The same session, keeping this computer's account in `file` instead of the one in Bios's
+    /// settings folder ([`bios_project::account::AccountFile::standard`]).
+    pub fn with_account_file(mut self, file: std::path::PathBuf) -> Self {
+        self.account_file = Some(file);
+        self
+    }
+
+    pub(crate) fn account_file(&self) -> Option<bios_project::account::AccountFile> {
+        self.account_file.clone().map(bios_project::account::AccountFile::at).or_else(bios_project::account::AccountFile::standard)
+    }
+
     /// The same session, drawing with `painter` instead of the one set up for the whole program
     /// ([`picture::set_painter`]).
     pub fn with_painter(mut self, painter: std::sync::Arc<dyn picture::Painter>) -> Self {
@@ -262,6 +315,17 @@ impl Session {
     pub fn with_window_file(mut self, file: std::path::PathBuf) -> Self {
         self.window_file = Some(file);
         self
+    }
+
+    /// The same session, connecting the agents `places` names instead of this computer's
+    /// ([`connect::Places::here`]).
+    pub fn with_places(mut self, places: connect::Places) -> Self {
+        self.places = Some(Box::new(places));
+        self
+    }
+
+    pub(crate) fn places(&self) -> connect::Places {
+        self.places.as_deref().cloned().unwrap_or_else(connect::Places::here)
     }
 
     pub(crate) fn window_file(&self) -> Option<std::path::PathBuf> {

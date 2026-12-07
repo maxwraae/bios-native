@@ -99,6 +99,15 @@ Bios is not an ArtCraft repository, so four rules are met differently. Nothing e
 go through one command registry in `bios-engine`. A feature that exists only as a button, or only
 as an MCP tool, is a bug. To add a capability, add a command; the surfaces follow.
 
+Some commands are the person's alone and are not offered over MCP. `connect_agents` (Help >
+Connect an Agent, `bios-cli connect`) is for someone with no agent connected yet; an agent that
+could call it is already connected, and would only rewrite other programs' settings and re-point
+the server it is talking through. `sign_up_with_google` (Continue with Google on the sign-up)
+opens Google sign-in in the person's browser and waits for them to finish it there, which no
+agent can do. `check_sign_in` and `sign_out` sign this computer in to the person's Bios account
+and out of it, which is theirs to do. An agent may ask `account_status`, which never gives the
+device token.
+
 ## Crates and layers
 
 A crate may depend only on crates in strictly lower layers. `cargo xtask layers` enforces it, and a

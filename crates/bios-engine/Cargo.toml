@@ -29,6 +29,12 @@ sha2 = { workspace = true }
 # Sending a problem report to usebios.bio (MIT OR Apache-2.0, already in the tree for sharing).
 ureq = { workspace = true }
 uuid = { workspace = true }
+# The session a Google sign-in is told apart by: random bytes from the system (MIT OR
+# Apache-2.0, already in the tree for uuid).
+getrandom = "0.4"
+# Opening Google sign-in in the person's browser (MIT OR Apache-2.0, already in the tree for the
+# window's links).
+webbrowser = "1"
 
 [dev-dependencies]
 tempfile = { workspace = true }

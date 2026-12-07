@@ -38,35 +38,27 @@ fn first_run() -> App {
     app
 }
 
+/// A first launch opens the first screen, the sign-up beside a welcome; the welcome sheet waits
+/// under Help.
 #[test]
-fn the_welcome_sheet_opens_on_the_first_run_and_not_again_once_closed() {
+fn the_welcome_sheet_waits_under_help_and_a_first_run_opens_the_first_screen_instead() {
     let mut app = first_run();
-    app.welcome_arrive();
-    assert!(app.welcome.is_some(), "first run");
+    app.signup_arrive();
+    assert!(app.welcome.is_none(), "the four things to know no longer open by themselves");
+    assert!(app.signups.is_open(), "the first screen does");
+    app.signed_up(bios_ui::signup::SignedUp::Skip);
+    app.command(menus::WELCOME);
+    assert!(app.welcome.is_some(), "Help > How Bios Works");
     assert!(app.prefs.as_ref().unwrap().get().intro_seen.is_empty(), "opening alone does not mark it seen");
     app.welcomed(Welcomed::Close);
     assert!(app.welcome.is_none());
     assert_eq!(app.prefs.as_ref().unwrap().get().intro_seen, ["welcome"]);
-    app.welcome_arrive();
-    assert!(app.welcome.is_none(), "closed once, it waits to be asked");
-}
-
-#[test]
-fn a_picture_or_a_window_without_settings_does_not_open_the_welcome_sheet_by_itself() {
-    let mut app = App::new(Some("out.png".into()), Duration::ZERO);
-    app.prefs = Some(SettingsStore::<Prefs>::open(Location::Memory).0);
-    app.welcome_arrive();
-    assert!(app.welcome.is_none(), "a picture");
-    let mut app = App::new(None, Duration::ZERO);
-    app.welcome_arrive();
-    assert!(app.welcome.is_none(), "no settings");
+    assert!(!app.signups.is_open(), "the sign-up was answered, so nothing follows");
 }
 
 #[test]
 fn the_menu_and_the_key_on_the_projects_page_reopen_the_welcome_sheet() {
     let mut app = first_run();
-    app.welcome_arrive();
-    app.welcomed(Welcomed::Close);
     app.command(menus::WELCOME);
     assert!(app.welcome.is_some(), "Help > How Bios Works");
     app.command(menus::WELCOME);
@@ -81,11 +73,11 @@ fn the_menu_and_the_key_on_the_projects_page_reopen_the_welcome_sheet() {
 #[test]
 fn the_welcome_sheet_copies_the_connect_line_and_its_tiles_close_it() {
     let mut app = first_run();
-    app.welcome_arrive();
+    app.welcome_open();
     app.welcomed(Welcomed::Copy);
     let line = app.to_clipboard.take().unwrap();
     assert!(line.starts_with("claude mcp add --scope user bios -- \"") && line.ends_with("\" mcp"), "{line}");
-    assert_eq!(line, crate::connect_agent().0, "one line for the sheet and Help > Connect an Agent");
+    assert!(line.contains(&bios_engine::connect::Os::here().program("bios-cli")), "{line}");
     assert_eq!(app.welcome.map(|w| w.copied), Some(true));
     app.welcomed(Welcomed::OpenFolder);
     assert!(app.welcome.is_none(), "Open folder shuts it and asks for a folder");

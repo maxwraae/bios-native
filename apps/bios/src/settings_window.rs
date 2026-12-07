@@ -72,6 +72,10 @@ impl App {
             Outcome::Unbind(command) => keys.set(command, None),
             Outcome::Reset(command) => keys.reset(command),
             Outcome::ResetAll => keys.reset_all(),
+            Outcome::SignOut => {
+                self.sign_out();
+                return;
+            }
         }
         self.remember_keys(&keys);
     }
@@ -84,7 +88,9 @@ impl App {
         let platform = craft_keymap::egui::platform(ui.ctx());
         let rows = self.key_rows(platform);
         let changed = self.shortcuts().changed();
-        let model = Model { rows: &rows, groups: &keys::GROUPS, changed, version: env!("CARGO_PKG_VERSION") };
+        let account = self.signups.account.clone();
+        let account = account.as_ref().map(|(name, email)| (name.as_str(), email.as_str()));
+        let model = Model { rows: &rows, groups: &keys::GROUPS, changed, version: env!("CARGO_PKG_VERSION"), account };
         let screen = ui.ctx().content_rect();
         let outcomes = self.settings.as_mut().map(|s| s.show(ui, screen, &model)).unwrap_or_default();
         for outcome in outcomes {

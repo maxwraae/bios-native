@@ -186,6 +186,51 @@ fn the_update_tools_are_listed_without_a_project_parameter() {
     assert!(schema("what_is_open").get("project").is_none());
     assert!(schema("report_problem").get("project").is_none());
     assert!(schema("read_plasmid").get("project").is_some());
+    assert!(tools.iter().all(|t| t["name"] != "connect_agents"), "connecting agents is the person's, not an agent's");
+    assert!(tools.iter().all(|t| t["name"] != "sign_up_with_google"), "Google sign-in needs the person at a browser");
+    assert!(schema("sign_up_for_news").get("project").is_none(), "signing up by email is offered, as the person's agent may be asked to");
+}
+
+/// Google sign-in waits for a person at a browser: an agent cannot start one.
+#[test]
+fn an_agent_cannot_sign_up_with_google() {
+    let (_dir, file, _) = place();
+    let input: String = [
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sign_up_with_google", "arguments": {}}}),
+    ]
+    .iter()
+    .map(|l| format!("{l}\n"))
+    .collect();
+    let mut output = Vec::new();
+    bios_mcp::serve(BiosTools::for_agent_in_recents(Recents::at(&file)), std::io::Cursor::new(input), &mut output).unwrap();
+    let replies: Vec<Value> = String::from_utf8(output).unwrap().lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(replies.len(), 1);
+    assert!(replies[0]["result"].is_null(), "{}", replies[0]);
+    assert!(replies[0]["error"]["message"].as_str().unwrap().contains("sign_up_with_google"), "{}", replies[0]);
+}
+
+/// An agent that is connected has no business re-pointing itself or rewriting other programs'
+/// settings: `connect_agents` is refused over MCP, before it can look at anything.
+#[test]
+fn an_agent_cannot_connect_agents() {
+    let (_dir, file, _) = place();
+    let input: String = [
+        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
+        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "connect_agents", "arguments": {}}}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "connect_agents", "arguments": {"dry_run": true}}}),
+    ]
+    .iter()
+    .map(|l| format!("{l}\n"))
+    .collect();
+    let mut output = Vec::new();
+    bios_mcp::serve(BiosTools::for_agent_in_recents(Recents::at(&file)), std::io::Cursor::new(input), &mut output).unwrap();
+    let replies: Vec<Value> = String::from_utf8(output).unwrap().lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(replies.len(), 2);
+    for reply in &replies {
+        assert!(reply["result"].is_null(), "{reply}");
+        assert!(reply["error"]["message"].as_str().unwrap().contains("connect_agents"), "{reply}");
+    }
 }
 
 /// With a window open on one of several projects, a call that names no project works there; a
