@@ -1,8 +1,8 @@
 //! The Settings window: Appearance, Keyboard and About, over a dimmed window. Ported from the
 //! web's `platform/SettingsModal.tsx` and `keys/KeyboardSettings.tsx`, with `settings.css`'s
-//! geometry. Account is not here: Bios on your own machine has no accounts. The web's update
-//! check and demo switch belong to its desktop wrapper and its Run preview, neither of which
-//! Bios native has.
+//! geometry. About says who this computer is signed in as, when a sign-up for news signed it in,
+//! and can sign it out. The web's update check and demo switch belong to its desktop wrapper and
+//! its Run preview, neither of which Bios native has.
 
 use egui::{Align2, CornerRadius, CursorIcon, Key, Modifiers, Rect, Sense, Stroke, StrokeKind, UiBuilder, pos2, vec2};
 
@@ -40,6 +40,8 @@ pub struct Model<'a> {
     /// How many shortcuts differ from the default.
     pub changed: usize,
     pub version: &'a str,
+    /// Who this computer is signed in as: name and email address.
+    pub account: Option<(&'a str, &'a str)>,
 }
 
 /// What was done in the window.
@@ -52,6 +54,8 @@ pub enum Outcome {
     Unbind(&'static str),
     Reset(&'static str),
     ResetAll,
+    /// Sign out of this computer, on About.
+    SignOut,
 }
 
 /// The window's own state.
@@ -206,7 +210,7 @@ impl Settings {
                     ui.set_clip_rect(content.intersect(ui.clip_rect()));
                     match self.section {
                         Section::Appearance => appearance(ui, content),
-                        Section::About => about(ui, content, model.version),
+                        Section::About => about(ui, content, model, &mut out),
                         Section::Keyboard => self.keyboard(ui, content, model, &mut out),
                     }
                 });
@@ -364,9 +368,31 @@ fn appearance(ui: &egui::Ui, content: Rect) {
     note(ui, content.left(), y, "A dark theme is on the way. Map colours live on the map\u{2019}s \u{201c}Show on map\u{201d} panel.");
 }
 
-/// `AboutSection`, without the desktop wrapper's update check and the Run demo.
-fn about(ui: &egui::Ui, content: Rect, version: &str) {
-    let y = settings_row(ui, content.left(), content.right(), content.top() - 4.0, "Bios", &format!("Beta {version}"));
-    let y = note(ui, content.left(), y, "A free gene and plasmid editor. An open SnapGene.");
-    note(ui, content.left(), y - 8.0, "Open source, MIT or Apache-2.0, at your option. Runs on your own machine and needs no account.");
+/// `AboutSection`, without the desktop wrapper's update check and the Run demo, and with the
+/// account this computer is signed in to.
+fn about(ui: &egui::Ui, content: Rect, model: &Model<'_>, out: &mut Vec<Outcome>) {
+    let (left, right) = (content.left(), content.right());
+    let y = settings_row(ui, left, right, content.top() - 4.0, "Bios", &format!("Beta {}", model.version));
+    let y = note(ui, left, y, "A free gene and plasmid editor. An open SnapGene.");
+    let y = note(ui, left, y - 8.0, "Open source, MIT or Apache-2.0, at your option. Runs on your own machine; an account is optional.");
+    let Some((name, email)) = model.account else {
+        let y = settings_row(ui, left, right, y + 8.0, "Account", "Not signed in");
+        note(ui, left, y, "Signing up for news (Help \u{203a} Sign Up for News\u{2026}) signs this computer in.");
+        return;
+    };
+    let y = settings_row(ui, left, right, y + 8.0, "Account", &format!("Signed in as {name} \u{b7} {email}"));
+    let words = "Sign out of this computer";
+    let w = primitives::text_width(ui, words, theme::sans(theme::TOKENS.text.body)) + 20.0;
+    let button = Rect::from_min_size(pos2(right - w, y + 12.0), vec2(w, 28.0));
+    let response = ui.interact(button, ui.scope_id().with("settings-sign-out"), Sense::click());
+    ui.painter().rect_stroke(button, r(theme::TOKENS.radius.sm), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), StrokeKind::Inside);
+    if response.hovered() {
+        ui.painter().rect_filled(button, r(theme::TOKENS.radius.sm), theme::alpha(theme::TOKENS.color.ink, 0.04));
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    ui.painter().text(button.center(), Align2::CENTER_CENTER, words, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.ink);
+    note(ui, left, y + 12.0 - 4.0, "Only forgets the account here.");
+    if response.clicked() {
+        out.push(Outcome::SignOut);
+    }
 }

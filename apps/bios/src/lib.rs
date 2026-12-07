@@ -9,6 +9,7 @@
 #![forbid(unsafe_code)]
 
 mod build;
+mod connecting;
 mod drop;
 mod editing;
 mod editor;
@@ -25,6 +26,7 @@ mod script;
 mod session_restore;
 mod settings_window;
 mod side;
+mod signup;
 pub mod snapshot;
 mod updates;
 mod verify;
@@ -242,6 +244,10 @@ struct App {
     updates: updates::Updates,
     /// Help ▸ Report a Problem…: its sheet and the report on its way.
     reports: reports::Reports,
+    /// The sign-up for news: its sheet and the sign-up on its way.
+    signups: signup::SignUps,
+    /// Help ▸ Connect an Agent…: its sheet and the connecting under way.
+    connecting: connecting::Connecting,
     /// The projects page, shown when no project is open.
     page: projects_page::Page,
     /// The folders opened lately: the projects page and File > Open Recent, shared with
@@ -337,6 +343,8 @@ impl App {
             folder_kinds: Vec::new(),
             updates: updates::Updates::default(),
             reports: reports::Reports::default(),
+            signups: signup::SignUps::default(),
+            connecting: connecting::Connecting::default(),
             page: projects_page::Page::default(),
             recents: Recents::in_memory(),
             new_place: None,
@@ -547,7 +555,11 @@ impl App {
     /// What the menus may do now: nothing behind a modal, and no shortcut a text field takes.
     fn menu_gate(&self, ctx: &egui::Context) -> Gate {
         Gate {
-            modal: self.dialogs.as_ref().is_some_and(Dialogs::is_open) || self.settings.is_some() || self.quick_open.is_some() || self.docs.is_some(),
+            modal: self.dialogs.as_ref().is_some_and(Dialogs::is_open)
+                || self.settings.is_some()
+                || self.quick_open.is_some()
+                || self.docs.is_some()
+                || self.signups.is_open(),
             recording_shortcut: self.settings.as_ref().is_some_and(bios_ui::settings::Settings::recording),
             text_editing: ctx.egui_wants_keyboard_input(),
         }
@@ -737,18 +749,13 @@ impl App {
             (menus::NEW_WINDOW, open) => self.open_in_new_window(open.map(|(id, _)| id)),
             (menus::NEXT_TAB, _) => self.step_tab(1),
             (menus::PREVIOUS_TAB, _) => self.step_tab(-1),
-            (menus::CONNECT_AGENT, _) => {
-                let (line, description) = connect_agent();
-                self.to_clipboard = Some(line);
-                let message = Message { level: MessageLevel::Info, title: "Connect an Agent".into(), description, buttons: MessageButtons::Ok };
-                if let Some(dialogs) = &mut self.dialogs {
-                    dialogs.ask_message(message, Then::Nothing);
-                }
-            }
+            (menus::CONNECT_AGENT, _) => self.connecting.open(),
             // About is Settings' last section, as the web's account menu opens it.
             (menus::ABOUT, _) => self.open_settings(bios_ui::settings::Section::About),
             (menus::CHECK_UPDATES, _) => self.updates.check_now(),
             (menus::REPORT_PROBLEM, _) => self.reports.open(""),
+            // A sheet already open stays as it is, with what was typed in it.
+            (menus::SIGN_UP, _) if !self.signups.is_open() => self.signup_open(),
             (menus::SETTINGS, _) => self.open_settings(bios_ui::settings::Section::Appearance),
             _ => {}
         }
@@ -1461,6 +1468,8 @@ impl App {
             || self.ed.ask.is_some()
             || self.prompt.is_some()
             || self.reports.is_open()
+            || self.signups.is_open()
+            || self.connecting.is_open()
             || self.settings.is_some()
             || self.quick_open.is_some()
             || self.docs.is_some()
@@ -2246,6 +2255,11 @@ impl App {
             }
         }
         self.intro_layer(ui, work_rect);
+        match self.connecting.show(ui, work_rect.center_top() + vec2(0.0, 58.0)) {
+            Some(connecting::Asked::Copy(text)) => self.to_clipboard = Some(text),
+            Some(connecting::Asked::Close) => self.close_connect(),
+            None => {}
+        }
         self.quick_open_palette(ui, work_rect);
         if let Some(docs) = self.docs.as_mut()
             && docs.show(ui, ui.ctx().content_rect()).is_some()
@@ -2253,6 +2267,8 @@ impl App {
             self.docs = None;
         }
         self.settings_window(ui);
+        // The first screen stands in front of everything: on a first launch, before the app.
+        self.signup_layer(ui, full);
         if let Some(dialogs) = &mut self.dialogs {
             dialogs.show_pending(frame);
         }
@@ -2866,33 +2882,20 @@ fn empty_place(ui: &egui::Ui, rect: Rect, place: Place) {
     ui.painter().text(rect.center(), Align2::CENTER_CENTER, said, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
 }
 
-/// Where `bios-cli` is: beside the app's own executable, where it ships; else whatever the PATH has.
+/// Where `bios-cli` is: beside the app's own executable, where it ships, by the name it has on
+/// this system (`bios-cli.exe` on Windows); else whatever the PATH has.
 fn cli_path() -> String {
+    let os = bios_engine::connect::Os::here();
     std::env::current_exe()
         .ok()
-        .and_then(|exe| exe.parent().map(|dir| dir.join("bios-cli")))
-        .filter(|cli| cli.exists())
-        .map_or_else(|| "bios-cli".to_string(), |cli| cli.display().to_string())
+        .and_then(|exe| bios_engine::connect::cli_beside(&exe, os))
+        .map_or_else(|| os.program("bios-cli"), |cli| cli.display().to_string())
 }
 
-/// The line that connects Claude Code to this copy of Bios: Help > Connect an Agent and the
-/// welcome sheet both give this one.
+/// The line that connects Claude Code to this copy of Bios from a terminal, on the welcome sheet.
+/// Help > Connect an Agent gives the engine's, which is the same line.
 fn connect_line() -> String {
     format!("claude mcp add --scope user bios -- \"{}\" mcp", cli_path())
-}
-
-/// The line that connects Claude Code to Bios, and what to tell the person about it and about
-/// connecting any other agent.
-fn connect_agent() -> (String, String) {
-    let cli = cli_path();
-    let line = connect_line();
-    let config = format!("{{ \"mcpServers\": {{ \"bios\": {{ \"command\": \"{cli}\", \"args\": [\"mcp\"] }} }} }}");
-    let description = format!(
-        "Any agent that speaks MCP can work on the folders you open in Bios, and any other folder it is given: read, edit, design primers, simulate PCR and more. Everything it changes shows here as it happens and can be undone.\n\n\
-         For Claude Code, this line is now on your clipboard. Paste it into a terminal:\n{line}\n\n\
-         For Claude Desktop, Cursor or another app, add Bios to its MCP settings:\n{config}"
-    );
-    (line, description)
 }
 
 /// Puts the menus in the system menu bar, where the system has one and lets us.
@@ -2938,7 +2941,9 @@ bios [<project folder or sequence file>] [--open <plasmid>] [--select <from>..<t
   --go-to    start with the ⌘P palette open, this typed in it
   --docs     start with the documentation open at this page (what-bios-is, feature, …) or its contents
   --report   start with Help ▸ Report a Problem… open, this written in it
-  --intro    start with a sheet on how things work open: build, verify or welcome
+  --intro    start with a sheet open: build, verify or welcome (how things work), or signup (news)
+  --connect  start with Help ▸ Connect an Agent… open: look (find the agents) or run (connect them,
+             which changes their settings)
   --verify-open    with --place verify: open this verification's board, or folder::sample for an alignment (@N on its Nth change)
   --translate  with --select, float the selection's amino acids in this frame: +1, +2, +3, -1, -2 or -3
   --drop     drop these files on the window, comma-separated, as a drag from the Finder does
@@ -2951,11 +2956,19 @@ bios [<project folder or sequence file>] [--open <plasmid>] [--select <from>..<t
   --focus    start with the map only, map and sequence, or the sequence only
   --shot     save a picture of the window to this file and quit
   --after    wait this many seconds before taking the picture
+  --size     open the window this many points wide and high, as 960x700, for a picture
   --input    feed this script of pointer, button, wheel and pinch steps into the window (see script.rs)
   --record   save a picture every so often while the script runs, <dir>@<seconds>, then close
   --new-window   start with a second window open on the open plasmid, as Window > Open in New Window
   --draw-window  draw the nth window (2 is the second) in the main window, for a picture: the
                  system cannot take one of a second window itself";
+
+/// `--size 960x700`: a window size in points, no smaller than the window may be made.
+fn window_size(text: &str) -> Option<[f32; 2]> {
+    let (w, h) = text.split_once('x')?;
+    let (w, h) = (w.trim().parse::<f32>().ok()?, h.trim().parse::<f32>().ok()?);
+    (w.is_finite() && h.is_finite()).then(|| [w.clamp(900.0, 4000.0), h.clamp(560.0, 3000.0)])
+}
 
 /// What the Build flags asked for, so `main` stays one sentence per thing it sets up.
 #[derive(Default)]
@@ -3120,6 +3133,17 @@ fn start_motion(app: &mut App, zoom: Option<&str>, spin: Option<&str>, focus: Op
     }
 }
 
+/// `--connect look` and `--connect run`: Help ▸ Connect an Agent… open, having looked for the
+/// agents on this computer or connected them.
+fn start_connect(app: &mut App, how: Option<&str>) {
+    match how {
+        Some("look") => app.command(menus::CONNECT_AGENT),
+        Some("run") => app.connecting.open_and_connect(),
+        Some(other) => app.problem = Some(format!("--connect takes look or run, not {other}")),
+        None => {}
+    }
+}
+
 /// `--new-window` and `--draw-window`: a second window from the start, and which window the
 /// main one draws for a picture.
 fn start_windows(app: &mut App, new_window: bool, draw_window: Option<usize>) {
@@ -3134,6 +3158,7 @@ fn start_windows(app: &mut App, new_window: bool, draw_window: Option<usize>) {
 pub fn run() -> eframe::Result {
     bios_update::set_up(bios_update::After::ThisWindow);
     bios_engine::report::set_up();
+    bios_engine::join::set_up();
     bios_ui::picture::set_up();
     let mut args = std::env::args().skip(1);
     let (mut path, mut shot, mut open, mut search, mut after, mut window_menu) = (None, None, None, None, 0.0, false);
@@ -3154,11 +3179,13 @@ pub fn run() -> eframe::Result {
     let mut intro = None;
     let mut docs = None;
     let mut report_problem = None;
+    let mut connect = None;
     let mut verify_open: Option<String> = None;
     let (mut panel, mut enzyme_search, mut translate) = (None, None, None);
     let (mut drop_files, mut dropping) = (None, false);
     let (mut input, mut record): (Option<String>, Option<String>) = (None, None);
     let (mut new_window, mut draw_window) = (false, None);
+    let mut size = [1440.0, 900.0];
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--shot" => shot = args.next().map(PathBuf::from),
@@ -3184,6 +3211,7 @@ pub fn run() -> eframe::Result {
             "--intro" => intro = args.next(),
             "--docs" => docs = args.next(),
             "--report" => report_problem = args.next(),
+            "--connect" => connect = args.next(),
             "--panel" => panel = args.next(),
             "--drop" => drop_files = args.next(),
             "--dropping" => dropping = true,
@@ -3205,6 +3233,7 @@ pub fn run() -> eframe::Result {
             "--build-file" => build_file = args.next(),
             "--build-fill" => build_fill = true,
             "--build-after" => build_after = true,
+            "--size" => size = args.next().and_then(|s| window_size(&s)).unwrap_or(size),
             "--after" => after = args.next().and_then(|s| s.parse::<f64>().ok()).filter(|s| s.is_finite() && *s >= 0.0).unwrap_or(0.0),
             "--help" | "-h" => {
                 println!("{USAGE}");
@@ -3239,7 +3268,8 @@ pub fn run() -> eframe::Result {
     let last = if picture { None } else { app.recents.folders().first().cloned() };
     app.prefs = Some(store);
     app.arrange_from_prefs();
-    app.welcome_arrive();
+    app.signup_arrive();
+    app.signin_resume();
     // With nothing named, Bios opens where it was left.
     if let Some(path) = path.or(last) {
         app.open_path(&path);
@@ -3334,13 +3364,15 @@ pub fn run() -> eframe::Result {
             app.intro_toggle();
         }
         Some("welcome") => app.welcome_open(),
-        Some(other) => app.problem = Some(format!("--intro takes build, verify or welcome, not {other}")),
+        Some("signup") => app.signup_open(),
+        Some(other) => app.problem = Some(format!("--intro takes build, verify, welcome or signup, not {other}")),
         None => {}
     }
     if let Some(page) = docs {
         app.docs = Some(bios_ui::docs::Docs::open(Some(page.as_str())));
     }
     report_problem.iter().for_each(|summary| app.reports.open(summary));
+    start_connect(&mut app, connect.as_deref());
     if let Some(query) = go_to {
         app.command(menus::QUICK_OPEN);
         if let Some(palette) = app.quick_open.as_mut() {
@@ -3374,7 +3406,7 @@ pub fn run() -> eframe::Result {
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
             .with_title_shown(false)
-            .with_inner_size([1440.0, 900.0])
+            .with_inner_size(size)
             .with_min_inner_size([900.0, 560.0])
             .with_drag_and_drop(true)
             .with_app_id(APP_ID),

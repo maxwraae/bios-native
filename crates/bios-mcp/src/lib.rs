@@ -71,9 +71,11 @@ pub struct BiosTools {
     updates: Option<updates::Updates>,
 }
 
+/// Both are boxed: a session grows as it learns to do more, and the two would otherwise differ
+/// in size by more than the scope is worth.
 enum Scope {
-    One(Session),
-    Many(Many),
+    One(Box<Session>),
+    Many(Box<Many>),
 }
 
 /// Where the projects of a connection that serves more than one come from.
@@ -100,7 +102,7 @@ struct Many {
 
 impl BiosTools {
     pub fn new(session: Session) -> Self {
-        BiosTools { scope: Scope::One(session), updates: None }
+        BiosTools { scope: Scope::One(Box::new(session)), updates: None }
     }
 
     /// Asks, from the start and then about hourly, whether a newer Bios is out, and tells the
@@ -121,13 +123,13 @@ impl BiosTools {
 
     /// An agent working in every project inside `root`, a folder of projects.
     pub fn for_agent_in_home(root: &Path) -> Self {
-        BiosTools { scope: Scope::Many(Many::new(Source::Folder(root.to_path_buf()), agent())), updates: None }
+        BiosTools { scope: Scope::Many(Box::new(Many::new(Source::Folder(root.to_path_buf()), agent()))), updates: None }
     }
 
     /// An agent working in the folders the person has opened in Bios, and any other folder it is
     /// given by path, which then joins that list.
     pub fn for_agent_in_recents(recents: Recents) -> Self {
-        BiosTools { scope: Scope::Many(Many::new(Source::Recent(recents), agent())), updates: None }
+        BiosTools { scope: Scope::Many(Box::new(Many::new(Source::Recent(recents), agent()))), updates: None }
     }
 }
 
@@ -595,16 +597,23 @@ impl Tools for BiosTools {
     }
 
     fn list(&mut self) -> Vec<Value> {
+        let offered = || bios_engine::registry().filter(|spec| spec.for_agents());
         match &self.scope {
-            Scope::One(_) => bios_engine::registry().map(definition).collect(),
+            Scope::One(_) => offered().map(definition).collect(),
             Scope::Many(_) => home_tools()
                 .into_iter()
-                .chain(bios_engine::registry().map(|spec| if spec.needs_project() { in_a_project(spec) } else { definition(spec) }))
+                .chain(offered().map(|spec| if spec.needs_project() { in_a_project(spec) } else { definition(spec) }))
                 .collect(),
         }
     }
 
     fn call(&mut self, name: &str, args: &Value) -> Value {
+        // The server already refuses a tool `list` leaves out; this holds if it ever stops.
+        if bios_engine::command(name).is_some_and(|spec| !spec.for_agents()) {
+            return reply(Err(format!(
+                "{name} is not offered to agents: the person runs it, from Help > Connect an Agent in the Bios window or `bios-cli connect`."
+            )));
+        }
         let mut outcome = match &mut self.scope {
             Scope::One(session) => session.execute(name, args).map_err(|failure| failure.0),
             Scope::Many(many) => many.dispatch(name, args),

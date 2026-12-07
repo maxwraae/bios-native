@@ -104,22 +104,72 @@ pub fn run(root: &Path) -> Result<(), String> {
 
 /// Builds both programs for this machine and puts them where this system wants them.
 pub fn build(root: &Path) -> Result<Built, String> {
-    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).map_err(|e| io("reading", &root.join("Cargo.toml"), e))?;
-    let version = workspace_version(&manifest).ok_or("the root Cargo.toml has no [workspace.package] version")?;
+    let version = version(root)?;
+    cargo_build(root, &[])?;
+    let dir = place(root, &target_dir(root).join("release"), &version)?;
+    Ok(Built { dir, version })
+}
 
+/// The two kinds of Mac a release serves, Apple silicon and Intel.
+#[cfg(target_os = "macos")]
+pub const MAC_TARGETS: [&str; 2] = ["aarch64-apple-darwin", "x86_64-apple-darwin"];
+
+/// Where [`build_universal`] leaves the joined programs, inside the target folder.
+#[cfg(target_os = "macos")]
+pub const UNIVERSAL_DIR: &str = "universal-apple-darwin/release";
+
+/// Both programs for every Mac: built once for each of [`MAC_TARGETS`] and joined with `lipo`
+/// into one file that holds both, then put in the bundle. This is what a release publishes, so a
+/// single disk image installs and updates on Apple silicon and on Intel alike. `cargo xtask app`
+/// keeps building for this machine only, which takes half the time.
+#[cfg(target_os = "macos")]
+pub fn build_universal(root: &Path) -> Result<Built, String> {
+    use std::process::Command;
+
+    let version = version(root)?;
+    let targets: Vec<&str> = MAC_TARGETS.iter().flat_map(|t| ["--target", t]).collect();
+    cargo_build(root, &targets)?;
+    let target = target_dir(root);
+    let joined = target.join(UNIVERSAL_DIR);
+    std::fs::create_dir_all(&joined).map_err(|e| io("making", &joined, e))?;
+    for name in ["bios", "bios-cli"] {
+        let parts = MAC_TARGETS.map(|t| target.join(t).join("release").join(name));
+        let status = Command::new("/usr/bin/lipo")
+            .arg("-create")
+            .arg("-output")
+            .arg(joined.join(name))
+            .args(parts)
+            .status()
+            .map_err(|e| format!("lipo could not start: {e}"))?;
+        if !status.success() {
+            return Err(format!("lipo could not join the two builds of {name}"));
+        }
+    }
+    let dir = place(root, &joined, &version)?;
+    Ok(Built { dir, version })
+}
+
+fn version(root: &Path) -> Result<String, String> {
+    let manifest = std::fs::read_to_string(root.join("Cargo.toml")).map_err(|e| io("reading", &root.join("Cargo.toml"), e))?;
+    workspace_version(&manifest).ok_or_else(|| "the root Cargo.toml has no [workspace.package] version".to_string())
+}
+
+pub fn target_dir(root: &Path) -> PathBuf {
+    std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from)
+}
+
+/// `cargo build --release` of the window and the command line, with `extra` arguments (targets).
+fn cargo_build(root: &Path, extra: &[&str]) -> Result<(), String> {
     let mut build = runner::cargo(root);
     // The command line ships beside the window so that one download is enough to connect an agent
     // (Help > Connect an Agent points at it). On Windows it is also where text output comes from,
     // since the window is a GUI program with no console of its own.
-    build.args(["build", "--release", "--package", "bios", "--package", "bios-cli"]);
+    build.args(["build", "--release", "--package", "bios", "--package", "bios-cli"]).args(extra);
     let status = build.status().map_err(|e| format!("cargo build could not start: {e}"))?;
     if !status.success() {
-        return Err("cargo build --release --package bios --package bios-cli failed".to_string());
+        return Err(format!("cargo build --release --package bios --package bios-cli {} failed", extra.join(" ")));
     }
-    let target = std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
-    let release = target.join("release");
-    let dir = place(root, &release, &version)?;
-    Ok(Built { dir, version })
+    Ok(())
 }
 
 /// The name a binary has on this system: `bios` on a Mac, `bios.exe` on Windows.
@@ -147,10 +197,17 @@ fn place(root: &Path, release: &Path, version: &str) -> Result<PathBuf, String> 
     write_icns(root, &contents.join("Resources"))?;
 
     // An ad-hoc signature covers the bundle as a whole, which is what lets it run where it was
-    // built. Without one the binary's own linker signature still does; so a failure is said, not fatal.
-    match Command::new("codesign").args(["--force", "--sign", "-"]).arg(&bundle).status() {
-        Ok(status) if status.success() => {}
-        _ => eprintln!("app: the bundle was not signed (codesign failed); it will still run on this machine"),
+    // built. Without one the binary's own linker signature still does; so a failure is said, not fatal
+    // (`cargo xtask release` checks the signature and refuses to publish without it).
+    // `bios-cli` is signed first, on its own: a program joined by `lipo` keeps only its slices'
+    // linker signatures, which codesign does not accept for a nested program, and signing the
+    // bundle then fails with "code object is not signed at all".
+    let cli = macos.join(program("bios-cli"));
+    let signed = [cli.as_path(), bundle.as_path()]
+        .iter()
+        .all(|path| Command::new("codesign").args(["--force", "--sign", "-"]).arg(path).status().is_ok_and(|s| s.success()));
+    if !signed {
+        eprintln!("app: the bundle was not signed (codesign failed); it will still run on this machine");
     }
     Ok(bundle)
 }

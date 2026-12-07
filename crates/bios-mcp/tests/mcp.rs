@@ -52,8 +52,10 @@ fn every_command_is_listed_as_a_tool_with_its_parameters() {
     assert!(replies[0]["result"]["instructions"].as_str().unwrap().contains("This project is \"Lab\""));
     let tools = replies[1]["result"]["tools"].as_array().unwrap();
     let names: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    let commands: Vec<&str> = bios_engine::registry().map(|c| c.name).collect();
+    let commands: Vec<&str> = bios_engine::registry().filter(|c| c.for_agents()).map(|c| c.name).collect();
     assert_eq!(names, commands);
+    assert!(!names.contains(&"connect_agents"), "the person's alone");
+    assert!(!names.contains(&"sign_up_with_google"), "the person's alone, at a browser");
 
     let insert = tools.iter().find(|t| t["name"] == "insert_sequence").unwrap();
     assert_eq!(insert["inputSchema"]["required"], json!(["plasmid", "version", "position", "sequence"]));

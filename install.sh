@@ -3,6 +3,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/maxwraae/bios-native/main/install.sh | sh
 # Into /Applications, or ~/Applications when /Applications/Bios.app is another app or the folder
 # is not writable. A file curl downloads is not quarantined, so macOS opens the ad-hoc-signed app.
+#
+# To install one particular version instead, to go back to it or to try updating from it:
+#   curl -fsSL https://raw.githubusercontent.com/maxwraae/bios-native/main/install.sh | BIOS_VERSION=0.1.16 sh
 set -eu
 
 repo=maxwraae/bios-native
@@ -15,20 +18,37 @@ case "$(uname -m)" in
   *) echo "Bios has no build for $(uname -m)." >&2; exit 1 ;;
 esac
 
-url=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" |
-  grep -o '"browser_download_url": *"[^"]*"' | sed 's/.*"\(https:[^"]*\)"$/\1/' |
-  grep -E "/bios-[^/]*-macos-($arch|universal)\.dmg$" | head -n 1) || true
-[ -n "$url" ] || { echo "No Bios release for this Mac ($arch) at https://github.com/$repo/releases" >&2; exit 1; }
-name=${url##*/}
+# The newest release is read from where github.com's own "latest" link leads, never from
+# api.github.com. The API answers 60 requests an hour per internet address without a login, and a
+# whole institute often shares one address; on the day 0.1.16 came out it refused this very check.
+if [ -n "${BIOS_VERSION:-}" ]; then
+  tag=v${BIOS_VERSION#v}
+else
+  latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$repo/releases/latest") || latest=""
+  case $latest in
+    */releases/tag/v*) tag=${latest##*/} ;;
+    *) echo "Could not find Bios's newest release at https://github.com/$repo/releases" >&2; exit 1 ;;
+  esac
+fi
+base=https://github.com/$repo/releases/download/$tag
 
 tmp=$(mktemp -d)
 trap 'hdiutil detach -quiet "$tmp/mnt" 2>/dev/null || true; rm -rf "$tmp"' EXIT
-echo "Downloading $name"
-curl -fL --progress-bar -o "$tmp/$name" "$url"
+
 # A release without checksums is not installed. Skipping the check quietly, as this once did,
 # means installing whatever arrived and saying nothing about it.
-curl -fsSL -o "$tmp/sums" "${url%/*}/SHA256SUMS.txt" ||
-  { echo "That release has no SHA256SUMS.txt, so the download cannot be checked; nothing was installed." >&2; exit 1; }
+curl -fsSL -o "$tmp/sums" "$base/SHA256SUMS.txt" ||
+  { echo "Found no Bios $tag with a SHA256SUMS.txt at https://github.com/$repo/releases, so nothing was installed." >&2; exit 1; }
+
+# The checksums name every file in the release, so they also say which one is for this Mac: the
+# image that runs on every Mac when there is one, else the one for this kind of chip.
+pick() { sed -n "s/^[0-9a-f]\{64\} \{1,2\}\*\{0,1\}\(bios-[^ ]*-macos-$1\.dmg\)\$/\1/p" "$tmp/sums" | head -n 1; }
+name=$(pick universal)
+[ -n "$name" ] || name=$(pick "$arch")
+[ -n "$name" ] || { echo "Bios $tag has no file for this Mac ($arch)." >&2; exit 1; }
+
+echo "Downloading $name"
+curl -fL --progress-bar -o "$tmp/$name" "$base/$name"
 want=$(grep " \*\{0,1\}$name\$" "$tmp/sums" | cut -d ' ' -f 1)
 [ -n "$want" ] || { echo "SHA256SUMS.txt does not list $name; nothing was installed." >&2; exit 1; }
 got=$(shasum -a 256 "$tmp/$name" | cut -d ' ' -f 1)

@@ -22,8 +22,11 @@ bios-cli mcp [folder]                     serve projects to an agent over MCP (s
                                           opened in Bios, or with a folder, that project (any
                                           folder) or folder of projects
 bios-cli update [--check]                 install the newest release of Bios in place of this one
-                                          (an open window reopens on it); --check only says
-                                          whether there is one
+                                          (an open window reopens on it on a Mac, and is reopened
+                                          by hand on Windows); --check only says whether there is one
+bios-cli connect [--dry-run]              connect every agent on this computer (Claude Code, the
+                                          Claude app, Codex, Gemini CLI, Cursor) to this copy of
+                                          Bios; --dry-run only says which are there
 
   --agent    record the change as made by an agent, not a person
   --home     a folder of projects for `home` to work in";
@@ -31,6 +34,7 @@ bios-cli update [--check]                 install the newest release of Bios in 
 fn main() -> ExitCode {
     bios_update::set_up(bios_update::After::RunningWindow);
     bios_engine::report::set_up();
+    bios_engine::join::set_up();
     bios_ui::picture::set_up();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let agent = args.iter().any(|a| a == "--agent");
@@ -58,6 +62,8 @@ fn main() -> ExitCode {
         ["mcp", folder] => mcp(Path::new(folder)),
         ["update"] => update("update_bios", agent),
         ["update", "--check"] => update("check_for_update", agent),
+        ["connect"] => connect(false),
+        ["connect", "--dry-run"] => connect(true),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -119,6 +125,27 @@ fn update(command: &str, agent: bool) -> Result<(), String> {
     let who = Who { actor: if agent { Actor::Agent } else { Actor::Human }, source: "cli".into(), session: None };
     let result = Session::for_app(who).and_then(|s| s.execute(command, &Value::Object(Default::default()))).map_err(|e| e.to_string())?;
     println!("{}", serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?);
+    Ok(())
+}
+
+/// Connects every agent on this computer to this copy of Bios, as the installers do, and says
+/// what it did in words: the person runs this, never an agent (`--agent` does not apply).
+fn connect(dry_run: bool) -> Result<(), String> {
+    let who = Who { actor: Actor::Human, source: "cli".into(), session: None };
+    let answer =
+        Session::for_app(who).and_then(|s| s.execute("connect_agents", &serde_json::json!({ "dry_run": dry_run }))).map_err(|e| e.to_string())?;
+    let connection: bios_engine::connect::Connection = serde_json::from_value(answer).map_err(|e| e.to_string())?;
+    for agent in &connection.agents {
+        println!("{}", agent.said);
+    }
+    if !connection.next.is_empty() {
+        println!("\nOne thing left, for the tools to appear:");
+        connection.next.iter().for_each(|step| println!("  {step}"));
+    } else if connection.agents.iter().all(|a| a.status == bios_engine::connect::Status::NotFound) {
+        println!("\n{}", connection.said);
+    } else if dry_run {
+        println!("\nRun `bios-cli connect` to connect them.");
+    }
     Ok(())
 }
 

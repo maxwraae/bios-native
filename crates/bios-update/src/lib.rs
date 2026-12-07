@@ -9,11 +9,17 @@
 //! SHA-256 GitHub publishes for it, and swaps the new `Bios.app` in where the running one is
 //! (`/Applications`, `~/Applications`, anywhere), never somewhere else.
 //!
+//! On Windows the release carries `bios-<version>-windows-x64-portable.zip`, and the copy it
+//! replaces is the folder `install.ps1` made, holding `bios.exe` and `bios-cli.exe`. Those may be
+//! running, which Windows lets a program be renamed but not overwritten for, so the new files are
+//! swapped in by renames ([`portable`]).
+//!
 //! One check differs from craft-update's own self-update: that one insists on ArtCraft's Apple
-//! Developer ID, and Bios is signed ad hoc (`cargo xtask app`), so it would refuse every Bios. Here
-//! the bundle must be Bios (its bundle id) at the release's version, and the image must match the
-//! published checksum, fetched over HTTPS from the pinned repository; an ad-hoc signature says
-//! nothing about who made a build, so checking it would add nothing.
+//! Developer ID, and on Windows on an Authenticode signature like the running program's. Bios is
+//! signed ad hoc on a Mac (`cargo xtask app`) and not at all on Windows, so it would refuse every
+//! Bios. Here the bundle must be Bios (its bundle id) at the release's version, and the image or
+//! zip must match the published checksum, fetched over HTTPS from the pinned repository; an
+//! ad-hoc signature says nothing about who made a build, so checking it would add nothing.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #![forbid(unsafe_code)]
 
@@ -23,6 +29,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use bios_engine::update::{Check, Installed, Updater};
 use craft_update::http::Fetched;
 use craft_update::{App, Asset, Http, PackageKind, Paths, Platform, Release, Stop};
+
+pub mod portable;
 
 /// The repository Bios is published from. Releases are only ever downloaded from it.
 pub const REPO: &str = "maxwraae/bios-native";
@@ -43,14 +51,22 @@ pub enum After {
     /// This process is the window: it closes ([`relaunch_pending`]) and opens again
     /// ([`relaunch_after_exit`]).
     ThisWindow,
-    /// This process is the command line or an agent's connection: a Bios window that is open is
-    /// asked to quit and is opened again.
+    /// This process is the command line or an agent's connection: on a Mac a Bios window that is
+    /// open is asked to quit and is opened again; on Windows it is left open, and the answer says
+    /// to open Bios again.
     RunningWindow,
 }
 
 /// Sets up the updater every session of this process uses. Call once, at start.
 pub fn set_up(after: After) {
     bios_engine::update::set_updater(Arc::new(GithubUpdater { after }));
+    // On Windows an update sets the replaced programs aside, and they can only be removed once
+    // nothing runs them: by the next start, the program that did the update has usually ended.
+    if cfg!(windows)
+        && let Ok(folder) = installed_copy()
+    {
+        portable::clean_up(&folder);
+    }
 }
 
 /// Bios's releases on GitHub.
@@ -62,23 +78,23 @@ impl Updater for GithubUpdater {
     fn check(&self) -> Result<Check, String> {
         let http = http()?;
         let release = latest(&http)?;
-        Ok(summarize(release.as_ref(), &running_version(), installed_bundle(), Platform::current()))
+        Ok(summarize(release.as_ref(), &running_version(), installed_copy(), Platform::current()))
     }
 
     fn install(&self) -> Result<Installed, String> {
         let http = http()?;
         let release = latest(&http)?.ok_or("no release of Bios has been published yet")?;
         let running = running_version();
-        let check = summarize(Some(&release), &running, installed_bundle(), Platform::current());
+        let check = summarize(Some(&release), &running, installed_copy(), Platform::current());
         if !check.newer {
             return Err(format!("Bios {running} is already the newest version"));
         }
         if let Some(why) = check.cannot_install {
             return Err(why);
         }
-        let bundle = installed_bundle()?;
+        let installed = installed_copy()?;
         let asset = Platform::current().and_then(|p| pick(&release, p)).ok_or("the release has no file for this machine")?;
-        let placed = install_release(&release, asset, &bundle, &http, &Paths::for_app(&APP)?)?;
+        let placed = install_release(&release, asset, &installed, &http, &Paths::for_app(&APP)?)?;
         let relaunch = match self.after {
             After::ThisWindow => {
                 *PENDING.lock().unwrap_or_else(PoisonError::into_inner) = Some(placed.clone());
@@ -96,9 +112,11 @@ pub fn running_version() -> String {
     craft_update::self_update::current_version(&APP, VERSION).map_or_else(|| VERSION.to_string(), |v| v.to_string())
 }
 
+/// `BIOS_GITHUB_TOKEN`, when set, lifts GitHub's limit of 60 unauthenticated requests an hour,
+/// which CI and a crowded shared address can reach; Bios works without it.
 fn http() -> Result<Http, String> {
     // The product and its version, nothing about the person.
-    Http::new(&format!("Bios/{VERSION}"))
+    Ok(Http::new(&format!("Bios/{VERSION}"))?.with_github_token(std::env::var("BIOS_GITHUB_TOKEN").ok()))
 }
 
 /// Where the release list is read from: GitHub, or with the `local-mirror` feature a loopback
@@ -126,12 +144,12 @@ fn latest(http: &Http) -> Result<Option<Release>, String> {
 
 /// What a check says, from the newest `release`, the version running, where this copy is
 /// installed (or why it is not an installed app) and the machine.
-pub fn summarize(release: Option<&Release>, running: &str, bundle: Result<PathBuf, String>, platform: Option<Platform>) -> Check {
+pub fn summarize(release: Option<&Release>, running: &str, installed: Result<PathBuf, String>, platform: Option<Platform>) -> Check {
     let newer = release
         .and_then(|r| r.version.as_ref())
         .zip(craft_update::parse_version(running).as_ref())
         .is_some_and(|(latest, running)| craft_update::version::offers_update(latest, running));
-    let cannot_install = match (bundle, release) {
+    let cannot_install = match (installed, release) {
         (Err(why), _) => Some(why),
         (Ok(_), Some(release)) if platform.and_then(|p| pick(release, p)).is_none() => {
             Some(format!("the release has no file for this machine (it should carry {})", asset_name_here(&release.version_label())))
@@ -177,27 +195,18 @@ pub fn pick(release: &Release, platform: Platform) -> Option<&Asset> {
     craft_update::pick_asset(release, &[APP.id], platform, &[PackageKind::Dmg, PackageKind::PortableZip]).map(|(asset, _)| asset)
 }
 
-/// What a person is told on Windows, where Bios cannot replace itself yet.
-///
-/// It is an instruction and not a complaint on purpose. `check_for_update` hands this to the
-/// window and to an agent as `cannot_install_because`, so it is the sentence an agent reads when
-/// it finds a new version and cannot install it — and the agent can then tell the person exactly
-/// what to run. Re-running the installer replaces the copy where it stands.
-pub const WINDOWS_UPDATE_BY_HAND: &str = "Bios on Windows does not replace itself yet. \
-    Install the new version by running this in PowerShell, which puts it where this copy already is:\n\
-    \n    irm https://raw.githubusercontent.com/maxwraae/bios-native/main/install.ps1 | iex";
-
-/// The installed copy of Bios this program runs from: the `Bios.app` on a Mac.
-///
-/// On Windows there is no bundle to find and nothing to swap yet, so this says what to do instead
-/// rather than looking for a folder it cannot act on. Checking for a new version does not come
-/// through here and keeps working on both systems.
-pub fn installed_bundle() -> Result<PathBuf, String> {
-    if cfg!(windows) {
-        return Err(WINDOWS_UPDATE_BY_HAND.to_string());
-    }
+/// The installed copy of Bios this program runs from: the `Bios.app` on a Mac, the folder
+/// holding `bios.exe` and `bios-cli.exe` on Windows. Why there is none is said in a sentence an
+/// agent reads as `cannot_install_because`, so it says what to do instead.
+pub fn installed_copy() -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|e| format!("could not tell where this copy of Bios is ({e})"))?;
-    bundle_of(&exe.canonicalize().unwrap_or(exe))
+    if cfg!(windows) {
+        // Not canonicalized: on Windows that makes a `\\?\C:\…` path, which is no use to show a
+        // person and which `Start-Process` does not take when the window is opened again.
+        portable::install_folder_of(&exe)
+    } else {
+        bundle_of(&exe.canonicalize().unwrap_or(exe))
+    }
 }
 
 /// The `Bios.app` that holds `exe`, or why it is not one.
@@ -217,19 +226,19 @@ fn is_bios(_bundle: &Path) -> bool {
     false
 }
 
-/// Downloads `asset` of `release` and puts the `Bios.app` inside in place of `bundle`. Returns
-/// where the new copy is: `bundle` itself.
-pub fn install_release(release: &Release, asset: &Asset, bundle: &Path, http: &Http, paths: &Paths) -> Result<PathBuf, String> {
+/// Downloads `asset` of `release` and puts what it holds in place of the installed copy
+/// `installed` (see [`installed_copy`]). Returns where the new copy is: `installed` itself.
+pub fn install_release(release: &Release, asset: &Asset, installed: &Path, http: &Http, paths: &Paths) -> Result<PathBuf, String> {
     craft_update::install::check_download_link(&APP, release, asset)?;
     let sha = match &asset.sha256 {
         Some(sha) => sha.clone(),
         None => published_checksum(release, asset, http)?
             .ok_or_else(|| format!("the release publishes no checksum for {}, so it was not installed", asset.name))?,
     };
-    let dmg = paths.downloads().join(&asset.name);
-    http.download(&asset.url, &dmg, asset.size, &sha, &Stop::default(), &mut |_| {})?;
-    let placed = place(&dmg, bundle, release, paths);
-    let _ = std::fs::remove_file(&dmg);
+    let file = paths.downloads().join(&asset.name);
+    http.download(&asset.url, &file, asset.size, &sha, &Stop::default(), &mut |_| {})?;
+    let placed = place(&file, installed, release, paths);
+    let _ = std::fs::remove_file(&file);
     placed
 }
 
@@ -252,9 +261,18 @@ fn place(dmg: &Path, bundle: &Path, release: &Release, paths: &Paths) -> Result<
     install_dmg(&APP, dmg, Some(&existing), None, false, paths, &expect, CheckTurn { stop: &stop, phase: &mut |_| {} })
 }
 
-#[cfg(not(target_os = "macos"))]
-fn place(_dmg: &Path, _bundle: &Path, _release: &Release, _paths: &Paths) -> Result<PathBuf, String> {
-    Err("Bios updates itself only on macOS for now".into())
+/// The zip is the release's, by its checksum; what is in it replaces the programs in `folder`.
+#[cfg(windows)]
+fn place(zip: &Path, folder: &Path, _release: &Release, _paths: &Paths) -> Result<PathBuf, String> {
+    let swap = portable::Swap::begin(folder)?;
+    portable::unpack(zip, &swap)?;
+    swap.put_in_place()?;
+    Ok(folder.to_path_buf())
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn place(_file: &Path, _installed: &Path, _release: &Release, _paths: &Paths) -> Result<PathBuf, String> {
+    Err("Bios updates itself only on macOS and Windows".into())
 }
 
 /// The new copy waiting for this window to exit.
@@ -269,31 +287,82 @@ pub fn relaunch_pending() -> bool {
 /// Called as the window exits: when an update is waiting, starts a small helper that waits for
 /// this process to end and opens the new copy.
 pub fn relaunch_after_exit() {
-    let Some(bundle) = PENDING.lock().unwrap_or_else(PoisonError::into_inner).take() else { return };
-    let started = std::process::Command::new("/bin/sh")
-        .args(["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open \"$2\"", "sh"])
-        .arg(std::process::id().to_string())
-        .arg(&bundle)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    if let Err(e) = started {
-        eprintln!("bios: could not reopen {} after the update ({e}); open it again by hand", bundle.display());
+    let Some(placed) = PENDING.lock().unwrap_or_else(PoisonError::into_inner).take() else { return };
+    if let Err(e) = reopen_after(std::process::id(), &placed) {
+        eprintln!("bios: could not reopen {} after the update ({e}); open it again by hand", placed.display());
     }
 }
 
+/// Starts a helper that waits for the process `pid` to end and then opens the app `bundle`.
+#[cfg(not(windows))]
+fn reopen_after(pid: u32, bundle: &Path) -> Result<(), String> {
+    std::process::Command::new("/bin/sh")
+        .args(["-c", "while /bin/kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.2; done; exec /usr/bin/open \"$2\"", "sh"])
+        .arg(pid.to_string())
+        .arg(bundle)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// Starts a helper that waits for the process `pid` to end and then starts the window program in
+/// the install folder `folder`.
+#[cfg(windows)]
+fn reopen_after(pid: u32, folder: &Path) -> Result<(), String> {
+    let root = std::env::var_os("SystemRoot").filter(|r| !r.is_empty()).ok_or("Windows did not say where its system folder is")?;
+    craft_update::process::spawn_detached(reopen_command(Path::new(&root), pid, folder))
+}
+
+/// Waits for the old window's process to end, however long that takes, then starts the new one.
+/// `Process.Start` and not `Start-Process`, which would read `[` and `]` in the path as wildcards.
+const REOPEN_SCRIPT: &str =
+    "Wait-Process -Id $env:BIOS_REOPEN_PID -ErrorAction SilentlyContinue; [void][System.Diagnostics.Process]::Start($env:BIOS_REOPEN_PROGRAM)";
+
+/// The helper Windows starts after an update: Windows PowerShell, which every PC has, run with no
+/// window of its own (craft-update's `process::command`). The process id and the program reach the
+/// script through its environment, so no path is ever quoted into it. A pretend version lasts one
+/// run, so the new window does not take it on.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn reopen_command(system_root: &Path, pid: u32, folder: &Path) -> std::process::Command {
+    let mut cmd = craft_update::process::command(system_root.join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"));
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", REOPEN_SCRIPT])
+        .env("BIOS_REOPEN_PID", pid.to_string())
+        .env("BIOS_REOPEN_PROGRAM", folder.join(portable::PROGRAMS[0]))
+        .env_remove("BIOS_PRETEND_VERSION")
+        .env_remove(craft_update::self_update::PRETEND_VAR)
+        .current_dir(folder);
+    cmd
+}
+
 /// Asks AppleScript about the Bios window. `None` when it cannot answer.
+#[cfg(not(windows))]
 fn osascript(script: &str) -> Option<String> {
     let out = std::process::Command::new("/usr/bin/osascript").args(["-e", script]).output().ok()?;
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+#[cfg(not(windows))]
 fn window_running() -> bool {
     osascript(&format!("application id \"{BUNDLE_ID}\" is running")).as_deref() == Some("true")
 }
 
+/// On Windows a window that is open is left as it is: it is the person's, and they are told to
+/// open Bios again. The record the window keeps for agents says whether one is open.
+#[cfg(windows)]
+fn reopen_running_window(_folder: &Path) -> String {
+    let open = bios_project::window::standard_file().and_then(|file| bios_project::window::live(&file)).is_some();
+    if open {
+        "A Bios window is open and still runs the old version; close it and open Bios again to use the new one.".into()
+    } else {
+        "No Bios window was open; the next one opens on the new version.".into()
+    }
+}
+
 /// Quits an open Bios window and opens the new copy at `bundle` in its place. Says what happened.
+#[cfg(not(windows))]
 fn reopen_running_window(bundle: &Path) -> String {
     if !window_running() {
         return "No Bios window was open; the next one opens on the new version.".into();
@@ -411,19 +480,39 @@ mod tests {
         assert!(said.contains("bios-0.2.0-"), "it names the file that is missing: {said}");
     }
 
-    /// On Windows a new version is still found; only installing it is by hand, and what the
-    /// person is told is the command to run. An agent reads this as `cannot_install_because`.
+    /// On Windows an installed copy installs a new version itself. One that is not installed is
+    /// told the command that installs Bios, which an agent reads as `cannot_install_because` and
+    /// can repeat to the person.
     #[test]
-    fn windows_is_told_how_to_update_rather_than_that_it_cannot() {
+    fn a_pc_installs_the_new_version_itself_and_a_copy_that_is_not_installed_says_how() {
         const PC: Platform = Platform { os: Os::Windows, arch: Arch::X64 };
 
         let r = release("v0.2.0", &[&windows_asset_name("0.2.0"), "SHA256SUMS.txt"]);
-        let check = summarize(Some(&r), "0.1.0", Err(WINDOWS_UPDATE_BY_HAND.to_string()), Some(PC));
+        let check = summarize(Some(&r), "0.1.0", Ok(PathBuf::from(r"C:\Users\me\AppData\Local\Programs\bios")), Some(PC));
         assert!(check.newer, "a new version is found on Windows like anywhere else");
-        assert_eq!(check.latest.as_deref(), Some("0.2.0"));
-        let said = check.cannot_install.unwrap_or_default();
-        assert!(said.contains("install.ps1"), "it names the installer to run: {said}");
-        assert!(said.contains("irm "), "and the command, so an agent can repeat it: {said}");
+        assert_eq!((check.latest.as_deref(), check.cannot_install), (Some("0.2.0"), None));
+
+        let dir = tempfile::tempdir().unwrap();
+        let loose = portable::install_folder_of(&dir.path().join("bios.exe"));
+        let said = summarize(Some(&r), "0.1.0", loose, Some(PC)).cannot_install.unwrap_or_default();
+        assert!(said.contains("install.ps1") && said.contains("irm "), "it names the command that installs Bios: {said}");
+    }
+
+    /// The helper that opens the window again on Windows: hidden PowerShell, told the process to
+    /// wait for and the program to start through its environment, and without a pretend version.
+    #[test]
+    fn the_window_is_reopened_on_windows_by_a_helper_that_waits_for_it() {
+        let folder = Path::new("C:/Users/me/AppData/Local/Programs/bios");
+        let cmd = reopen_command(Path::new("C:/Windows"), 4242, folder);
+        assert!(cmd.get_program().to_string_lossy().ends_with("powershell.exe"));
+        let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args.last().map(String::as_str), Some(REOPEN_SCRIPT));
+        assert!(REOPEN_SCRIPT.starts_with("Wait-Process") && REOPEN_SCRIPT.contains("Process]::Start("), "it waits, then starts");
+        let env = |key: &str| cmd.get_envs().find(|(k, _)| *k == key).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+        assert_eq!(env("BIOS_REOPEN_PID"), Some(Some("4242".into())));
+        assert_eq!(env("BIOS_REOPEN_PROGRAM"), Some(Some(folder.join("bios.exe").to_string_lossy().into_owned())));
+        assert_eq!(env("BIOS_PRETEND_VERSION"), Some(None), "a pretend version lasts one run");
+        assert_eq!(cmd.get_current_dir(), Some(folder));
     }
 
     #[test]

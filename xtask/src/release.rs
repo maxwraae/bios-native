@@ -46,8 +46,10 @@ pub fn asset_name(version: &str) -> String {
     if cfg!(windows) {
         windows_asset_name(version)
     } else {
-        // The app was just built for this machine, so it runs on this architecture only.
-        mac_asset_name(version, std::env::consts::ARCH)
+        // One image for every Mac (`app::build_universal`). craft-update prefers it over a
+        // per-chip image on both kinds of Mac, so copies installed from the older aarch64 images
+        // update onto it.
+        mac_asset_name(version, "universal")
     }
 }
 
@@ -90,6 +92,9 @@ pub fn run_release(root: &Path, check: bool) -> Result<(), String> {
     if check {
         crate::ci(root)?;
     }
+    #[cfg(target_os = "macos")]
+    let built = crate::app::build_universal(root)?;
+    #[cfg(not(target_os = "macos"))]
     let built = crate::app::build(root)?;
     let version = &built.version;
     let dist = root.join("dist");
@@ -110,6 +115,10 @@ pub fn run_release(root: &Path, check: bool) -> Result<(), String> {
 fn package(dist: &Path, built: &crate::app::Built) -> Result<String, String> {
     let name = asset_name(&built.version);
     let dmg = dist.join(&name);
+
+    // An app whose signature does not hold is refused by macOS on Apple silicon once it is copied
+    // to another Mac, so it is never published: this once failed only as a warning in the log.
+    run("codesign --verify", Command::new("/usr/bin/codesign").args(["--verify", "--strict"]).arg(&built.dir))?;
 
     // What the image holds: the app, and a link to /Applications to drag it onto.
     let stage = dist.join("dmg-root");
@@ -160,6 +169,16 @@ mod tests {
     #[test]
     fn the_image_is_named_as_the_updater_and_install_sh_look_for_it() {
         assert_eq!(mac_asset_name("0.1.0", "aarch64"), "bios-0.1.0-macos-aarch64.dmg");
+        assert_eq!(mac_asset_name("0.1.17", "universal"), "bios-0.1.17-macos-universal.dmg");
+    }
+
+    /// A Mac publishes one image for every Mac, named as craft-update's `pick_asset` ranks first
+    /// on Apple silicon and on Intel.
+    #[test]
+    fn a_mac_publishes_the_universal_image() {
+        if cfg!(target_os = "macos") {
+            assert_eq!(super::asset_name("0.1.17"), "bios-0.1.17-macos-universal.dmg");
+        }
     }
 
     /// The exact spelling craft-update's `parse_asset_name` accepts. If this drifts, an installed

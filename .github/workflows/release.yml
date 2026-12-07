@@ -49,6 +49,8 @@ jobs:
         with:
           toolchain: stable
           components: rustfmt, clippy
+          # The Mac release is one file for Apple silicon and Intel, so it builds for both.
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: step-security/rust-cache@v2.9.2
         with:
@@ -72,9 +74,24 @@ jobs:
       - name: Build the release file for this machine
         run: cargo xtask release --no-check
 
+      # The universal programs, which are what the disk image holds, not a native build beside them.
       - name: Prove it before anyone can download it
         if: runner.os == 'macOS'
+        env:
+          BIOS_SMOKE_BIN: target/universal-apple-darwin/release
         run: cargo xtask smoke
+
+      # The runner is Apple silicon, so the smoke above ran the arm64 half. Rosetta runs the Intel
+      # half, which is what an Intel Mac will run.
+      - name: And the Intel half, under Rosetta
+        if: runner.os == 'macOS'
+        run: |
+          set -eu
+          softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          lipo -info target/universal-apple-darwin/release/bios-cli
+          said=$(arch -x86_64 target/universal-apple-darwin/release/bios-cli run "$RUNNER_TEMP" sequence_stats '{"sequence":"ATGGTGAGCAAGGGCGAGGAGCTG"}')
+          echo "$said"
+          case $said in *64.7*) ;; *) echo "The Intel build did not answer 64.7." >&2; exit 1 ;; esac
 
       - name: Prove it before anyone can download it
         if: runner.os == 'Windows'

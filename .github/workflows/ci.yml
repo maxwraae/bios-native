@@ -77,6 +77,15 @@ jobs:
       - name: Build the two programs exactly as they are published
         run: cargo build --release --locked --package bios --package bios-cli
 
+      # The one part of updating that no Mac can try: the programs just built are zipped as a
+      # release is, served from 127.0.0.1, and installed over an older copy while one of its
+      # programs runs, which Windows lets be renamed but not written over.
+      - name: Bios updates itself while it runs
+        if: runner.os == 'Windows'
+        env:
+          BIOS_UPDATE_TEST_PROGRAMS: ${{ github.workspace }}\target\release
+        run: cargo test --locked --package bios-update --features local-mirror --test windows_release -- --ignored
+
       - name: Prove them
         if: runner.os == 'macOS'
         run: cargo xtask smoke

@@ -53,6 +53,7 @@ pub const ROWS: &[(&str, &str, &str, bool)] = &[
     (menus::DOCS, "Read the documentation", "App", false),
     (menus::CONNECT_AGENT, "Connect an agent", "App", false),
     (menus::REPORT_PROBLEM, "Report a problem", "App", false),
+    (menus::SIGN_UP, "Sign up for news", "App", false),
     (menus::CHECK_UPDATES, "Check for updates", "App", false),
 ];
 

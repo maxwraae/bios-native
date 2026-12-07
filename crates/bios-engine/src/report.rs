@@ -17,7 +17,7 @@ use ureq::tls::{RootCerts, TlsConfig, TlsProvider};
 pub const SITE: &str = "https://usebios.bio/api/report";
 
 /// The site answers in a line or two. More is not read.
-const MAX_ANSWER: u64 = 64 * 1024;
+pub(crate) const MAX_ANSWER: u64 = 64 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 /// One report, exactly as it is sent. Nothing else about the person or their work leaves the
@@ -71,18 +71,22 @@ pub struct Usebios {
 impl Usebios {
     /// Reports posted to `url`: [`SITE`], or a stand-in in a test.
     pub fn new(url: &str) -> Usebios {
-        // The operating system's TLS and its own root certificates, as sharing uses.
-        let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
-        let agent = ureq::Agent::config_builder()
-            .timeout_global(Some(TIMEOUT))
-            // A status is an answer to be read, not an error to be thrown.
-            .http_status_as_error(false)
-            .max_redirects(0)
-            .tls_config(tls)
-            .build()
-            .into();
-        Usebios { agent, url: url.to_string() }
+        Usebios { agent: agent(), url: url.to_string() }
     }
+}
+
+/// How Bios talks to usebios.bio: the operating system's TLS and its own root certificates, as
+/// sharing uses, a status read as an answer, and no redirects. The sign-up for news uses it too.
+pub(crate) fn agent() -> ureq::Agent {
+    let tls = TlsConfig::builder().provider(TlsProvider::NativeTls).root_certs(RootCerts::PlatformVerifier).build();
+    ureq::Agent::config_builder()
+        .timeout_global(Some(TIMEOUT))
+        // A status is an answer to be read, not an error to be thrown.
+        .http_status_as_error(false)
+        .max_redirects(0)
+        .tls_config(tls)
+        .build()
+        .into()
 }
 
 impl Reporter for Usebios {
@@ -106,11 +110,15 @@ impl Reporter for Usebios {
 
 /// A report that got no answer.
 fn not_sent(e: ureq::Error) -> String {
-    let why = match e {
+    format!("the report did not get through to usebios.bio: {}", unanswered(e))
+}
+
+/// Why usebios.bio gave no answer, in words a person can act on.
+pub(crate) fn unanswered(e: ureq::Error) -> String {
+    match e {
         ureq::Error::Timeout(_) => "it took too long to answer".to_string(),
         ureq::Error::HostNotFound => "it could not be found; is this computer online?".to_string(),
         ureq::Error::ConnectionFailed | ureq::Error::Io(_) => "the connection failed; is this computer online?".to_string(),
         other => other.to_string(),
-    };
-    format!("the report did not get through to usebios.bio: {why}")
+    }
 }
