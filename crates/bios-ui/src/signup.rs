@@ -6,16 +6,17 @@
 //! what came of it. Everything in it starts at one edge and is one width, with one rhythm of gaps
 //! (`theme::TOKENS.first_run`). Not Now is always there and as easy as signing up.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
+use bios_core::genbank;
 use bios_engine::join;
 use egui::text::{CCursor, LayoutJob, TextFormat};
 use egui::{Align2, CursorIcon, Galley, Id, Key, Rect, Sense, Stroke, StrokeKind, TextEdit, pos2, vec2};
 
 use crate::feature_card::input_frame;
 use crate::intro::r;
-use crate::mark;
 use crate::theme::{self, Weight};
+use crate::{map, mark};
 
 pub const WELCOME: &str = "Welcome to Bios";
 pub const ABOUT: &str = "An open gene editor that works with your AI agent.";
@@ -112,10 +113,17 @@ pub enum SignedUp {
     Continue,
 }
 
-/// Draws the screen over `full`, the whole window, with `privacy` as where its Privacy link goes.
-/// `head` is handed the window's head band in the screen's own layer, for the window to keep it
-/// its drag handle. Gives back what was pressed.
-pub fn show(ui: &mut egui::Ui, full: Rect, sheet: &mut SignUpSheet, privacy: &str, head: &mut dyn FnMut(&mut egui::Ui, Rect)) -> Option<SignedUp> {
+/// Draws the screen over `full`, the whole window, with `privacy` as where its Privacy link goes
+/// and the welcome panel's ring turned to `turn`, a fraction of the molecule. `head` is handed the
+/// window's head band in the screen's own layer, for the window to keep it its drag handle. Gives
+/// back what was pressed.
+pub fn show(
+    ui: &mut egui::Ui,
+    full: Rect,
+    sheet: &mut SignUpSheet,
+    (privacy, turn): (&str, f64),
+    head: &mut dyn FnMut(&mut egui::Ui, Rect),
+) -> Option<SignedUp> {
     let t = theme::TOKENS.first_run;
     let mut chosen = None;
     egui::Area::new(Id::unique("first-run")).order(egui::Order::Foreground).fixed_pos(full.min).fade_in(false).show(ui.ctx(), |ui| {
@@ -128,7 +136,7 @@ pub fn show(ui: &mut egui::Ui, full: Rect, sheet: &mut SignUpSheet, privacy: &st
         let form_area = if split { Rect::from_min_max(full.min, pos2(full.center().x, full.bottom())) } else { full };
         if split {
             let panel = Rect::from_min_max(pos2(full.center().x, full.top()), full.max).shrink(t.panel_inset);
-            welcome_panel(ui, &painter, panel);
+            welcome_panel(ui, &painter, panel, turn);
         }
         let column = Rect::from_center_size(form_area.center(), vec2(t.column.min(form_area.width() - 2.0 * t.group_gap), form_area.height()));
         chosen = match sheet.stage.clone() {
@@ -159,20 +167,35 @@ pub fn show(ui: &mut egui::Ui, full: Rect, sheet: &mut SignUpSheet, privacy: &st
 }
 
 /// The panel: the mark, the welcome and one line, together in its middle.
-fn welcome_panel(ui: &egui::Ui, painter: &egui::Painter, panel: Rect) {
+fn welcome_panel(ui: &egui::Ui, painter: &egui::Painter, panel: Rect, turn: f64) {
     let t = theme::TOKENS.first_run;
     painter.rect_filled(panel, r(theme::TOKENS.radius.card), theme::TOKENS.color.welcome);
     let width = (panel.width() - 2.0 * t.group_gap).max(0.0);
     let title = text(ui, WELCOME, theme::serif(theme::TOKENS.text.display_lg), theme::TOKENS.color.ink, width);
     let about = text(ui, ABOUT, theme::sans(theme::TOKENS.text.lede), theme::TOKENS.color.muted, width);
-    let height = t.mark + t.group_gap + title.size().y + theme::TOKENS.space.md + about.size().y;
+    let words = title.size().y + theme::TOKENS.space.md + about.size().y;
+    // The map is the panel's middle: as large as the panel allows beside the words under it.
+    let side = width.min(panel.height() - 2.0 * t.group_gap - t.group_gap - words).min(t.map).max(0.0);
+    let height = side + t.group_gap + words;
     let mut y = panel.center().y - height / 2.0;
-    mark::paint(painter, pos2(panel.center().x, y + t.mark / 2.0), t.mark);
-    y += t.mark + t.group_gap;
+    match puc19() {
+        Some(ring) => {
+            ring.draw(&painter.with_clip_rect(panel), Rect::from_center_size(pos2(panel.center().x, y + side / 2.0), vec2(side, side)), turn)
+        }
+        None => mark::paint(painter, pos2(panel.center().x, y + side / 2.0), t.mark),
+    }
+    y += side + t.group_gap;
     let (title_h, about_w) = (title.size().y, about.size().x);
     painter.galley(pos2(panel.center().x - title.size().x / 2.0, y), title, theme::TOKENS.color.ink);
     y += title_h + theme::TOKENS.space.md;
     painter.galley(pos2(panel.center().x - about_w / 2.0, y), about, theme::TOKENS.color.muted);
+}
+
+/// pUC19 (GenBank L09137), drawn by the editor's own map: what Bios is for, on the welcome
+/// panel. Read once, from the copy built into Bios; `None` only if that copy could not be read.
+fn puc19() -> Option<&'static map::Turning> {
+    static RING: OnceLock<Option<map::Turning>> = OnceLock::new();
+    RING.get_or_init(|| genbank::read(include_str!("../../bios-core/tests/fixtures/pUC19.gb")).ok().map(|c| map::Turning::of(&c))).as_ref()
 }
 
 /// The form: the heading, Google, an "or", the two fields, Sign Up and Not Now.
@@ -393,4 +416,14 @@ fn button(ui: &egui::Ui, painter: &egui::Painter, at: Rect, words: &str, look: L
     }
     painter.text(at.center(), Align2::CENTER_CENTER, words, theme::sans_weight(theme::TOKENS.text.body, Weight::Book), ink);
     enabled && response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_welcome_panels_puc19_is_built_in_and_circular() {
+        assert!(super::puc19().is_some(), "the copy built into Bios reads");
+        let c = bios_core::genbank::read(include_str!("../../bios-core/tests/fixtures/pUC19.gb")).unwrap();
+        assert!(c.circular && c.len() == 2686 && !c.features.is_empty(), "a ring, with something on it to turn");
+    }
 }

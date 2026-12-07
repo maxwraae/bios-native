@@ -77,6 +77,99 @@ jobs:
       - name: Build the two programs exactly as they are published
         run: cargo build --release --locked --package bios --package bios-cli
 
+      # A Windows program's icon is a resource inside its .exe, which apps/bios/build.rs puts
+      # there. The Start Menu entry, a pinned taskbar button and Explorer read it from nowhere
+      # else, and nothing else here would notice it missing: Bios was published without one up to
+      # 0.1.17. Windows itself is asked how many icons each program holds; xtask.exe, which the
+      # checks above built without one, shows the question can come back empty. The icons are
+      # kept as pictures.
+      - name: The programs carry Bios's icon
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Namespace Bios -Name Icons -MemberDefinition @'
+          [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+          public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint count);
+          [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+          public static extern int SHDefExtractIcon(string file, int index, uint flags, out IntPtr large, out IntPtr small, uint sizes);
+          '@
+          $control = (Resolve-Path 'target\debug\xtask.exe').Path
+          if ([Bios.Icons]::ExtractIconEx($control, -1, $null, $null, 0) -ne 0) {
+            throw 'xtask.exe has no icon, yet Windows counts one in it, so this check could not tell'
+          }
+          New-Item -ItemType Directory -Force -Path 'target\icon' | Out-Null
+          foreach ($name in 'bios', 'bios-cli') {
+            $exe = (Resolve-Path "target\release\$name.exe").Path
+            $count = [Bios.Icons]::ExtractIconEx($exe, -1, $null, $null, 0)
+            if ($count -lt 1) { throw "$name.exe has no icon inside it" }
+            $about = (Get-Item $exe).VersionInfo
+            Write-Host "$name.exe holds $count icon, and calls itself '$($about.FileDescription)' $($about.ProductVersion)"
+            foreach ($px in 256, 32, 16) {
+              $large = [IntPtr]::Zero
+              $small = [IntPtr]::Zero
+              $read = [Bios.Icons]::SHDefExtractIcon($exe, 0, 0, [ref]$large, [ref]$small, [uint32]((16 -shl 16) -bor $px))
+              if ($read -ne 0 -or $large -eq [IntPtr]::Zero) { throw "Windows could not read the $px-pixel icon from $name.exe" }
+              [System.Drawing.Icon]::FromHandle($large).ToBitmap().Save("$PWD\target\icon\$name-$px.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            }
+          }
+
+      # The icon the window gives itself as it opens (`with_app_icon` in apps/bios/src/lib.rs), which
+      # its title bar and Alt-Tab show. Asked of the open window itself: WM_GETICON answers only
+      # what the program set while running, never the icon inside its .exe. A runner that cannot
+      # open the window (see "Prove them") skips this and says so.
+      - name: The window carries Bios's icon
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WGPU_BACKEND: dx12
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          Add-Type -Namespace Bios -Name Window -MemberDefinition @'
+          [DllImport("user32.dll")]
+          public static extern IntPtr SendMessageTimeout(IntPtr window, uint message, IntPtr wParam, IntPtr lParam, uint flags, uint timeout, out IntPtr result);
+          '@
+          # WM_GETICON, with a timeout so a window that stops answering cannot hold the job.
+          function Get-WindowIcon($window, $kind) {
+            $icon = [IntPtr]::Zero
+            [void][Bios.Window]::SendMessageTimeout($window, 0x7F, [IntPtr]$kind, [IntPtr]::Zero, 2, 5000, [ref]$icon)
+            return $icon
+          }
+          $env:BIOS_CONFIG_DIR = Join-Path $env:RUNNER_TEMP 'bios-icon-settings'
+          New-Item -ItemType Directory -Force -Path $env:BIOS_CONFIG_DIR, 'target\icon' | Out-Null
+          $bios = Start-Process -FilePath (Resolve-Path 'target\release\bios.exe').Path -PassThru
+          try {
+            $deadline = (Get-Date).AddSeconds(90)
+            while ($bios.MainWindowHandle -eq [IntPtr]::Zero -and -not $bios.HasExited -and (Get-Date) -lt $deadline) {
+              Start-Sleep -Milliseconds 500
+              $bios.Refresh()
+            }
+            if ($bios.MainWindowHandle -eq [IntPtr]::Zero) {
+              Write-Host '::warning::The window did not open on this runner, so its own icon was not asked for.'
+            } else {
+              # eframe hands the window its large icon a few frames after it opens.
+              Start-Sleep -Seconds 3
+              $small = Get-WindowIcon $bios.MainWindowHandle 0
+              $large = Get-WindowIcon $bios.MainWindowHandle 1
+              Write-Host "The window's own icons: small $small, large $large"
+              if ($small -eq [IntPtr]::Zero -and $large -eq [IntPtr]::Zero) {
+                throw 'The window opened without an icon of its own.'
+              }
+              $shown = if ($large -ne [IntPtr]::Zero) { $large } else { $small }
+              [System.Drawing.Icon]::FromHandle($shown).ToBitmap().Save("$PWD\target\icon\window.png", [System.Drawing.Imaging.ImageFormat]::Png)
+            }
+          } finally {
+            if (-not $bios.HasExited) { Stop-Process -Id $bios.Id -Force }
+          }
+
+      - name: Keep the pictures of the icons
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: icon-${{ matrix.name }}
+          path: target/icon/*.png
+          if-no-files-found: warn
+
       # The one part of updating that no Mac can try: the programs just built are zipped as a
       # release is, served from 127.0.0.1, and installed over an older copy while one of its
       # programs runs, which Windows lets be renamed but not written over.

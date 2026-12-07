@@ -461,8 +461,10 @@ pub struct FirstRun {
     pub group_gap: f32,
     /// The welcome panel's distance from the window's edges.
     pub panel_inset: f32,
-    /// The mark on the welcome panel.
+    /// The mark, on the welcome panel when there is no map to show.
     pub mark: f32,
+    /// The largest the welcome panel's map is drawn: pUC19, turning slowly.
+    pub map: f32,
     /// Narrower than this, the window keeps the form and leaves the welcome panel out.
     pub split_min: f32,
 }
@@ -708,6 +710,7 @@ pub const TOKENS: Tokens = Tokens {
         group_gap: 28.0,
         panel_inset: 12.0,
         mark: 112.0,
+        map: 640.0,
         split_min: 1100.0,
     },
 };

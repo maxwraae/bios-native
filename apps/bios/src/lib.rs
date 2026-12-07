@@ -2145,10 +2145,13 @@ impl eframe::App for App {
         // `BIOS_FRAME_LOG=1`: every frame that kept the window busy longer than one refresh is
         // named, with what it was showing, to find what makes the window slow.
         if *FRAME_LOG && started.elapsed() > SLOW_FRAME {
-            let shown = self
-                .opened
-                .as_ref()
-                .map_or_else(|| if self.session.is_some() { "project" } else { "projects page" }.to_string(), |o| o.construct.name.clone());
+            let shown = if self.signups.is_open() {
+                "first screen".to_string()
+            } else {
+                self.opened
+                    .as_ref()
+                    .map_or_else(|| if self.session.is_some() { "project" } else { "projects page" }.to_string(), |o| o.construct.name.clone())
+            };
             eprintln!("slow frame: {:.1} ms ({shown})", started.elapsed().as_secs_f64() * 1000.0);
         }
     }

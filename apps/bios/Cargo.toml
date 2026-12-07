@@ -30,6 +30,10 @@ png = "0.17"
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[build-dependencies]
+# build.rs: Bios's icon inside bios.exe. Only a build for Windows uses it.
+winresource = { workspace = true }
+
 [dev-dependencies]
 # `examples/snapshot.rs` draws the window offscreen, with the same renderer the window uses.
 egui_kittest = { workspace = true, features = ["wgpu"] }

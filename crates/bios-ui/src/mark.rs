@@ -284,8 +284,9 @@ const MARK_INK: [f32; 4] = [12.0, 7.25, 89.75, 91.75];
 const ICON_FIELD: usize = 320;
 
 /// The sizes the icon is kept at, in `assets/icon/icon_<px>.png`: every size a macOS `.iconset`
-/// asks for, from the 16-point icon to the 512-point one at twice the density.
-pub const ICON_SIZES: [usize; 7] = [16, 32, 64, 128, 256, 512, 1024];
+/// asks for, from the 16-point icon to the 512-point one at twice the density, and the 24 and 48
+/// a Windows `.ico` adds (`apps/bios/build.rs`).
+pub const ICON_SIZES: [usize; 9] = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
 
 /// The icon the window hands the system, for the Dock, the taskbar and its title bar.
 pub const ICON_PNG: &[u8] = include_bytes!("../assets/icon/icon_512.png");
@@ -379,7 +380,7 @@ mod tests {
         }
         // The small sizes are drawn again and compared; the large ones would be slow unoptimised.
         // Two steps of rounding either way are allowed for another machine's floating point.
-        for px in [16, 32, 64] {
+        for px in [16, 24, 32, 48, 64] {
             let (width, bytes) = read_png(&icon_file(px));
             assert_eq!(width, px);
             let drawn: Vec<u8> = icon(px).pixels.iter().flat_map(|p| p.to_srgba_unmultiplied()).collect();
