@@ -94,6 +94,18 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: Run::Call(export_plasmid),
     },
     CommandSpec {
+        name: "show_folder",
+        description: "Open a folder of the project in the computer's own file manager (Finder, File Explorer), so the files in it can be opened, copied or sent to somebody. A project is an ordinary folder of ordinary files, and this is the door to it: an order's folder holds the sheets a freeze wrote and the plasmids it made. Nothing is read or changed; a window opens on the person's screen.",
+        params: &[Param {
+            name: "folder",
+            kind: Kind::String,
+            required: false,
+            description: "The folder's path inside the project, such as \"gg_job/orders/7 Dec order 1\". The project itself by default.",
+        }],
+        effect: Effect::Read,
+        run: Run::Call(show_folder),
+    },
+    CommandSpec {
         name: "create_folder",
         description: "Make a folder in the project.",
         params: &[Param {
@@ -290,6 +302,38 @@ fn export_plasmid(session: &Session, args: &Args) -> Result<Value, Failure> {
     };
     write_outside(Path::new(&path), &text, args.opt_bool("overwrite")? == Some(true))?;
     Ok(json!({ "exported": refs::label(&loaded.path), "to": path.display().to_string(), "bytes": text.len() }))
+}
+
+/// THE PROJECT IS A FOLDER, and this is the door to it.
+///
+/// Everything Bios writes is an ordinary file in an ordinary folder — that is the whole promise
+/// of the thing — and there was no way from inside Bios to the folder itself. An order's sheets
+/// are written as csv so that a person with no Bios can open them, which is worth nothing while
+/// nobody can find them.
+fn show_folder(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let given = args.opt_str("folder")?.unwrap_or_default();
+    let named = given.trim().trim_matches('/');
+    let path = if named.is_empty() { session.project().root().to_path_buf() } else { session.project().root().join(named) };
+    if !path.is_dir() {
+        return fail(format!("there is no folder \"{named}\" in this project"));
+    }
+    // One folder, opened the way each system opens one. Nothing is passed through a shell, so a
+    // folder named with a quote or a space is the one argument it looks like.
+    let (program, before): (&str, &[&str]) = if cfg!(target_os = "macos") {
+        ("/usr/bin/open", &[])
+    } else if cfg!(windows) {
+        ("explorer", &[])
+    } else {
+        ("xdg-open", &[])
+    };
+    let opened =
+        std::process::Command::new(program).args(before).arg(&path).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).status();
+    // Explorer answers 1 for a window it opened perfectly well, so only being unable to start
+    // the program at all is a failure worth reporting.
+    match opened {
+        Ok(_) => Ok(json!({ "shown": path.display().to_string() })),
+        Err(e) => fail(format!("this computer's file manager could not be started ({e})")),
+    }
 }
 
 fn create_folder(session: &Session, args: &Args) -> Result<Value, Failure> {

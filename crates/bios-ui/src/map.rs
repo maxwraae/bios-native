@@ -852,6 +852,9 @@ pub fn scene_with(c: &Construct, show_splice_scan: bool) -> MapScene {
     // Parts are not features: the web map draws `sequenceData.features` only, and parts get their
     // own lane in the rows.
     shown.retain(|f| c.features.get(f.source).is_none_or(|g| !bios_core::parts::is_part(g)));
+    for f in &mut shown {
+        f.color = c.features.get(f.source).and_then(theme::map_color_of);
+    }
     MapScene::new(&shown, bp(c.len()), c.circular)
 }
 
@@ -1162,8 +1165,7 @@ impl Paint<'_> {
     }
 
     fn base_colors(&self, i: usize) -> (Color32, Color32) {
-        self.feature(i)
-            .map_or((theme::TOKENS.color.hairline_strong, theme::TOKENS.color.ink), |f| (theme::role_color(f.role), theme::role_label_color(f.role)))
+        self.feature(i).map_or((theme::TOKENS.color.hairline_strong, theme::TOKENS.color.ink), theme::map_feature_colors)
     }
 
     fn fade(&self, i: usize, color: Color32) -> Color32 {

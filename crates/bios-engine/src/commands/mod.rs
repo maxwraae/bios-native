@@ -37,7 +37,7 @@ mod window;
 use bios_core::{Construct, Feature, Strand, genbank_write};
 use serde_json::{Value, json};
 
-use crate::{CommandSpec, Kind, Param, refs};
+use crate::{CommandSpec, Failure, Kind, Param, refs};
 
 pub static ALL: &[&[CommandSpec]] = &[
     window::COMMANDS,
@@ -105,6 +105,23 @@ pub(crate) const FEATURE: Param = Param {
 };
 
 /// One feature as a person reads it: 1-based, inclusive.
+/// `0xRRGGBB` as a person writes it, `#rrggbb`.
+pub(crate) fn colour_text(rgb: u32) -> String {
+    format!("#{rgb:06x}")
+}
+
+/// A colour as given to a command: `#rrggbb` or `#rgb`, written back as `#rrggbb`, or empty to
+/// clear it. Anything else is refused, so a typo never lands as a colour nothing can draw.
+pub(crate) fn chosen_colour_arg(given: &str) -> Result<String, Failure> {
+    let given = given.trim();
+    if given.is_empty() {
+        return Ok(String::new());
+    }
+    bios_core::model::hex_colour(given)
+        .map(colour_text)
+        .ok_or_else(|| Failure(format!("\"{given}\" is not a colour; give it as #rrggbb, such as \"#2f6fe4\"")))
+}
+
 pub(crate) fn feature_summary(construct: &Construct, index: usize, f: &Feature) -> Value {
     let mut out = json!({
         "index": index + 1,
@@ -133,6 +150,21 @@ pub(crate) fn feature_summary(construct: &Construct, index: usize, f: &Feature) 
         let shown: Vec<Value> =
             acts.iter().map(|a| json!({ "verb": a.verb, "targets": a.targets.iter().map(|t| name_of(t)).collect::<Vec<_>>() })).collect();
         map.insert("acts_on".into(), json!(shown));
+    }
+    // WHAT BIOS WAS TOLD THIS FEATURE IS, read back as its own fields.
+    //
+    // The private notes are kept out of `qualifiers` below, where they would read as raw GenBank,
+    // and until now that was the only place they appeared: an agent could set a category or a
+    // description with `update_feature` and then had no way to read either one back. A join the
+    // plan annotates says what kind of end it is, which enzyme left it and which two pieces it
+    // holds together, and all of it was in a note nothing reported.
+    for (field, key) in [("category", "category"), ("description", "description"), ("why", "use")] {
+        if let (Some(said), Some(map)) = (refs::bios_note(f, key), out.as_object_mut()) {
+            map.insert(field.into(), json!(said));
+        }
+    }
+    if let (Some(rgb), Some(map)) = (f.chosen_colour(), out.as_object_mut()) {
+        map.insert("color".into(), json!(colour_text(rgb)));
     }
     let qualifiers: Vec<String> = f
         .notes

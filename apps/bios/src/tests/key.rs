@@ -107,7 +107,7 @@ fn a_feature_copied_whole_is_pasted_with_its_bases() {
     let sites: Vec<(usize, usize)> = features.iter().filter(|f| f.name == "MCS").map(|f| (f.start, f.end)).collect();
     assert_eq!(sites, [(620, 640), (300, 320)], "the original moved 21 bases on, and the copy sits where it was pasted");
     assert!(app.save());
-    assert_eq!(app.opened.as_ref().unwrap().history.last().map(|e| e.summary.as_str()), Some("Pasted 21 bases with 1 annotation after base 300"));
+    assert_eq!(app.opened.as_ref().unwrap().history.last().map(|e| e.summary.as_str()), Some("Pasted 21 bases with 1 feature after base 300"));
 }
 
 #[test]

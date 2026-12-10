@@ -27,7 +27,7 @@ pub enum Panel {
     Layers,
     /// The scissors: which cut sites are drawn.
     Enzymes,
-    /// "Features & annotations": the Contents side panel.
+    /// "Features": the Contents side panel.
     Contents,
 }
 
@@ -86,7 +86,7 @@ fn groups(tools: &Tools) -> Groups<'static> {
             enabled: true,
             tip: "Restriction enzymes",
         },
-        Segment { face: Face::Icon(lucide::TAGS, ICON), active: tools.side == Some(Side::Contents), enabled: true, tip: "Features & annotations" },
+        Segment { face: Face::Icon(lucide::TAGS, ICON), active: tools.side == Some(Side::Contents), enabled: true, tip: "Features" },
     ];
     (history, views, panels)
 }

@@ -3,6 +3,7 @@ name = "bios-cli"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 # The window's build script, which puts Bios's icon inside bios-cli.exe too. A build that is not
 # for Windows does nothing there.

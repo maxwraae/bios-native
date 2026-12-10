@@ -32,7 +32,7 @@ pub fn thumb(c: &Construct) -> Thumb {
     let scene = map::scene_of(c);
     let spans: Vec<(i64, i64)> = scene.features.iter().map(|f| (f.start, f.end)).collect();
     let colors =
-        scene.features.iter().map(|f| theme::mix(theme::role_color(f.role), theme::TOKENS.color.cell_sunken, theme::TOKENS.tint.ring)).collect();
+        scene.features.iter().map(|f| theme::mix(theme::map_feature_colors(f).0, theme::TOKENS.color.cell_sunken, theme::TOKENS.tint.ring)).collect();
     Thumb { map: projects::card_map(scene.length, scene.circular, &spans), colors }
 }
 

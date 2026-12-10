@@ -58,9 +58,23 @@ pub enum Request {
     /// Max pressed and did not see (2026-12-01). Selecting it is the honest answer to "what am I
     /// replacing": it is highlighted, it can be copied, and find works from there.
     OpenAt(bios_project::ConstructId, usize, usize),
+    /// Stand the editor on the plasmid a child would come out as.
+    ///
+    /// By name: the window looks for one already written down before falling back to the plan's
+    /// own answer, so pressing the last act of a job that has been run opens the real thing.
+    ShowMade(String),
+    /// Draw these bases in the editor's own rows: something bought, which is on nobody's shelf.
+    ///
+    /// By name, because the window holds both the project and the listing and so is the one that
+    /// can find them. A SECOND WAY OF DRAWING DNA IS A SECOND WAY OF BEING WRONG ABOUT IT, so a
+    /// fragment goes through the same map, the same rows and the same annotation drawing as
+    /// every other sequence in Bios.
+    ShowBases(String),
     /// Ask which plasmid to put into the build whose page is open. The window owns the palette,
     /// and the palette is the project's plasmids — which the Build place's own column is not.
     AskWhatGoesIn,
+    /// Open this folder of the project in the computer's file manager.
+    ShowFolder(String),
 }
 
 /// One way a parent could be cut open: the pair, the arc, and what it would cost.
@@ -245,6 +259,14 @@ pub struct Build {
     /// A plasmid was asked for by name, so the editor stands on that side until it is shut. The
     /// stage is the place; an editor is somewhere you went from it.
     pub editor_on: bool,
+    /// THE CHOSEN CHILD'S RECIPE, worked out once per child. The panel draws every frame, so
+    /// deriving this in the draw would be worse than the stage ever was. Keyed by the child it
+    /// is of, and dropped when the project changes under it, exactly as `made` is.
+    recipe: Option<(String, Vec<Step>)>,
+    /// WHICH ACT IS BEING LOOKED AT, by its place in that recipe. Not read off `stage`: after a
+    /// step is pressed the right-hand side is usually the real editor and there is no stage being
+    /// drawn at all, so a selection derived from the stage would have nowhere to live.
+    pub(crate) step: Option<usize>,
 }
 
 /// One child drawn as what it is made of.
@@ -348,6 +370,375 @@ pub struct Opened {
     pub steps: usize,
 }
 
+/// ONE ACT OF A RECIPE: a thing a person does at the bench, and what to look at while they check
+/// it.
+///
+/// Build draws a plan a machine wrote, so that somebody can see it is right before paying for it.
+/// A plan read as a whole is a wall; read as "open this, then make that, then close it" it is a
+/// recipe, and every line of a recipe can be wrong on its own and be seen to be wrong on its own.
+///
+/// The acts are DERIVED from the pieces, never declared by the method. A method's own `steps` are
+/// TUBES — gibson, q5 and golden-gate each declare one, restriction declares two — and a tube is
+/// not an act: a method that says nothing still has a parent to open and inserts to get hold of.
+/// Deriving also means a method nobody has written yet gets a recipe for free, which is the whole
+/// reason a method is a file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Step {
+    /// What this act is, in the imperative: what the person does.
+    pub title: String,
+    /// What the plan says about it, a fact to a line.
+    ///
+    /// EVERY LINE IS READ OFF THE PLAN. A line this panel composed would be the one mistake it
+    /// could not catch, which is the whole reason the page exists; so where the plan is silent
+    /// the line is left out rather than filled in with something plausible.
+    pub says: Vec<String>,
+    /// What the method itself flagged about this act — a fragment too short for a supplier, a
+    /// piece it is unsure of. Said in red, beside the act it is about and not only in the order.
+    pub warn: Vec<String>,
+    /// The molecule to press to see this act.
+    pub pill: Pill,
+    pub shows: Shows,
+}
+
+/// The molecule an act is done to, drawn as a card you press to see it.
+///
+/// IT NAMES WHAT YOU WILL SEE, and not what the act is about in the abstract. Pressing the card
+/// on "amplify the insert off GFP_cds_dom" opens GFP_cds_dom, so that is the name on it. A card
+/// that said `GFP_cds` and opened a different molecule would be a label for something else.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pill {
+    pub name: String,
+    /// How big it is, under the name: "2,686 bp".
+    pub says: String,
+    pub look: Look,
+}
+
+/// A true small drawing of the DNA an act is about, on the card's face.
+///
+/// DRAWN FROM THE PLAN, SO IT CANNOT FLATTER IT. Every number here is one the plan gave: where
+/// the opening falls on the ring, how much of a piece is arm, what share of the product each
+/// piece is. An opening in the wrong place, or an insert that is nine tenths of the plasmid,
+/// looks wrong at this size before a word of it has been read.
+///
+/// ONE HUE PER PIECE, wherever it is drawn — here, on the lane, and in the order — so that "the
+/// blue one goes into the green one" reads without a key. A hue is an index into the fragment
+/// palette; the palette belongs to the drawing crate and this layer only counts.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Look {
+    /// A plasmid, as a closed ring, with the stretch this build opens marked where it falls.
+    Ring { hue: usize, bp: i64, opens: Option<(i64, i64)> },
+    /// A piece with two ends, as a bar, with the arms it carries shaded at each end.
+    Strand { hue: usize, bp: i64, arms: (i64, i64) },
+    /// What is being made, as a ring split between its pieces by how much of it each one is.
+    Made { bp: i64, parts: Vec<(usize, i64)> },
+}
+
+/// A length as a person reads it: 2,686 and not 2686.
+fn thousands(n: i64) -> String {
+    let digits = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    if n < 0 { format!("-{out}") } else { out }
+}
+
+/// What the right-hand side stands on while a step is being checked.
+///
+/// ONE MOLECULE GOES TO THE REAL EDITOR. A question about one plasmid is answered by the map and
+/// the rows the person already knows, where selection, Find and copy work as they always do; a
+/// surface of Build's own for that would be a second, worse editor. Several molecules at one
+/// scale is the one picture the editor cannot draw, and the only thing left with a stage.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Shows {
+    /// This plasmid, in the real editor: the stretch selected, these oligos held against its
+    /// bases, these enzymes' sites marked.
+    OnPlasmid {
+        name: String,
+        at: Option<(i64, i64)>,
+        hold: Vec<(String, String)>,
+        enzymes: Vec<String>,
+        joins: bool,
+        /// Whether this is the child's OWN parent, rather than a molecule an insert is made
+        /// from. What the build does is drawn on the parent and nowhere else: washing a template
+        /// that is only being looked at would say something untrue about it.
+        on_parent: bool,
+    },
+    /// Bases with no file behind them — something bought, which is on nobody's shelf yet. Drawn
+    /// by the editor's own rows over a construct that was never written down, because a second
+    /// way of drawing DNA is a second way of being wrong about it.
+    Bases { name: String },
+    /// The plasmid this would come out as, drawn as itself.
+    ///
+    /// THE JUNCTION IS NOT ON ANY PARENT. A method that carries its change in on the primers —
+    /// Q5 with a tag, Golden Gate with its fusion sites — makes bases that exist on no parent,
+    /// so the act that closes the ring has nowhere else it could be looked at. Standing it on
+    /// the parent instead showed the same picture twice and the new DNA not at all.
+    Made { child: String },
+}
+
+/// The acts that make one child, read off its plan.
+///
+/// The shape of a recipe is the shape of the assembly: one act to open the parent, one for each
+/// thing that goes in, and one to close it. A plan of ONE piece is a ring joined to itself —
+/// nothing goes in, because the change rides on the ends of the only piece there is — so it has
+/// two acts and not three. Nothing here knows the name of a method.
+pub fn derive_recipe(one: &Value) -> Vec<Step> {
+    let pieces = one["assembly"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let Some(parent) = pieces.first() else { return Vec::new() };
+    let inserts = &pieces[1.min(pieces.len())..];
+    let parent_name = parent["off"].as_str().unwrap_or_else(|| one["parent"].as_str().unwrap_or_default());
+    let enzymes = strings(&one["opening"]["enzymes"]);
+    // WHERE THE EDITOR STANDS. A stretch that leaves is the obvious answer and the honest one:
+    // it is what you are replacing, so it is selected and can be copied and searched from.
+    //
+    // A point opening removes nothing, and that is an answer rather than a gap — but landing a
+    // 2,686 bp plasmid at base 1 to show something happening at 701 is the complaint that
+    // started all of this. So it falls back to the first base the parent's own piece keeps,
+    // which is exactly where the new DNA goes in. Read off the pieces, never off the `where`
+    // cell, and never off the oligos: an oligo's footprint is on whatever it primes, and a
+    // method that does not record one reports 1..1, which would land every act at base 1.
+    let removes = one["opening"]["removes"]
+        .as_array()
+        .and_then(|a| a.first())
+        .and_then(|r| Some((r["from"].as_i64()?, r["to"].as_i64()?)))
+        .or_else(|| joined_at(one));
+
+    let mut steps = vec![Step {
+        // A ring of one piece is opened and changed in the same act: there is no second molecule
+        // to get hold of, so saying "then put something in" would invent a step nobody does.
+        title: if inserts.is_empty() { format!("Open and change {parent_name}") } else { format!("Open {parent_name}") },
+        says: opening_says(one, parent, &enzymes),
+        warn: strings(&parent["notes"]),
+        pill: Pill {
+            name: parent_name.to_string(),
+            says: format!("{} bp", thousands(one["opening"]["parent_length"].as_i64().unwrap_or_default())),
+            look: Look::Ring { hue: 0, bp: one["opening"]["parent_length"].as_i64().unwrap_or_default(), opens: removes },
+        },
+        shows: Shows::OnPlasmid { name: parent_name.to_string(), at: removes, hold: primers_of(parent, one), enzymes, joins: false, on_parent: true },
+    }];
+
+    for (i, piece) in inserts.iter().enumerate() {
+        let hue = i + 1;
+        let name = piece["name"].as_str().unwrap_or_default().to_string();
+        // Something you make comes off a molecule and can be stood on; something you buy arrives
+        // as bases and has no molecule to stand on at all. The pill says which, because the pill
+        // is a promise about what pressing it does.
+        let look = Look::Strand {
+            hue,
+            bp: piece["length"].as_i64().or_else(|| piece["lands"].as_i64()).unwrap_or_default(),
+            arms: (piece["left_arm"].as_i64().unwrap_or_default(), piece["right_arm"].as_i64().unwrap_or_default()),
+        };
+        let says = format!("{} bp", thousands(piece["length"].as_i64().or_else(|| piece["lands"].as_i64()).unwrap_or_default()));
+        let (shows, pill) = match piece["off"].as_str() {
+            Some(off) => (
+                Shows::OnPlasmid {
+                    name: off.to_string(),
+                    at: None,
+                    hold: primers_of(piece, one),
+                    enzymes: Vec::new(),
+                    joins: false,
+                    on_parent: false,
+                },
+                Pill { name: off.to_string(), says, look },
+            ),
+            None => (Shows::Bases { name: name.clone() }, Pill { name: name.clone(), says, look }),
+        };
+        // "Get hold of" and not "make": half of these are bought, and buying a fragment is not
+        // making one.
+        steps.push(Step { title: format!("Get {name}"), says: piece_says(piece), warn: strings(&piece["notes"]), pill, shows });
+    }
+
+    steps.push(Step {
+        title: "Close it".to_string(),
+        says: closing_says(one),
+        warn: Vec::new(),
+        pill: Pill {
+            name: one["name"].as_str().unwrap_or_default().to_string(),
+            says: format!("{} bp", thousands(one["length"].as_i64().unwrap_or_default())),
+            // THE CLAIM THE WHOLE PLAN COMES DOWN TO, in one picture: the ring it would make,
+            // shared out between the pieces by how much of it each one actually is. An insert
+            // that has swallowed the backbone is wrong at a glance.
+            look: Look::Made {
+                bp: one["length"].as_i64().unwrap_or_default(),
+                parts: pieces.iter().enumerate().map(|(i, p)| (i, p["lands"].as_i64().unwrap_or_default())).collect(),
+            },
+        },
+        // EVERY JOIN IS ON THE PRODUCT AND SAYS WHAT IT IS, so there is nothing left for a
+        // picture of the pieces before they join to add: the fusion sites, the enzyme that left
+        // them and which two parts each holds together all read off the plasmid itself.
+        shows: Shows::Made { child: one["name"].as_str().unwrap_or_default().to_string() },
+    });
+    steps
+}
+
+/// WHERE THE RING CLOSES, on the parent: the first base the parent's own piece keeps. One side
+/// of a junction is always a base the parent still has, which is what makes it somewhere the
+/// editor can stand. Not the stretch that leaves — on the act that closes, those bases are gone.
+fn joined_at(one: &Value) -> Option<(i64, i64)> {
+    one["from_parent"]["from"].as_i64().map(|at| (at, at))
+}
+
+/// The strings in a plan's list, which is empty where the plan said nothing.
+fn strings(v: &Value) -> Vec<String> {
+    v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(str::to_string)).collect()
+}
+
+/// A phrase the plan wrote, started as a sentence. The plan writes "amplified off pUC19 with
+/// pUC19-F and pUC19-R" to go in the middle of a line; here it begins one.
+fn sentence(said: &str) -> String {
+    let mut c = said.chars();
+    match c.next() {
+        Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
+        None => String::new(),
+    }
+}
+
+/// How the parent is opened: the method's own sentence for it, what that costs, and what the
+/// ends carry away.
+fn opening_says(one: &Value, parent: &Value, enzymes: &[String]) -> Vec<String> {
+    // THE METHOD'S OWN WORDS FIRST. Every method writes what it does to each piece — "amplified
+    // off pUC19 with pUC19-F and pUC19-R", "cut from pUC19" — and that sentence is the one line
+    // on this page that nobody here composed. Which two enzymes, where the opening names a pair,
+    // is the thing a person checks first and an agent most easily gets wrong.
+    let mut how = sentence(parent["what"].as_str().unwrap_or_default());
+    if !enzymes.is_empty() {
+        how = format!("{how} with {}", enzymes.join(" + "));
+    }
+    let mut lines = vec![how];
+    // WHAT IT COSTS THE PARENT. An opening in the wrong place is the commonest way for a plan to
+    // be quietly wrong, and the span it takes out is how you see that it is.
+    match one["opening"]["removes"].as_array().and_then(|a| a.first()) {
+        Some(gone) => {
+            if let (Some(from), Some(to), Some(bp)) = (gone["from"].as_i64(), gone["to"].as_i64(), gone["bp"].as_i64()) {
+                lines.push(format!("Loses {from}..{to} · {bp} bp"));
+            }
+        }
+        // Nothing lost is an answer, not a gap: a point opening is the whole trick of Q5 and of
+        // a Golden Gate backbone, and saying so is what tells them apart from a cut.
+        None => {
+            if let Some(said) = one["opening"]["said"].as_str() {
+                lines.push(format!("Opens at {said}, loses nothing"));
+            }
+        }
+    }
+    lines.extend(arms_line(parent));
+    lines
+}
+
+/// What one thing going in is, how much of it, and what its ends carry.
+fn piece_says(piece: &Value) -> Vec<String> {
+    let mut lines = vec![sentence(piece["what"].as_str().unwrap_or_default())];
+    lines.extend(size_line(piece));
+    lines.extend(arms_line(piece));
+    lines
+}
+
+/// How big it is — and, where those are two different numbers, both of them.
+///
+/// WHAT YOU PAY FOR IS NOT ALWAYS WHAT LANDS. A Golden Gate part is bought 322 bases long and
+/// arrives in the plasmid 308 long, because the sites that placed it are cut back off. Saying
+/// only one of those numbers makes the other one look like an error.
+fn size_line(piece: &Value) -> Option<String> {
+    let lands = piece["lands"].as_i64()?;
+    match piece["length"].as_i64() {
+        Some(whole) if whole != lands => {
+            let got = if piece["bought"].as_bool().unwrap_or(false) { "ordered" } else { "made" };
+            Some(format!("{whole} bp {got} · {lands} bp lands"))
+        }
+        _ => Some(format!("{lands} bp")),
+    }
+}
+
+/// What a piece carries beyond the part of it that lands.
+///
+/// CALLED WHAT THE PLAN CALLS IT. An arm is a primer's 5' tail on one method, a sticky end on
+/// the next, and on a Type IIS part an eleven-base site that is cut back to four — so naming the
+/// mechanism here would be right twice and wrong twice. The number is the checkable fact; what
+/// it is made of is in the editor, one press away.
+fn arms_line(piece: &Value) -> Option<String> {
+    let (left, right) = (piece["left_arm"].as_i64()?, piece["right_arm"].as_i64()?);
+    match (left, right) {
+        (0, 0) => None,
+        (l, r) if l == r => Some(format!("{l} nt arms")),
+        (l, r) => Some(format!("{l} and {r} nt arms")),
+    }
+}
+
+/// The last act: every tube, in the order they are done, and then the bonds they make.
+///
+/// A method may declare several — restriction digests in one and ligates in the next — and all
+/// of them are what closing means. Only one of them joins anything, but a recipe that skipped
+/// the digest would not be a recipe you could follow.
+fn closing_says(one: &Value) -> Vec<String> {
+    let mut lines: Vec<String> = one["reactions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|tube| {
+            let mut said = sentence(tube["step"].as_str().unwrap_or_default());
+            let enzymes = strings(&tube["enzymes"]);
+            if !enzymes.is_empty() {
+                said = format!("{said} with {}", enzymes.join(" + "));
+            }
+            if let Some(at) = tube["one_temperature"]["settled_at"].as_f64() {
+                said = format!("{said} at {at:.0} °C");
+            }
+            said
+        })
+        .collect();
+    lines.extend(seam_lines(one));
+    lines
+}
+
+/// The bonds the last act makes, said in whichever way can be checked.
+///
+/// Four short overhangs read as four words and ARE the whole of a Golden Gate design. New DNA
+/// that exists on no parent — the tag a Q5 primer carries in — is the one thing a reader cannot
+/// go and look at anywhere else, so it is spelled out while it fits. A forty-base homology arm
+/// is a wall of letters nobody reads, and its length and melting temperature are what anybody
+/// actually checks.
+fn seam_lines(one: &Value) -> Vec<String> {
+    let seams: Vec<&Value> = one["seams"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+    if seams.is_empty() {
+        return Vec::new();
+    }
+    let reads: Vec<&str> = seams.iter().filter_map(|s| s["reads"].as_str()).collect();
+    if reads.len() == seams.len() && reads.iter().all(|r| r.len() <= 6) {
+        return vec![reads.join(" · ")];
+    }
+    seams
+        .iter()
+        .enumerate()
+        .map(|(i, seam)| {
+            let head = if seams.len() == 1 { "Join".to_string() } else { format!("Join {}", i + 1) };
+            let reads = seam["reads"].as_str().unwrap_or_default();
+            match (reads.len() <= 24, seam["bp"].as_i64(), seam["tm"].as_f64()) {
+                (true, _, _) if !reads.is_empty() => format!("{head} · {reads}"),
+                (_, Some(bp), Some(tm)) => format!("{head} · {bp} bp · {tm:.1} °C"),
+                (_, Some(bp), None) => format!("{head} · {bp} bp"),
+                _ => head,
+            }
+        })
+        .collect()
+}
+
+/// The oligos that make this piece, with their bases, ready to be held against whatever they
+/// prime. The piece names them and the child spells them out, so neither has to be guessed at.
+fn primers_of(piece: &Value, one: &Value) -> Vec<(String, String)> {
+    let named: Vec<&str> = piece["oligos"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    one["oligos"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|o| o["name"].as_str().is_some_and(|n| named.contains(&n)))
+        .filter_map(|o| Some((o["name"].as_str()?.to_string(), o["sequence"].as_str()?.to_string())))
+        .collect()
+}
+
 /// What Build's own surface is showing.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Stage {
@@ -404,6 +795,8 @@ impl Default for Build {
             way_at: 0,
             ways_of: None,
             editor_on: false,
+            recipe: None,
+            step: None,
             job: None,
             job_page: None,
             plan: None,
@@ -546,6 +939,8 @@ impl Build {
         self.editor_on = false;
         self.stage = Stage::Method;
         self.chosen = None;
+        self.recipe = None;
+        self.step = None;
         self.opening_on = None;
         self.band_on = None;
         self.joins_on = None;
@@ -579,6 +974,7 @@ impl Build {
     /// and a plan worked out from the old one is marked stale rather than read as current.
     pub fn project_changed(&mut self) {
         self.made = None;
+        self.recipe = None;
         self.job_page = None;
         // One child worked out from the table as it was is not what the table says now.
         self.peek = None;
@@ -649,6 +1045,58 @@ impl Build {
         out
     }
 
+    /// Stand the right-hand side on one act of the chosen child's recipe.
+    ///
+    /// ONE MOLECULE GOES TO THE REAL EDITOR, which is the whole point: a question about one
+    /// plasmid is answered by the map and the rows the person already knows, where selection,
+    /// Find and copy work as they always do. Only an act about several molecules at once gets a
+    /// surface of Build's own, because that is the one picture the editor cannot draw.
+    pub(crate) fn show_step(&mut self, session: &Session, ctx: &Ctx, at: usize) -> Vec<Request> {
+        self.step = Some(at);
+        let Some(job) = self.job.clone() else { return Vec::new() };
+        let Some(child) = self.chosen.clone() else { return Vec::new() };
+        self.hold_recipe(&child);
+        let Some(shows) = self.recipe_of(&child).and_then(|steps| steps.get(at)).map(|step| step.shows.clone()) else {
+            return Vec::new();
+        };
+        match shows {
+            Shows::OnPlasmid { name, at: span, hold, enzymes: _, joins: _, on_parent } => {
+                let Some(listed) = self.parent_named(ctx, &job, &name).cloned() else { return Vec::new() };
+                self.editor_on = true;
+                let mut out = vec![Request::Open(crate::label(&listed.path))];
+                // What the build does to its parent is drawn on its parent and nowhere else: an
+                // insert's own template has nothing of this build happening to it, so washing it
+                // would say something untrue about a plasmid that is only being looked at.
+                if on_parent {
+                    out.extend(self.show_on_parent(session, &job, &listed, &child));
+                } else {
+                    self.opening_on = None;
+                    self.band_on = None;
+                    self.joins_on = None;
+                }
+                if !hold.is_empty() {
+                    out.push(Request::Hold(hold));
+                }
+                // 1-based and inclusive on the page, 0-based for the selection.
+                if let Some((from, to)) = span {
+                    let (from, to) = ((from - 1).max(0) as usize, (to - 1).max(0) as usize);
+                    out.push(Request::OpenAt(listed.id.clone(), from, to));
+                }
+                out
+            }
+            // Bases nobody has a file for, in the editor's own rows over a construct that was
+            // never written down.
+            Shows::Bases { name } => {
+                self.editor_on = true;
+                vec![Request::ShowBases(name)]
+            }
+            Shows::Made { child } => {
+                self.editor_on = true;
+                vec![Request::ShowMade(child)]
+            }
+        }
+    }
+
     /// EVERY WAY THIS PARENT COULD BE CUT OPEN, asked once. A pair of enzymes is only worth
     /// anything beside what it costs, so each way carries the features it would take out.
     fn find_ways(&mut self, session: &Session, parent: &str) {
@@ -676,7 +1124,7 @@ impl Build {
                     from,
                     to,
                     costs: match gone.len() {
-                        0 => "takes out nothing annotated".to_string(),
+                        0 => "takes out no features".to_string(),
                         _ => format!("takes out {}", listed_few(&gone)),
                     },
                 })
@@ -727,34 +1175,6 @@ impl Build {
         Some((usize::try_from(from - 1).ok()?, usize::try_from(to - 1).ok()?))
     }
 
-    /// THE FRAGMENTS AND THE PARENT, which is the picture the web app's Build had and the one Max
-    /// asked for back (2026-11-28): "the original build showed the fragments and the parent … so
-    /// you click and on the right side it shows it there, like we had".
-    ///
-    /// Pressing a child opens the parent it is built on, beside the panel, with THAT child's
-    /// pieces standing over the opening they go into. Which parent is the plan's answer and not a
-    /// guess from the name: one insert may go into three backbones, and the children are named
-    /// after both.
-    fn open_child(&mut self, session: &Session, ctx: &Ctx, child: &str) -> Vec<Request> {
-        let (Some(job), Some(plan)) = (self.job.clone(), self.looking()) else {
-            return Vec::new();
-        };
-        let Some(parent) = plan["children"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .find(|c| c["name"].as_str() == Some(child))
-            .and_then(|c| c["parent"].as_str())
-            .map(str::to_string)
-        else {
-            return Vec::new();
-        };
-        let Some(listed) = self.parent_named(ctx, &job, &parent).cloned() else {
-            return Vec::new();
-        };
-        self.show_on_parent(session, &job, &listed, child)
-    }
-
     /// The plasmid a parent cell names. A parent is named, not pathed, and two plasmids in a
     /// project may share a name; the job's own folder wins, as it does when the engine resolves
     /// the same cell.
@@ -771,7 +1191,7 @@ impl Build {
         // the list is what you step along. Asked first, so closing a child costs nothing. Only
         // when its assembly is what the right side shows: pressed while the editor or another
         // stage stands there, it is asking to see it again, not to put it away.
-        let showing = !self.editor_on && matches!(&self.stage, Stage::Assembly { child } if child == name);
+        let showing = self.chosen.as_deref() == Some(name) && self.step.is_none();
         if self.chosen.as_deref() == Some(name) && showing {
             self.chosen = None;
             self.opening_on = None;
@@ -795,12 +1215,18 @@ impl Build {
             return made.map(Request::Open).into_iter().collect();
         }
         self.chosen = Some(name.to_string());
-        // PRESSING A CHILD IS ASKING WHAT IT IS MADE OF, which is the assembly and not the
-        // parent with a four-pixel band on it.
-        self.editor_on = false;
-        self.restart_motion();
-        self.stage = Stage::Assembly { child: name.to_string() };
-        self.open_child(session, ctx, name)
+        // PRESSING A CHILD IS ASKING WHAT IT WOULD MAKE (Max, 2026-12-08: "when i click left i
+        // see the final plasmid assembled"). Not the pieces on a ruler: that answers how they
+        // line up, which is a question about the LAST ACT and only where there are several of
+        // them — so it is offered there, by name, and is nobody's idea of an opening screen.
+        self.editor_on = true;
+        self.opening_on = None;
+        self.band_on = None;
+        self.joins_on = None;
+        // No act is lit, because none has been asked for: the recipe is there to be read down,
+        // and the thing it argues for is what you are looking at while you read it.
+        self.step = None;
+        vec![Request::ShowMade(name.to_string())]
     }
 
     /// Works out the one child that was pressed, so there is something to draw before Run.
@@ -1081,6 +1507,24 @@ impl Build {
     /// Drawn flat, a ring has to be cut somewhere. Cutting it at the insert is the one place
     /// that costs nothing, because the insert is what the picture is about.
     /// Work the assembly of `child` out, unless the one in hand is already of that child.
+    /// Work out `child`'s recipe if the one in hand is not already it. Reads the plan already
+    /// here — a recipe is a way of reading a plan, not a second question to ask the engine.
+    pub fn hold_recipe(&mut self, child: &str) {
+        if self.recipe.as_ref().is_none_or(|(whose, _)| whose != child) {
+            let steps = self
+                .looking()
+                .and_then(|plan| plan["children"].as_array().cloned())
+                .and_then(|children| children.iter().find(|c| c["name"].as_str() == Some(child)).map(derive_recipe))
+                .unwrap_or_default();
+            self.recipe = Some((child.to_string(), steps));
+        }
+    }
+
+    /// The recipe in hand, if it is of `child`.
+    pub fn recipe_of(&self, child: &str) -> Option<&[Step]> {
+        self.recipe.as_ref().filter(|(whose, _)| whose == child).map(|(_, steps)| steps.as_slice())
+    }
+
     pub fn hold_assembly(&mut self, session: &Session, child: &str) {
         if self.made.as_ref().is_none_or(|(whose, _)| whose != child) {
             self.made = self.assembly_stage(session, child).map(|made| (child.to_string(), made));
@@ -1090,6 +1534,16 @@ impl Build {
     /// The assembly in hand, if it is of `child`.
     pub fn assembly_of(&self, child: &str) -> Option<&Assembly> {
         self.made.as_ref().filter(|(whose, _)| whose == child).map(|(_, made)| made)
+    }
+
+    /// The plasmid a child would come out as, built from the plan's own answer for it.
+    ///
+    /// Not the parent with something drawn over it — the thing itself, with its features, drawn
+    /// by the rows and the map that draw every other sequence in Bios.
+    pub fn made_construct(&self, session: &Session, child: &str) -> Option<Construct> {
+        let job = self.job.clone()?;
+        let planned = session.execute("plan_job", &json!({ "job": job, "only": [child], "sequences": true })).ok()?;
+        read_product(&planned["children"].as_array()?.first()?["makes"], child)
     }
 
     fn assembly_stage(&self, session: &Session, child: &str) -> Option<Assembly> {
@@ -2061,7 +2515,11 @@ impl Build {
             (None, None, Some(_), true, Some(_)) => job_panel::State::Built,
             (None, None, Some(_), true, None) => job_panel::State::Computed,
         };
-        let order = plan.as_ref().map(order_of).unwrap_or_default();
+        // THE DNA TO GET HOLD OF IS PART OF THE PROTOCOL, not a reward for pressing Run. The
+        // per-child plan behind the recipe already carries the same rows with the same numbers,
+        // so a child read cold says what to buy for it; a whole job that has been run still
+        // says what to buy for all of it, because that is the sheet you would order from.
+        let order = self.looking().map(order_of).unwrap_or_default();
 
         // THE CARET ONLY OFFERS AN OPENING IN THIS BUILD'S OWN PARENT. A place read off some
         // other plasmid that happens to be open beside the page is a number from the wrong ring,
@@ -2071,7 +2529,30 @@ impl Build {
             _ => None,
         };
 
+        // The acts that make the chosen child, worked out once per child rather than per frame:
+        // the panel draws every frame, so deriving here would cost more than any stage ever did.
+        if let Some(child) = self.chosen.clone() {
+            self.hold_recipe(&child);
+        }
         let way = self.opening_on.is_some().then(|| self.way_now()).flatten();
+        let recipe = self.chosen.as_deref().and_then(|child| self.recipe_of(child)).unwrap_or_default();
+        let step_faces: Vec<job_panel::StepFace<'_>> = recipe
+            .iter()
+            .map(|step| job_panel::StepFace {
+                title: &step.title,
+                says: &step.says,
+                warn: &step.warn,
+                pill: job_panel::PillFace {
+                    name: &step.pill.name,
+                    says: &step.pill.says,
+                    look: match &step.pill.look {
+                        Look::Ring { hue, bp, opens } => job_panel::Look::Ring { hue: *hue, bp: *bp, opens: *opens },
+                        Look::Strand { hue, bp, arms } => job_panel::Look::Strand { hue: *hue, bp: *bp, arms: *arms },
+                        Look::Made { bp, parts } => job_panel::Look::Made { bp: *bp, parts: parts.clone() },
+                    },
+                },
+            })
+            .collect();
         let model = job_panel::Model {
             job: &job,
             title: &title,
@@ -2092,6 +2573,8 @@ impl Build {
             tally,
             trouble: &trouble,
             chosen: chosen.as_ref(),
+            steps: &step_faces,
+            at_step: self.step,
             order: &order,
             frozen: self.frozen.as_deref(),
             orders: &orders,
@@ -2179,6 +2662,7 @@ impl Build {
             Some(job_panel::Action::PutIn) => vec![Request::AskWhatGoesIn],
             // MOVING THE OPENING MOVES NOTHING ALREADY IN THE TABLE: every line carries the place
             // it was written with, so what this build already makes keeps on making it.
+            Some(job_panel::Action::ShowStep(at)) => self.show_step(session, ctx, at),
             Some(job_panel::Action::OpenAt(place)) => match session.execute("change_build", &json!({ "job": job, "where": place })) {
                 Ok(_) => {
                     self.job_page = None;
@@ -2191,6 +2675,14 @@ impl Build {
                 let lines: Vec<String> = order.iter().filter(|row| row.kind == kind).map(|row| format!("{}\t{}", row.name, row.sequence)).collect();
                 vec![Request::Copy(lines.join("\n"))]
             }
+            // The panel's list is a table and has no room for a sequence; the sheet beside it
+            // has the width for the bases and the overlaps, and the ways out of Bios.
+            Some(job_panel::Action::ShowOrder) => {
+                self.editor_on = false;
+                self.stage = Stage::Order;
+                Vec::new()
+            }
+            Some(job_panel::Action::ShowFolder(folder)) => vec![Request::ShowFolder(folder)],
             None => Vec::new(),
         });
         out
@@ -3044,7 +3536,20 @@ fn read_product(value: &Value, name: &str) -> Option<Construct> {
                 end,
                 strand: if f["strand"].as_str() == Some("reverse") { bios_core::Strand::Reverse } else { bios_core::Strand::Forward },
                 segments: vec![bios_core::Segment::new(start, end)],
-                notes: Vec::new(),
+                // What a join is, which enzyme left it and which two pieces it holds together is
+                // all in here. A product drawn without the notes draws grey bars with nothing to
+                // read on them.
+                notes: f["notes"]
+                    .as_object()
+                    .map(|keys| {
+                        keys.iter()
+                            .map(|(key, values)| {
+                                let values = values.as_array().map(Vec::as_slice).unwrap_or_default();
+                                (key.clone(), values.iter().filter_map(|v| v.as_str()).map(str::to_string).collect())
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
                 start_fuzzy: None,
                 end_fuzzy: None,
                 location_operator: None,

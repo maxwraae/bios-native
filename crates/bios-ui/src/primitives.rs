@@ -422,12 +422,16 @@ pub fn baseline_of(painter: &Painter, text: &str, font: &FontId, top: f32) -> f3
     top + galley.rows.first().map_or(0.0, |row| row.pos.y + row.row.glyphs.first().map_or(0.0, |g| g.pos.y))
 }
 
-/// `text` with its baseline on `baseline`, starting at `x`, or ending there when `right`.
-pub fn on_baseline(painter: &Painter, x: f32, baseline: f32, right: bool, text: &str, font: FontId, color: Color32) {
+/// `text` with its baseline on `baseline`, starting at `x`, or ending there when `right`. Says
+/// where it landed, for a caller that wants the words themselves to be the thing you press.
+pub fn on_baseline(painter: &Painter, x: f32, baseline: f32, right: bool, text: &str, font: FontId, color: Color32) -> Rect {
     let top = baseline - baseline_of(painter, text, &font, 0.0);
     let galley = painter.layout_no_wrap(text.to_owned(), font, color);
     let left = if right { x - galley.size().x } else { x };
-    painter.galley(pos2(left, top), galley, color);
+    let at = pos2(left, top);
+    let size = galley.size();
+    painter.galley(at, galley, color);
+    Rect::from_min_size(at, size)
 }
 
 #[cfg(test)]

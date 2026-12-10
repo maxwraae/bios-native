@@ -206,6 +206,60 @@ impl App {
         self.show_editing(None, false);
     }
 
+    /// Stands the editor on bases that have no file behind them: a fragment a build would buy.
+    ///
+    /// A SECOND WAY OF DRAWING DNA IS A SECOND WAY OF BEING WRONG ABOUT IT (Max, 2026-12-08:
+    /// "just the native editor render the insert"). So something bought goes through the map,
+    /// the rows and the annotation drawing every other sequence in Bios goes through, as a
+    /// construct that was never written down.
+    ///
+    /// It cannot be typed in: the caret, the selection and Save all belong to a plasmid with an
+    /// id, and this has none. It is deliberately NOT given a made-up one to switch them on —
+    /// Save and every edit command would then be aimed at a plasmid that is not there.
+    pub(crate) fn show_bases(&mut self, name: &str) {
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let Some(sequence) = self.build.insert_bases(session, &self.listing, name) else {
+            self.problem = Some(format!("\"{name}\" could not be read."));
+            return;
+        };
+        // What was typed into the plasmid being left is saved before anything takes its place.
+        if !self.save() {
+            return;
+        }
+        self.let_go_of_opened();
+        self.loose = Some(bios_core::Construct { name: name.to_string(), sequence, ..Default::default() });
+        self.revision += 1;
+    }
+
+    /// Stands the editor on the plasmid a child would come out as.
+    ///
+    /// A CHILD ALREADY WRITTEN DOWN IS A REAL PLASMID, so that one is opened: the caret, Find,
+    /// the history and Save all work, because there is something on disk for them to work on.
+    /// Only a plan that has not been frozen falls back to the plan's own answer, which draws
+    /// the same way and cannot be typed into.
+    pub(crate) fn show_made(&mut self, child: &str) {
+        if let Some(found) = self.listing.iter().find(|listed| listed.name == child) {
+            let id = found.id.clone();
+            self.go_to(&id, None);
+            return;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let Some(made) = self.build.made_construct(session, child) else {
+            self.problem = Some(format!("The plan does not say what \"{child}\" would come out as."));
+            return;
+        };
+        if !self.save() {
+            return;
+        }
+        self.let_go_of_opened();
+        self.loose = Some(made);
+        self.revision += 1;
+    }
+
     /// Lets go of the working copy in front, keeping it while another editor shows it.
     pub(crate) fn let_go_of_opened(&mut self) {
         if let Some(opened) = self.opened.take()

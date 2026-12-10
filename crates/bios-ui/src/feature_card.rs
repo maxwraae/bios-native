@@ -6,11 +6,12 @@
 //! 8465-8530, `.panel-*` 8826-8901, `.acts*` 8947-9145).
 //!
 //! There is no Save button: a field lands when it is left, a choice the moment it is made, and
-//! the panel stays open on the record that was just written. Escape and ✕ close it.
+//! the panel stays open on the record that was just written. Escape, ✕ and a press anywhere off
+//! it close it.
 
 use bios_core::acts::Action;
 use bios_core::{Construct, Feature, Strand};
-use egui::{Align2, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
 use crate::acts_on::ActsOn;
 use crate::icon;
@@ -32,7 +33,7 @@ const CLEAR: f32 = 10.0;
 const EDGE: f32 = theme::TOKENS.space.lg;
 
 /// The closed vocabulary for what a feature is (`categories.ts`), key and label.
-pub const CATEGORIES: [(&str, &str); 10] = [
+pub const CATEGORIES: [(&str, &str); 11] = [
     ("promoter", "Promoter"),
     ("cds", "CDS"),
     ("terminator", "Terminator"),
@@ -40,6 +41,7 @@ pub const CATEGORIES: [(&str, &str); 10] = [
     ("tag", "Tag"),
     ("marker", "Marker"),
     ("linker", "Linker"),
+    ("scaffold", "Scaffold"),
     ("insulator", "Insulator"),
     ("primer", "Primer"),
     ("misc", "Misc"),
@@ -58,6 +60,8 @@ pub struct FeatureEdit {
     pub purpose: String,
     /// What it does (`bios-description`).
     pub description: String,
+    /// The colour chosen for it as `#rrggbb` (`bios-color`), or empty: the colour of what it is.
+    pub color: String,
 }
 
 /// The panel while it is open.
@@ -81,8 +85,20 @@ pub struct FeatureCard {
     end_text: String,
     /// The list of kinds is open.
     picking: bool,
+    /// The colour it has when none is chosen, for the Auto chip.
+    pub auto_color: Color32,
+    /// The picker for a colour of one's own is open.
+    mixing: bool,
+    /// What the picker's hex field holds.
+    hex_text: String,
+    /// The picker's colour as hue, saturation and value, each 0 to 1, kept while it is open so
+    /// that dragging through grey does not lose the hue.
+    hsv: [f32; 3],
     /// How tall it was last frame, to place it above or below.
     height: f32,
+    /// It has been on screen a frame: the press that opened it is over, and a press off it now
+    /// means leave it.
+    shown: bool,
 }
 
 /// What the person did this frame. A field left and ✕ pressed at once is both.
@@ -113,6 +129,7 @@ impl FeatureCard {
             end: f.end + 1,
             purpose: note(f, "use").unwrap_or_default().to_string(),
             description: note(f, "description").unwrap_or_default().to_string(),
+            color: f.chosen_colour().map(colour_text).unwrap_or_default(),
         };
         let kind = note(f, "category").map_or_else(|| f.kind.clone(), str::to_owned);
         let type_word = if kind.is_empty() { "unspecified".to_string() } else { kind.replace('_', " ") };
@@ -127,7 +144,12 @@ impl FeatureCard {
             source: note(f, "use-source").map(str::to_owned),
             acts: ActsOn::of(c, index),
             picking: false,
+            auto_color: theme::automatic_color(f),
+            mixing: false,
+            hex_text: String::new(),
+            hsv: [0.0, 0.0, 0.0],
             height: 0.0,
+            shown: false,
         })
     }
 
@@ -140,6 +162,11 @@ impl FeatureCard {
             end_text: self.end_text.clone(),
             height: self.height,
             acts: self.acts.refreshed(fresh.acts.clone()),
+            // Another field landing while the picker is open must not close it under the pointer.
+            mixing: self.mixing,
+            hex_text: self.hex_text.clone(),
+            hsv: self.hsv,
+            shown: self.shown,
             ..fresh
         }
     }
@@ -248,6 +275,7 @@ pub fn show(ctx: &egui::Context, card: &mut FeatureCard, fallback: Pos2) -> Outc
         .inner_margin(PAD)
         .shadow(theme::TOKENS.shadow.card);
     let mut kind_rect = Rect::NOTHING;
+    let mut mix_rect = Rect::NOTHING;
     // `animation: feature-card-in 0.12s ease-out both`: opacity only.
     let appearing = crate::primitives::entrance(ctx, base, 0.12);
     let shown = egui::Area::new(base).order(egui::Order::Tooltip).fixed_pos(corner).fade_in(false).show(ctx, |ui| {
@@ -259,6 +287,8 @@ pub fn show(ctx: &egui::Context, card: &mut FeatureCard, fallback: Pos2) -> Outc
             head(ui, card, base, inner, &mut outcome);
             ui.add_space(theme::TOKENS.space.md);
             kind_rect = kind_row(ui, card, inner, &mut outcome);
+            ui.add_space(theme::TOKENS.space.feature_row);
+            mix_rect = colour_row(ui, card, base, inner, &mut outcome);
             ui.add_space(theme::TOKENS.space.feature_row);
             span_row(ui, card, base, inner, &mut outcome);
             ui.add_space(theme::TOKENS.space.feature_section);
@@ -295,14 +325,39 @@ pub fn show(ctx: &egui::Context, card: &mut FeatureCard, fallback: Pos2) -> Outc
     if card.picking {
         pick_kind(ctx, card, kind_rect, &mut outcome);
     }
+    if card.mixing {
+        mix_colour(ctx, card, base, mix_rect, &mut outcome);
+    }
     // Escape closes it when the keys are in it or nowhere (the web listens on the panel itself);
     // what was being typed and not yet left is let go. A field elsewhere keeps its own Escape.
     let [verb, filter] = crate::acts_on::field_ids(base);
-    let ours = [base.with("name"), base.with("purpose"), base.with("description"), base.with(("span", 0)), base.with(("span", 1)), verb, filter];
+    let ours = [
+        base.with("name"),
+        base.with("purpose"),
+        base.with("description"),
+        base.with(("span", 0)),
+        base.with(("span", 1)),
+        base.with("hex"),
+        verb,
+        filter,
+    ];
     let elsewhere = ctx.memory(|m| m.focused()).is_some_and(|id| !ours.contains(&id));
+    // A press off it, and off the lists it opens, leaves it as leaving a field would: what was
+    // typed is written, and it closes. A press on another feature opens that one's instead.
+    let layers = [base, Id::unique("feature-card-kinds"), base.with("mixer"), Id::unique("acts-verbs")];
+    let away = ctx.input(|i| (i.pointer.primary_pressed() || i.pointer.secondary_pressed()).then(|| i.pointer.interact_pos()).flatten());
+    let off = away.is_some_and(|at| ctx.layer_id_at(at).is_none_or(|layer| !layers.contains(&layer.id)));
+    let first = !card.shown;
+    card.shown = true;
+    if off && !first {
+        return Outcome { commit: card.changed(), close: true, actions: outcome.actions };
+    }
     if ctx.input(|i| i.key_pressed(Key::Escape)) && !elsewhere {
         if card.picking {
             card.picking = false;
+        } else if card.mixing {
+            card.mixing = false;
+            outcome.commit = true;
         } else {
             return Outcome { commit: false, close: true, actions: outcome.actions };
         }
@@ -444,6 +499,266 @@ fn pick_kind(ctx: &egui::Context, card: &mut FeatureCard, under: Rect, outcome: 
     }
 }
 
+/// `0xRRGGBB` as the record holds it.
+fn colour_text(rgb: u32) -> String {
+    format!("#{rgb:06x}")
+}
+
+/// The swatch's size, and the room a ring takes round the one that is on.
+const SWATCH: f32 = 16.0;
+const SWATCH_RING: f32 = 3.0;
+
+/// One round swatch, ringed when it is the colour the feature has. Gives its press.
+fn swatch(ui: &mut Ui, at: Pos2, color: Color32, on: bool, id: Id, tip: &str) -> egui::Response {
+    let rect = Rect::from_center_size(at, vec2(SWATCH + 2.0 * SWATCH_RING, SWATCH + 2.0 * SWATCH_RING));
+    let press = ui.interact(rect, id, Sense::click()).on_hover_text(tip);
+    if press.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let grow = if press.hovered() && !on { 1.0 } else { 0.0 };
+    ui.painter().circle_filled(at, SWATCH / 2.0 + grow, color);
+    if on {
+        ui.painter().circle_stroke(at, SWATCH / 2.0 + SWATCH_RING - 0.75, Stroke::new(1.5, theme::TOKENS.color.ink));
+    }
+    press
+}
+
+/// Auto: a dot of the colour it would have, and the word. Gives whether it was pressed.
+fn auto_chip(ui: &mut Ui, row: Rect, base: Id, color: Color32, on: bool) -> (Rect, bool) {
+    let font = theme::sans(theme::TOKENS.text.ui);
+    let word_w = crate::primitives::text_width(ui, "Auto", font.clone());
+    let chip = Rect::from_min_size(pos2(row.left(), row.top() + 1.0), vec2(8.0 + 6.0 + 5.0 + word_w + 8.0, row.height() - 2.0));
+    let press = ui.interact(chip, base.with("auto"), Sense::click()).on_hover_text("The colour of what it is");
+    if press.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let r = CornerRadius::from(theme::TOKENS.radius.pill);
+    let painter = ui.painter();
+    if on {
+        painter.rect_filled(chip, r, theme::TOKENS.color.cell_active);
+    } else {
+        painter.rect_stroke(chip, r, Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
+    }
+    painter.circle_filled(pos2(chip.left() + 8.0 + 3.0, chip.center().y), 4.0, color);
+    painter.text(
+        pos2(chip.left() + 8.0 + 6.0 + 5.0, chip.center().y),
+        Align2::LEFT_CENTER,
+        "Auto",
+        font,
+        if on { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted },
+    );
+    (chip, press.clicked())
+}
+
+/// The colour it is drawn in: Auto (the colour of what it is), the swatches, and one of its own.
+/// A swatch lands the moment it is pressed. Gives the box of the last swatch, which the picker
+/// opens under.
+fn colour_row(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: &mut Outcome) -> Rect {
+    let height = SWATCH + 2.0 * SWATCH_RING;
+    let (row, _) = ui.allocate_exact_size(vec2(inner, height), Sense::hover());
+    let chosen = bios_core::model::hex_colour(&card.edit.color);
+
+    let (auto, pressed) = auto_chip(ui, row, base, card.auto_color, chosen.is_none());
+    if pressed && chosen.is_some() {
+        card.edit.color.clear();
+        card.mixing = false;
+        outcome.commit = true;
+    }
+
+    // The swatches, spread over what is left, and the picker's own at the end.
+    let count = theme::FEATURE_SWATCHES.len() + 1;
+    let from = auto.right() + 8.0 + height / 2.0;
+    let step = (row.right() - height / 2.0 - from) / (count - 1) as f32;
+    let at = |i: usize| pos2(from + step * i as f32, row.center().y);
+    let mut ours = chosen.is_some();
+    for (i, (name, color)) in theme::FEATURE_SWATCHES.iter().enumerate() {
+        let on = chosen == Some(theme::rgb(*color));
+        ours &= !on;
+        if swatch(ui, at(i), *color, on, base.with(("swatch", i)), name).clicked() && !on {
+            card.edit.color = colour_text(theme::rgb(*color));
+            card.mixing = false;
+            outcome.commit = true;
+        }
+    }
+    let last = at(count - 1);
+    let own = chosen.filter(|_| ours).map(theme::hex);
+    let mix = swatch(ui, last, own.unwrap_or(theme::TOKENS.color.cell), own.is_some(), base.with("mix"), "A colour of your own");
+    if own.is_none() {
+        ui.painter().circle_stroke(last, SWATCH / 2.0 - 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline_strong));
+        icon::paint(ui.painter(), last, 11.0, lucide::PLUS, theme::TOKENS.color.muted);
+    }
+    if mix.clicked() {
+        card.mixing = !card.mixing;
+        if card.mixing {
+            let from = chosen.unwrap_or_else(|| theme::rgb(card.auto_color));
+            card.hex_text = colour_text(from);
+            card.hsv = hsv_of(from);
+        } else {
+            outcome.commit = true;
+        }
+    }
+    mix.rect
+}
+
+/// The picker for a colour of one's own, under its swatch: a field of shades, a strip of hues and
+/// the hex written out. The feature shows each colour as it is picked; it is written when the
+/// picker closes, so dragging through a hundred colours is one change in the history.
+fn mix_colour(ctx: &egui::Context, card: &mut FeatureCard, base: Id, under: Rect, outcome: &mut Outcome) {
+    let width = 220.0;
+    let inner = width - 2.0 * theme::TOKENS.space.md;
+    let screen = ctx.content_rect();
+    let left = (under.right() - width).max(screen.left() + EDGE);
+    let shown =
+        egui::Area::new(base.with("mixer")).order(egui::Order::Tooltip).fixed_pos(pos2(left, under.bottom() + 4.0)).fade_in(false).show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(theme::TOKENS.color.cell)
+                .stroke(Stroke::new(1.0, theme::TOKENS.color.hairline))
+                .corner_radius(theme::TOKENS.radius.sm)
+                .inner_margin(theme::TOKENS.space.md)
+                .shadow(theme::TOKENS.shadow.menu)
+                .show(ui, |ui| {
+                    ui.set_width(inner);
+                    ui.spacing_mut().item_spacing = vec2(0.0, theme::TOKENS.space.sm);
+                    let [h, sat, val] = &mut card.hsv;
+                    let mut moved = shade_field(ui, inner, *h, sat, val);
+                    moved |= hue_strip(ui, inner, h);
+                    if moved {
+                        card.edit.color = colour_text(rgb_of(card.hsv));
+                        card.hex_text = card.edit.color.clone();
+                    }
+                    let (field, _) = ui.allocate_exact_size(vec2(inner, INPUT_H), Sense::hover());
+                    let typed = line_input(ui, field, &mut card.hex_text, base.with("hex"), "#2f6fe4");
+                    if typed.lost_focus() {
+                        match bios_core::model::hex_colour(&card.hex_text) {
+                            Some(rgb) => {
+                                card.edit.color = colour_text(rgb);
+                                card.hsv = hsv_of(rgb);
+                            }
+                            None => card.hex_text = card.edit.color.clone(),
+                        }
+                        if ui.input(|i| i.key_pressed(Key::Enter)) {
+                            card.mixing = false;
+                            outcome.commit = true;
+                        }
+                    }
+                });
+        });
+    let away = ctx.input(|i| i.pointer.primary_pressed().then(|| i.pointer.interact_pos()).flatten());
+    if away.is_some_and(|at| !shown.response.rect.contains(at) && !under.contains(at)) {
+        card.mixing = false;
+        outcome.commit = true;
+    }
+}
+
+/// Saturation across and value up, at one hue: white top left, the hue top right, black below.
+/// Gives whether the pointer moved the colour.
+fn shade_field(ui: &mut Ui, width: f32, hue: f32, sat: &mut f32, val: &mut f32) -> bool {
+    // A grid of quads, so the two triangles of each stay close to the true blend.
+    const STEPS: u32 = 12;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 132.0), Sense::click_and_drag());
+    let mut mesh = egui::Mesh::default();
+    for j in 0..=STEPS {
+        for i in 0..=STEPS {
+            let (s, t) = (i as f32 / STEPS as f32, j as f32 / STEPS as f32);
+            let [r, g, b] = rgb_bytes(rgb_of([hue, s, 1.0 - t]));
+            mesh.colored_vertex(pos2(rect.left() + s * rect.width(), rect.top() + t * rect.height()), Color32::from_rgb(r, g, b));
+        }
+    }
+    let row = STEPS + 1;
+    for j in 0..STEPS {
+        for i in 0..STEPS {
+            let k = j * row + i;
+            mesh.add_triangle(k, k + 1, k + row);
+            mesh.add_triangle(k + 1, k + row + 1, k + row);
+        }
+    }
+    ui.painter().add(mesh);
+    ui.painter().rect_stroke(rect, CornerRadius::ZERO, Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
+    let mut moved = false;
+    if let Some(p) = response.interact_pointer_pos() {
+        *sat = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        *val = 1.0 - ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+        moved = true;
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::Crosshair);
+    }
+    let mark = pos2(rect.left() + *sat * rect.width(), rect.top() + (1.0 - *val) * rect.height());
+    ui.painter().circle_stroke(mark, 5.0, Stroke::new(2.0, theme::TOKENS.color.cell));
+    ui.painter().circle_stroke(mark, 6.5, Stroke::new(1.0, theme::TOKENS.color.ink));
+    moved
+}
+
+/// Every hue, left to right. Gives whether the pointer moved it.
+fn hue_strip(ui: &mut Ui, width: f32, hue: &mut f32) -> bool {
+    const STOPS: u32 = 12;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 12.0), Sense::click_and_drag());
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=STOPS {
+        let h = i as f32 / STOPS as f32;
+        let [r, g, b] = rgb_bytes(rgb_of([h, 1.0, 1.0]));
+        let x = rect.left() + h * rect.width();
+        mesh.colored_vertex(pos2(x, rect.top()), Color32::from_rgb(r, g, b));
+        mesh.colored_vertex(pos2(x, rect.bottom()), Color32::from_rgb(r, g, b));
+        if i > 0 {
+            let k = 2 * i;
+            mesh.add_triangle(k - 2, k - 1, k);
+            mesh.add_triangle(k - 1, k + 1, k);
+        }
+    }
+    ui.painter().add(mesh);
+    let mut moved = false;
+    if let Some(p) = response.interact_pointer_pos() {
+        *hue = ((p.x - rect.left()) / rect.width()).clamp(0.0, 1.0);
+        moved = true;
+    }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    let knob = Rect::from_center_size(pos2(rect.left() + *hue * rect.width(), rect.center().y), vec2(5.0, rect.height() + 4.0));
+    ui.painter().rect(knob, CornerRadius::same(2), theme::TOKENS.color.cell, Stroke::new(1.0, theme::TOKENS.color.ink), StrokeKind::Middle);
+    moved
+}
+
+fn rgb_bytes(rgb: u32) -> [u8; 3] {
+    [(rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8]
+}
+
+/// Hue, saturation and value (each 0 to 1) as `0xRRGGBB`, the way colour pickers mean them.
+fn rgb_of([h, s, v]: [f32; 3]) -> u32 {
+    let h6 = h.rem_euclid(1.0) * 6.0;
+    let c = v * s;
+    let x = c * (1.0 - ((h6 % 2.0) - 1.0).abs());
+    let (r, g, b) = match h6 as u32 {
+        0 => (c, x, 0.0),
+        1 => (x, c, 0.0),
+        2 => (0.0, c, x),
+        3 => (0.0, x, c),
+        4 => (x, 0.0, c),
+        _ => (c, 0.0, x),
+    };
+    let m = v - c;
+    let byte = |f: f32| u32::from(((f + m) * 255.0).round().clamp(0.0, 255.0) as u8);
+    (byte(r) << 16) | (byte(g) << 8) | byte(b)
+}
+
+/// `0xRRGGBB` as hue, saturation and value, each 0 to 1. Grey has hue 0.
+fn hsv_of(rgb: u32) -> [f32; 3] {
+    let [r, g, b] = rgb_bytes(rgb).map(|c| f32::from(c) / 255.0);
+    let max = r.max(g).max(b);
+    let d = max - r.min(g).min(b);
+    let h = if d <= f32::EPSILON {
+        0.0
+    } else if max == r {
+        ((g - b) / d).rem_euclid(6.0) / 6.0
+    } else if max == g {
+        ((b - r) / d + 2.0) / 6.0
+    } else {
+        ((r - g) / d + 4.0) / 6.0
+    };
+    [h, if max <= f32::EPSILON { 0.0 } else { d / max }, max]
+}
+
 /// `.panel-span`: start and end, typeable, and the length.
 fn span_row(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: &mut Outcome) {
     let (row, _) = ui.allocate_exact_size(vec2(inner, INPUT_H), Sense::hover());
@@ -529,6 +844,16 @@ ORIGIN\n        1 acgtggatcc gatcaaaaac ccccgggggt tttttacgta\n//\n";
         assert!(!promoter.was.forward);
         assert_eq!(promoter.acts.acted_on.iter().map(|(n, v, _)| (n.as_str(), v.as_str())).collect::<Vec<_>>(), [("T7 pol", "transcribes")]);
         assert!(FeatureCard::of(&c, 2).is_none());
+    }
+
+    #[test]
+    fn a_colour_of_ones_own_goes_round_hue_saturation_and_value_and_back() {
+        for rgb in [0x2f6fe4, 0xf5d000, 0x000000, 0xffffff, 0x8b8479, 0xc0479b, 0xff0000] {
+            assert_eq!(super::rgb_of(super::hsv_of(rgb)), rgb, "{rgb:06x}");
+        }
+        assert_eq!(super::rgb_of([0.0, 1.0, 1.0]), 0xff0000);
+        assert_eq!(super::rgb_of([1.0 / 3.0, 1.0, 1.0]), 0x00ff00);
+        assert_eq!(super::rgb_of([0.5, 0.0, 1.0]), 0xffffff, "no saturation is grey whatever the hue");
     }
 
     #[test]

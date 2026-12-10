@@ -58,6 +58,9 @@ impl App {
         if now.description.trim() != was.description {
             params["description"] = json!(now.description.trim());
         }
+        if now.color != was.color {
+            params["color"] = json!(now.color);
+        }
         // The span is kept to the bases that exist, and an end before the start is a wrap only on
         // a circular construct.
         let length = opened.construct.len().max(1);
@@ -528,7 +531,8 @@ impl App {
             } else {
                 drawn.rect.center_top()
             };
-            match ask::show(ui, point, room.shrink(8.0), &mut sheet, verdict.as_ref()) {
+            let keep: Vec<Rect> = [Some(drawn.rect), by_selection.as_ref().map(|v| v.rect)].into_iter().flatten().collect();
+            match ask::show(ui, point, room.shrink(8.0), &mut sheet, verdict.as_ref(), &keep) {
                 Some(ask::Outcome::Done) => self.land(&sheet),
                 Some(ask::Outcome::Cancelled) => {}
                 None => self.ed.ask = Some(sheet),

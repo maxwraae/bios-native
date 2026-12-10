@@ -128,7 +128,7 @@ pub fn menu_groups(thing: Option<Thing>, selection: bool, cuts: &[CutHere]) -> V
         Item::new("delete", "Delete", Action::Delete).danger(),
     ]);
     groups.push(vec![
-        Item::new("feature", "Annotate", Action::Feature).kbd("⌘⇧F"),
+        Item::new("feature", "Feature", Action::Feature).kbd("⌘⇧F"),
         Item::new("primer", "Primer", Action::Primer).kbd("⌘⇧P"),
         Item::new("binder", "Binder", Action::Binder),
     ]);
@@ -421,7 +421,7 @@ mod tests {
             texts(&groups),
             [
                 vec!["Copy", "Copy reverse complement", "Copy as", "Delete"],
-                vec!["Annotate", "Primer", "Binder"],
+                vec!["Feature", "Primer", "Binder"],
                 vec!["Find elsewhere in the map", "New construct from this"],
                 vec!["Cut here", "Codon-optimise"],
             ]
@@ -447,7 +447,7 @@ mod tests {
         let groups = with_translations(menu_groups(None, true, &[]), &[(3, "+2 1–30".to_string())]);
         let make = &groups[1];
         assert_eq!(make.last().map(|it| it.text.as_str()), Some("Translate this"));
-        assert_eq!(make.first().map(|it| it.text.as_str()), Some("Annotate"));
+        assert_eq!(make.first().map(|it| it.text.as_str()), Some("Feature"));
         let translate = &make[make.len() - 1].children;
         assert_eq!(texts(translate), [vec!["Frame +1", "Frame +2", "Frame +3"], vec!["Frame −1", "Frame −2", "Frame −3"], vec!["Remove +2 1–30"]]);
         assert_eq!(translate[1][2].action, Some(Action::Translate { forward: false, frame: 2 }));

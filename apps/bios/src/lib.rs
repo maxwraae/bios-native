@@ -84,6 +84,8 @@ enum Then {
     Quit,
     /// Files for Verify, or where to save one of an alignment's.
     Verify(verify::Pick),
+    /// Where to write this job's order sheet as a workbook.
+    OrderSheet(String),
     /// Files chosen for Build's list of inserts.
     BuildFiles,
     Nothing,
@@ -799,6 +801,12 @@ impl App {
                     // The save panel has already asked before replacing a file that is there.
                     let params = json!({ "plasmid": id.as_str(), "path": path.display().to_string(), "format": if fasta { "fasta" } else { "genbank" }, "overwrite": true });
                     self.run("export_plasmid", params);
+                }
+            }
+            (Then::OrderSheet(job), Answer::Paths(paths)) => {
+                if let Some(path) = paths.first() {
+                    // The save panel has already asked before replacing a file that is there.
+                    self.run("save_order_sheet", json!({ "job": job, "file": path.display().to_string(), "overwrite": true }));
                 }
             }
             (Then::Quit, Answer::Message(MessageResult::Ok)) => {
@@ -1531,9 +1539,15 @@ impl App {
             return;
         };
         let (id, token) = (opened.id.clone(), opened.token.clone());
-        let strand = if ask.forward { "forward" } else { "reverse" };
+        // A primer made on one of Find's fits keeps what was searched for, mismatches and all.
+        let searched = if ask.what == ask::What::Primer { self.searched_oligo(start, end) } else { None };
+        let (start, end, forward) = searched.as_ref().map_or((start, end, ask.forward), |s| (s.start, s.end, s.forward));
+        let strand = if forward { "forward" } else { "reverse" };
         let mut params =
             json!({ "plasmid": id.as_str(), "version": token, "name": ask.name(), "start": start + 1, "end": end + 1, "strand": strand });
+        if let Some(searched) = searched {
+            params["sequence"] = json!(searched.bases);
+        }
         let command = match ask.what {
             ask::What::Primer => "add_primer",
             ask::What::Feature => {
@@ -1551,6 +1565,27 @@ impl App {
             self.ed.anchor = Some(end);
             self.show_editing(None, false);
         }
+    }
+
+    /// The oligo Find is aligning, when `start..=end` is one of its fits and every base of it
+    /// stands on a column: where it sits, whole, which way it reads, and its bases 5' to 3'.
+    fn searched_oligo(&self, start: usize, end: usize) -> Option<Searched> {
+        let (bar, ..) = self.ed.find.as_ref()?;
+        if !bar.aligns() {
+            return None;
+        }
+        let c = &self.opened.as_ref()?.construct;
+        let n = c.len().max(1);
+        self.ed.oligos.aligner.hits(self.revision).iter().find_map(|h| {
+            let whole = h.gapless_footprint(c.len(), c.circular)?;
+            let fit = (h.alignment.start % n, h.alignment.end % n);
+            (fit == (start, end) || whole == (start, end)).then(|| Searched {
+                start: whole.0,
+                end: whole.1,
+                forward: h.alignment.forward,
+                bases: h.oligo.clone(),
+            })
+        })
     }
 
     /// Puts the caret in a gap, or selects the bases between two gaps.
@@ -1892,7 +1927,7 @@ impl App {
                 .enumerate()
                 .map(|(i, f)| navigator::Feature {
                     nav: NavFeature { start: f.start, end: f.end, rank: scene.priorities.get(i).copied().unwrap_or(0.0) },
-                    color: theme::role_color(f.role),
+                    color: theme::map_feature_colors(f).0,
                 })
                 .collect();
             let cuts: Vec<i64> = sites.iter().map(|s| i64::try_from(s.top_cut).unwrap_or(0)).collect();
@@ -2716,8 +2751,10 @@ impl App {
                 let bp: i64 = list.iter().map(|r| r.bp).sum();
                 let says = format!("{} to buy · {bp} bp in all", many(rows.len(), "thing"));
                 // An order list is read here and bought somewhere else, so it has to leave well.
-                if let Some(tsv) = bios_ui::build_stage::order_table(ui, rect, "What to order", &says, &rows) {
-                    self.to_clipboard = Some(tsv);
+                match bios_ui::build_stage::order_table(ui, rect, "What to order", &says, &rows) {
+                    Some(bios_ui::build_stage::Took::Copy(tsv)) => self.to_clipboard = Some(tsv),
+                    Some(bios_ui::build_stage::Took::Save) => self.save_order_sheet(),
+                    None => {}
                 }
             }
         }
@@ -2802,8 +2839,28 @@ impl App {
                 build::Request::AskWhatGoesIn => {
                     self.quick_open = Some(bios_ui::quick_open::QuickOpen::asking(bios_ui::quick_open::Purpose::PutIn));
                 }
+                build::Request::ShowBases(name) => self.show_bases(&name),
+                build::Request::ShowMade(child) => self.show_made(&child),
+                build::Request::ShowFolder(folder) => {
+                    self.run("show_folder", json!({ "folder": folder }));
+                }
             }
         }
+    }
+
+    /// Asks where to write the open job's order sheet, and writes it there.
+    ///
+    /// A PLAN IS FOR BUYING AND DOING, somewhere that is not Bios. Max, 2026-12-08: "it is not
+    /// clear how I actually get all the things for the project, how I export that." Freezing had
+    /// been writing four csv files into the order's folder all along and nothing in the window
+    /// said so; this is the same four, as one workbook, wherever he wants it, before or after.
+    fn save_order_sheet(&mut self) {
+        let Some(job) = self.build.job_open().map(str::to_string) else {
+            return;
+        };
+        let last = job.rsplit('/').next().unwrap_or(&job);
+        let named = if job == "." { "Order".to_string() } else { format!("{last} order") };
+        self.ask(FileDialog::save().title("Save the order sheet").file_name(format!("{named}.xlsx")), Then::OrderSheet(job));
     }
 
     /// Build's own column: the project's builds, each with what it makes under it.
@@ -2854,6 +2911,15 @@ impl App {
         let root = session.project().root().to_path_buf();
         let ctx = build::Ctx { backbone: None, plasmid: None, at: None, listing: &self.listing, folders: &self.folders, root: &root };
         let requests = self.build.choose_child(session, &ctx, name);
+        self.build_requests(requests);
+    }
+
+    /// Stand the right-hand side on one act of the chosen child's recipe, by its place in it.
+    pub(crate) fn show_build_step(&mut self, at: usize) {
+        let Some(session) = self.session.as_ref() else { return };
+        let root = session.project().root().to_path_buf();
+        let ctx = build::Ctx { backbone: None, plasmid: None, at: None, listing: &self.listing, folders: &self.folders, root: &root };
+        let requests = self.build.show_step(session, &ctx, at);
         self.build_requests(requests);
     }
 
@@ -2986,6 +3052,9 @@ struct BuildStart {
     child: Option<String>,
     /// Which of Build's own stages to stand on, for a picture of it.
     stage: Option<String>,
+    /// Which act of the chosen child's recipe to stand on, counted from 1 as the page numbers
+    /// them, for a picture of it.
+    step: Option<usize>,
     /// How many bases the stage's window spans, for a picture of it zoomed in.
     zoom: Option<i64>,
 }
@@ -3019,6 +3088,11 @@ fn start_build(app: &mut App, start: BuildStart) {
         if let Some(child) = start.child {
             app.chose_child(&job, &child);
         }
+    }
+    // An act of the recipe, which decides the right-hand side for itself — so it comes after the
+    // child and before the stage, which a picture may still override.
+    if let Some(step) = start.step {
+        app.show_build_step(step.saturating_sub(1));
     }
     // Narrows whatever the stage chose, about its own middle, so a zoomed picture is of the
     // same thing and not of somewhere else.
@@ -3172,6 +3246,7 @@ pub fn run() -> eframe::Result {
     let mut build_job: Option<String> = None;
     let mut build_child: Option<String> = None;
     let mut build_stage: Option<String> = None;
+    let mut build_step: Option<usize> = None;
     let mut build_zoom: Option<i64> = None;
     let (mut build_fill, mut build_after) = (false, false);
     let mut build_file = None;
@@ -3231,6 +3306,7 @@ pub fn run() -> eframe::Result {
             "--build-job" => build_job = args.next(),
             "--build-child" => build_child = args.next(),
             "--build-stage" => build_stage = args.next(),
+            "--build-step" => build_step = args.next().and_then(|n| n.parse().ok()),
             "--build-zoom" => build_zoom = args.next().and_then(|n| n.parse().ok()),
             "--build-compute" => build_compute = true,
             "--build-file" => build_file = args.next(),
@@ -3349,6 +3425,7 @@ pub fn run() -> eframe::Result {
             job: build_job,
             child: build_child,
             stage: build_stage,
+            step: build_step,
             zoom: build_zoom,
         },
     );
@@ -3432,6 +3509,14 @@ pub fn run() -> eframe::Result {
 fn content_rect(pane: Rect, side: bool) -> Rect {
     let right = if side { pane.right() - bios_ui::side_panel::WIDTH - 24.0 } else { pane.right() };
     Rect::from_min_max(pane.min, pos2(right.max(pane.left()), pane.bottom()))
+}
+
+/// What Find searched for, as one of its fits lays it on the plasmid (`App::searched_oligo`).
+struct Searched {
+    start: usize,
+    end: usize,
+    forward: bool,
+    bases: String,
 }
 
 #[cfg(test)]

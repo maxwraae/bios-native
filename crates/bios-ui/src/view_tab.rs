@@ -323,7 +323,7 @@ fn laid(ui: &mut Ui, trigger: Rect, layers: Layers, splice_hits: usize, open: Op
         }
         y += seg_h(LABEL_DENSITY_ROWS.len());
         if splice_hits > 0 {
-            title(y, "Annotations");
+            title(y, "Splice scan");
             y += TITLE_H;
             let row = Rect::from_min_size(pos2(rect.left(), y), vec2(WIDTH, ROW_H));
             let response = ui.allocate_rect(row, Sense::click()).on_hover_text("Algorithmic splice-motif scan results, off by default");

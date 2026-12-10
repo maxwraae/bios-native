@@ -74,6 +74,23 @@ pub const COMMANDS: &[CommandSpec] = &[
         run: Run::Call(freeze_job),
     },
     CommandSpec {
+        name: "save_order_sheet",
+        description: "Write what this job has to be ordered and done, as one .xlsx workbook outside the project: a tab for what to buy (numbered, with the bases), a tab for the pieces nobody sells you and the primers that make them, a tab for what goes in which tube, and a tab to fill in with what each piece came back at. It is the job as it stands now, planned fresh, so it can be saved before anything is frozen - the sheet you hand to a supplier or take to the bench. Freezing writes the same four sheets as csv files inside the order's own folder, which show_folder opens.",
+        params: &[
+            JOB,
+            ONLY,
+            Param {
+                name: "file",
+                kind: Kind::String,
+                required: true,
+                description: "Full path of the .xlsx to write, outside the project (~ allowed).",
+            },
+            Param { name: "overwrite", kind: Kind::Boolean, required: false, description: "Replace the file if it is already there. Default false." },
+        ],
+        effect: Effect::Read,
+        run: Run::Call(save_order_sheet),
+    },
+    CommandSpec {
         name: "read_order",
         description: "What a frozen order says, and the amounts to work with at the bench: every reaction, the numbered pieces the child was ordered as, at what temperature, and - once arrived.csv in that folder says what each piece came back at in ng/ul - how many microlitres of each to pipette. The pieces are the contents of that one tube, which is not the same as the child's order: a vector you cut is in the tube though nobody bought it, and the primers that made a PCR product are not, though you did buy them. The amounts are equimolar, the same number of molecules of every piece, so a piece's mass follows its length; a piece nobody has measured yet still says what it must weigh. Fill arrived.csv in a spreadsheet or any editor: the numbering is the order's own, so the number on the sheet is the number on the tube.",
         params: &[
@@ -1447,6 +1464,19 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels, sequences: bool) -> Va
     let place = |x: i64| if len > 0 { x.rem_euclid(len) + 1 } else { 0 };
     let parent_len = row.parent.length as i64;
     let opening = opening_of(out, &row.parent.name, parent_len, row.parent.circular);
+    // WHICH MOLECULE EACH OLIGO PRIMES. An oligo's `from`/`to` are a footprint on whatever it
+    // anneals to, and until now the plan never said what that was — so a drawing that put the
+    // primers on the parent put an insert's primers on the parent, at whatever coordinate the
+    // insert happened to give. Only the piece that amplifies knows, and it has known all along.
+    let primes: HashMap<usize, &str> = out
+        .pieces
+        .iter()
+        .filter_map(|p| match &p.source {
+            Source::Amplify { template, oligos, .. } => Some((template.as_str(), *oligos)),
+            _ => None,
+        })
+        .flat_map(|(template, (f, r))| [(f, template), (r, template)])
+        .collect();
     json!({
         "line": row.line,
         "name": row.name,
@@ -1461,7 +1491,7 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels, sequences: bool) -> Va
         // said. Without it a drawing has to go looking for the primer in the sequence, which is
         // an answer to a different question: where does this oligo anneal, rather than where did
         // the method put it.
-        "oligos": out.oligos.iter().map(|o| json!({
+        "oligos": out.oligos.iter().enumerate().map(|(i, o)| json!({
             "name": o.name,
             "what": o.what,
             "sequence": o.primer.sequence,
@@ -1469,6 +1499,10 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels, sequences: bool) -> Va
             "anneals": o.primer.anneal,
             "from": o.primer.start as i64 + 1,
             "to": o.primer.end as i64 + 1,
+            // The molecule `from` and `to` are counted on. Null for an oligo that primes nothing
+            // the plan amplifies — a bridging oligo is ordered and is in no product at all — and
+            // a reader with no `on` must not place it on anything.
+            "on": primes.get(&i).map(|t| json!(t)).unwrap_or(Value::Null),
             "forward": o.primer.forward,
             "tm": o.primer.tm,
             "gc": o.primer.gc,
@@ -1497,9 +1531,21 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels, sequences: bool) -> Va
         // temperature every seam in it was solved to. Gibson settles on a single temperature for
         // the whole reaction, works it out, and until now dropped it on the floor here — it
         // reached a sheet only after the job had been frozen.
+        // Each tube's own seams sit under it as well as in the flat list below. Which tube makes
+        // the bonds is the difference between a recipe and a guess: restriction digests in one
+        // and ligates in the next, and a reader given only the flat list cannot tell which step
+        // closes the ring. The flat list stays — it is what the panel and the assembly read.
         "reactions": out.reactions.iter().map(|r| json!({
             "step": r.step,
             "pieces": r.pieces.iter().filter_map(|i| out.pieces.get(*i)).map(|p| labels.label_of(p)).collect::<Vec<_>>(),
+            "seams": r.seams.iter().map(|s| json!({
+                "reads": s.reads,
+                "bp": s.reads.len(),
+                "tm": s.tm,
+                "unambiguous": s.unambiguous(),
+                "from": place(s.child_start),
+                "to": place(s.child_end),
+            })).collect::<Vec<_>>(),
             "one_temperature": r.one_temperature.map(|t| json!({ "asked_for": t.asked_for, "settled_at": t.settled_at })),
             "enzymes": r.enzymes,
             "kinase": r.kinase,
@@ -1559,6 +1605,22 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels, sequences: bool) -> Va
             // pieces join, so it is the one measurement a reader checks before believing one.
             "left_arm": piece.left.carry_bases.len(),
             "right_arm": piece.right.carry_bases.len(),
+            // WHICH MOLECULE THIS PIECE COMES OFF, and the oligos that make it. `what` says both
+            // in a sentence a person reads; these say them in a form a drawing can use without
+            // taking that sentence apart. Null for a piece nobody makes from anything — a
+            // fragment that arrives in the post comes off nothing.
+            "off": match &piece.source {
+                Source::Amplify { template, .. } => json!(template),
+                Source::Cut { construct, .. } | Source::Have { construct } => json!(construct),
+                Source::Order { .. } => Value::Null,
+            },
+            "oligos": match &piece.source {
+                Source::Amplify { oligos: (f, r), .. } => [*f, *r]
+                    .iter()
+                    .filter_map(|i| out.oligos.get(*i).map(|o| json!(o.name)))
+                    .collect::<Vec<_>>(),
+                _ => Vec::new(),
+            },
         })).collect::<Vec<_>>(),
         // THE OPENING, WHICH IS THE QUESTION A PERSON ASKS FIRST: where does my plasmid open,
         // and what am I replacing? `said` is the cell as they wrote it; `keeps` and `removes` are
@@ -1612,6 +1674,19 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels, sequences: bool) -> Va
             })),
             _ => None,
         }).collect::<Vec<_>>(),
+        // THE CHILD'S OWN BASES, so it can be looked at before anyone pays for it. A piece's
+        // `bases` is the strand a supplier is sent, which for a method whose tails an enzyme
+        // takes off is not what lands: nobody could rebuild the child from the pieces, and until
+        // now the only way to see one was to freeze the job. Only under `sequences`, because it
+        // is the whole molecule and most readers want the length.
+        "makes": match (&out.child, sequences) {
+            (Some(child), true) => json!({
+                "sequence": child.sequence,
+                "circular": child.circular,
+                "features": child.features.iter().map(super::build::wire_feature).collect::<Vec<_>>(),
+            }),
+            _ => Value::Null,
+        },
     })
 }
 
@@ -1624,45 +1699,70 @@ fn child_row(row: &Resolved, out: &Plan, labels: &Labels, sequences: bool) -> Va
 
 const ORDERS: &str = "orders";
 
-fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
-    let job = open_job(session, &args.str("job")?)?;
-    let held = Held::read(session)?;
-    let (made, skipped) = resolve_all(&job, &held);
-    let only = args.strings("only");
-    // THE SAME METHOD PER ROW AS `plan_job` USES. Freezing is where a wrong method stops being a
-    // wrong answer on screen and becomes a wrong plasmid written to disk under the right name.
-    let methods = methods_named(&job, &made)?;
+/// WHAT AN ORDER IS WRITTEN FROM, worked out once.
+///
+/// Freezing an order and saving its sheet are the same arithmetic over the same table, and the
+/// one difference is where the answer goes: into the project, or into a file somebody picked.
+/// They were one function with two callers waiting to happen, and two copies of a plan is how a
+/// saved sheet comes to disagree with the order it is a copy of.
+struct Worked {
+    job: Job,
+    /// Held because every plan below borrows the row it was planned from.
+    made: Vec<Resolved>,
+    skipped: Vec<Skipped>,
+    methods: HashMap<String, Method>,
+    held: Held,
+}
 
-    let mut planned: Vec<(&Resolved, Plan, Construct)> = Vec::new();
-    for row in &made {
-        if !only.is_empty() && !only.iter().any(|n| n == &row.name) {
-            continue;
-        }
-        // The listing already read it; reading it again would walk the whole project to find a
-        // construct that is in hand.
-        let Some(parent) = held.get(&row.parent.id).cloned() else {
-            return fail(format!("\"{}\" is in the project's listing but could not be read", row.parent.name));
-        };
-        let out = plan(&parent, &row.at, &row.inserts, method_for(row, &methods, &job));
-        if out.planned() {
-            planned.push((row, out, parent));
-        }
+impl Worked {
+    fn read(session: &Session, given: &str) -> Result<Worked, Failure> {
+        let job = open_job(session, given)?;
+        let held = Held::read(session)?;
+        let (made, skipped) = resolve_all(&job, &held);
+        // THE SAME METHOD PER ROW AS `plan_job` USES. Freezing is where a wrong method stops
+        // being a wrong answer on screen and becomes a wrong plasmid written to disk under the
+        // right name.
+        let methods = methods_named(&job, &made)?;
+        Ok(Worked { job, made, skipped, methods, held })
     }
+
+    /// The lines that planned, each with what it makes and the parent it stands on. `only` keeps
+    /// the children it names and nothing else; empty keeps them all.
+    fn plans(&self, only: &[String]) -> Result<Vec<(&Resolved, Plan, Construct)>, Failure> {
+        let mut planned: Vec<(&Resolved, Plan, Construct)> = Vec::new();
+        for row in &self.made {
+            if !only.is_empty() && !only.iter().any(|n| n == &row.name) {
+                continue;
+            }
+            // The listing already read it; reading it again would walk the whole project to find
+            // a construct that is in hand.
+            let Some(parent) = self.held.get(&row.parent.id).cloned() else {
+                return fail(format!("\"{}\" is in the project's listing but could not be read", row.parent.name));
+            };
+            let out = plan(&parent, &row.at, &row.inserts, method_for(row, &self.methods, &self.job));
+            if out.planned() {
+                planned.push((row, out, parent));
+            }
+        }
+        Ok(planned)
+    }
+}
+
+fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let worked = Worked::read(session, &args.str("job")?)?;
+    let (job, skipped) = (&worked.job, &worked.skipped);
+    let planned = worked.plans(&args.strings("only"))?;
     if planned.is_empty() {
         return fail("nothing to freeze: no line planned");
     }
 
-    let folder = order_folder(session, &job, args.opt_str("label")?)?;
-    let pieces: Vec<(String, Vec<(String, String)>)> = planned.iter().map(|(row, out, _)| (row.name.clone(), buyable(out))).collect();
-    let designs: Vec<DesignPieces> = pieces.iter().map(|(n, p)| DesignPieces { design: n, pieces: p }).collect();
-    let order = order_across(&designs);
-
-    let things = things(&planned.iter().map(|(_, out, _)| out).collect::<Vec<_>>());
+    let folder = order_folder(session, job, args.opt_str("label")?)?;
     let project = session.project();
-    project.write_input_file(&folder, "order.csv", &order_sheet(&order, &things))?;
-    project.write_input_file(&folder, "pcr.csv", &pcr_sheet(&planned))?;
-    project.write_input_file(&folder, "assembly.csv", &assembly_sheet(&planned, &order))?;
-    project.write_input_file(&folder, "arrived.csv", &arrived_sheet(&order, &planned))?;
+    let written_sheets = sheets(&planned);
+    for sheet in &written_sheets {
+        project.write_input_file(&folder, &format!("{}.csv", sheet.name), &csv(&sheet.rows))?;
+    }
+    let to_order = written_sheets.first().map_or(0, |s| s.rows.len().saturating_sub(1));
 
     let mut written = Vec::new();
     for (row, out, parent) in &planned {
@@ -1688,17 +1788,77 @@ fn freeze_job(session: &Session, args: &Args) -> Result<Value, Failure> {
         written.push(json!({ "name": row.name, "plasmid": refs::slashed(&kept.path), "length": child.sequence.len() }));
     }
 
-    project.write_folder_meta(&folder, &record(&job, &planned))?;
+    project.write_folder_meta(&folder, &record(job, &planned))?;
 
     Ok(json!({
         "job": job.folder,
         "order": folder,
         "method": job.method.name,
         "plasmids": written,
-        "to_order": order.pieces.len(),
-        "sheets": ["order.csv", "pcr.csv", "assembly.csv", "arrived.csv"],
+        "to_order": to_order,
+        "sheets": written_sheets.iter().map(|s| format!("{}.csv", s.name)).collect::<Vec<_>>(),
         "skipped": skipped.iter().map(|s| json!({ "line": s.line, "name": s.name, "why": s.why })).collect::<Vec<_>>(),
     }))
+}
+
+/// The same four sheets a freeze writes into the order's folder, as one workbook somebody can
+/// take away: the one thing a plan is FOR is being bought and done, and until now the only way
+/// out of Bios was the folder a freeze had already written.
+fn save_order_sheet(session: &Session, args: &Args) -> Result<Value, Failure> {
+    let worked = Worked::read(session, &args.str("job")?)?;
+    let planned = worked.plans(&args.strings("only"))?;
+    if planned.is_empty() {
+        return fail("nothing to save: no line planned");
+    }
+    let given = args.str("file")?;
+    let path = match given.strip_prefix("~/") {
+        Some(rest) => std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(rest)).unwrap_or_else(|| given.clone().into()),
+        None => std::path::PathBuf::from(&given),
+    };
+    if !path.is_absolute() {
+        return fail(format!("{given} is not a full path; give the file's absolute path"));
+    }
+    if path.starts_with(session.project().root()) {
+        return fail("that path is inside the project; a sheet saved out of Bios goes outside it, and a frozen order already keeps its own copy");
+    }
+    let sheets = sheets(&planned);
+    let tabs: Vec<bios_core::build::Tab<'_>> =
+        sheets.iter().map(|s| bios_core::build::Tab { name: s.name, rows: &s.rows, widths: s.widths }).collect();
+    let bytes = bios_core::build::workbook(&tabs);
+    bios_project::write_outside_bytes(&path, &bytes, args.opt_bool("overwrite")? == Some(true))?;
+    Ok(json!({
+        "job": worked.job.folder,
+        "file": path.display().to_string(),
+        "tabs": sheets.iter().map(|s| json!({ "name": s.name, "rows": s.rows.len().saturating_sub(1) })).collect::<Vec<_>>(),
+        "children": planned.len(),
+    }))
+}
+
+/// ONE SHEET AND THE SAME SHEET WHEREVER IT GOES. The csv written into an order's folder and the
+/// tab in a workbook somebody saved are the same rows: a sheet is built once, here, and the
+/// caller decides whether it becomes a file in the project or a page of a spreadsheet.
+struct Sheet {
+    /// Its file is `<name>.csv`, and its tab in a workbook carries the same word.
+    name: &'static str,
+    /// The header row first, then one row per thing.
+    rows: Vec<Vec<String>>,
+    /// How wide each column opens in a spreadsheet, in characters.
+    widths: &'static [u32],
+}
+
+/// The four sheets an order is written as: what to buy, what to make before anything is
+/// assembled, what goes in which tube, and what to weigh when it all turns up.
+fn sheets(planned: &[(&Resolved, Plan, Construct)]) -> Vec<Sheet> {
+    let pieces: Vec<(String, Vec<(String, String)>)> = planned.iter().map(|(row, out, _)| (row.name.clone(), buyable(out))).collect();
+    let designs: Vec<DesignPieces> = pieces.iter().map(|(n, p)| DesignPieces { design: n, pieces: p }).collect();
+    let order = order_across(&designs);
+    let things = things(&planned.iter().map(|(_, out, _)| out).collect::<Vec<_>>());
+    vec![
+        Sheet { name: "order", rows: order_rows(&order, &things), widths: &[5, 24, 10, 26, 9, 80, 40] },
+        Sheet { name: "pcr", rows: pcr_rows(planned), widths: &[24, 24, 22, 22, 9] },
+        Sheet { name: "assembly", rows: assembly_rows(planned, &order), widths: &[10, 24, 26, 20, 13, 40] },
+        Sheet { name: "arrived", rows: arrived_rows(&order, planned), widths: &[8, 24, 9, 40, 11] },
+    ]
 }
 
 /// A new folder under `orders/`, never one that is already there: a frozen order is never
@@ -1762,18 +1922,18 @@ fn row(cells: &[&str]) -> Vec<String> {
 }
 
 /// What arrives in the post. Each distinct thing once, numbered, and the numbers never move.
-fn order_sheet(order: &bios_core::build::FolderOrder, things: &[(String, Thing)]) -> String {
+fn order_rows(order: &bios_core::build::FolderOrder, things: &[(String, Thing)]) -> Vec<Vec<String>> {
     let mut rows = vec![row(&["#", "name", "kind", "what", "length", "sequence", "notes"])];
     for p in &order.pieces {
         let (kind, what, notes) = order_row(p, things);
         rows.push(row(&[&p.n.to_string(), &p.name, kind, &what, &p.length.to_string(), &p.order, &notes]));
     }
-    csv(&rows)
+    rows
 }
 
 /// Pieces nobody sells you. A piece made by PCR has to be made before anything is assembled, and
 /// leaving this out is how a plan reads as finished when it is a step short.
-fn pcr_sheet(planned: &[(&Resolved, Plan, Construct)]) -> String {
+fn pcr_rows(planned: &[(&Resolved, Plan, Construct)]) -> Vec<Vec<String>> {
     let mut rows = vec![row(&["piece", "template", "forward", "reverse", "length"])];
     let mut seen: Vec<String> = Vec::new();
     for (_, out, _) in planned {
@@ -1788,7 +1948,7 @@ fn pcr_sheet(planned: &[(&Resolved, Plan, Construct)]) -> String {
             rows.push(row(&[&piece.name, template, &f, &r, &product_bp.to_string()]));
         }
     }
-    csv(&rows)
+    rows
 }
 
 fn name_of(out: &Plan, i: usize) -> String {
@@ -1872,12 +2032,12 @@ fn source_says(piece: &bios_core::plan::kernel::Piece, out: &Plan) -> String {
 /// cut, a backbone you amplified. Both have to be weighed to pipette equimolar, so both are
 /// here. An earlier version of this sheet listed the order and nothing else, which left the cut
 /// vector off the bench sheet entirely and put the two primers of a PCR on it instead.
-fn arrived_sheet(order: &bios_core::build::FolderOrder, planned: &[(&Resolved, Plan, Construct)]) -> String {
+fn arrived_rows(order: &bios_core::build::FolderOrder, planned: &[(&Resolved, Plan, Construct)]) -> Vec<Vec<String>> {
     let mut rows = vec![row(&["piece", "name", "length", "what", "ng_per_ul"])];
     for (label, piece, out) in tube_pieces(order, planned) {
         rows.push(row(&[&label, &piece.name, &piece.length().to_string(), &source_says(piece, out), ""]));
     }
-    csv(&rows)
+    rows
 }
 
 /// Every distinct thing that goes in any tube of this order, labelled once and for all.
@@ -1911,7 +2071,7 @@ fn number_of(order: &bios_core::build::FolderOrder, strand: &str) -> Option<usiz
     order.pieces.iter().find(|p| bases_key(&p.order) == key).map(|p| p.n)
 }
 
-fn assembly_sheet(planned: &[(&Resolved, Plan, Construct)], order: &bios_core::build::FolderOrder) -> String {
+fn assembly_rows(planned: &[(&Resolved, Plan, Construct)], order: &bios_core::build::FolderOrder) -> Vec<Vec<String>> {
     let mut rows = vec![row(&["reaction", "makes", "pieces", "step", "temperature", "notes"])];
     let labels = tube_pieces(order, planned);
     let mut n = 0;
@@ -1941,5 +2101,5 @@ fn assembly_sheet(planned: &[(&Resolved, Plan, Construct)], order: &bios_core::b
             rows.push(row(&[&format!("A{n}"), &child.name, &numbers, &reaction.step, &temperature, &notes.join(" ")]));
         }
     }
-    csv(&rows)
+    rows
 }

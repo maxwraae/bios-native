@@ -4,6 +4,7 @@
 
 mod app;
 mod layers;
+mod licences;
 mod release;
 mod ship;
 mod smoke;
@@ -20,6 +21,8 @@ cargo xtask <command>
   ci        fmt --check, clippy -D warnings, test, assets, layers; with BIOS_PRIVATE_FIXTURES
             set, also the tests on answers recorded from private data kept in that folder
   assets    every asset file has a row in ATTRIBUTION.md
+  licences  every dependency's licence and source is one deny.toml allows, and THIRD-PARTY.md
+            still credits what Bios is built from (BIOS_WRITE_NOTICES=1 rewrites it)
   layers    crates depend only on lower layers; only the drawing crates use the UI toolkit
   app       build Bios as a macOS application in dist/Bios.app, for this machine
   ship <host> [--no-check]
@@ -34,6 +37,7 @@ fn main() -> ExitCode {
     let result = match std::env::args().nth(1).as_deref() {
         Some("ci") => root().and_then(|r| ci(&r)),
         Some("assets") => root().and_then(|r| assets_check(&r)),
+        Some("licences") => root().and_then(|r| licences::run(&r)),
         Some("layers") => root().and_then(|r| layers::run(&r)),
         Some("app") => root().and_then(|r| app::run(&r)),
         Some("smoke") => root().and_then(|r| smoke::run(&r)),

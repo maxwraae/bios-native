@@ -128,17 +128,36 @@ if command -v gemini >/dev/null 2>&1; then
   fi
 fi
 
-# Apps with no command line keep their servers in an `mcpServers` JSON file. It is edited with
-# JavaScript, which every Mac has (osascript), so the rest of the file is kept exactly as data.
-# A file that is not a JSON object is left as it is: it belongs to the app, and a guess could
-# break it. The file as it was is kept beside it.
-entry=$(printf '{"command":"%s","args":["mcp"]}' "$(printf '%s' "$cli" | sed 's/\\/\\\\/g; s/"/\\"/g')")
+# xAI's own command line, which keeps its servers in ~/.grok/config.toml and adds one itself.
+if command -v grok >/dev/null 2>&1; then
+  grok mcp remove bios >/dev/null 2>&1 || true
+  if grok mcp add bios -- "$cli" mcp >/dev/null 2>&1; then
+    echo "Connected to Grok Build as \"bios\"."
+    done_for "Grok Build: start a new session."
+  else
+    echo "Connecting Grok Build did not work. Run this yourself:"
+    echo "  grok mcp add bios -- \"$cli\" mcp"
+  fi
+fi
+
+# Apps with no command line keep their servers in a settings file of their own: a JSON one under
+# `mcpServers` (the Claude app, Cursor, Windsurf, Cline), under `context_servers` (Zed) or under
+# `mcp.servers` (opencode), and a TOML one under `[mcp_servers]` (the ChatGPT app, which reads
+# Codex's). A JSON file is edited with JavaScript, which every Mac has (osascript), so the rest of
+# the file is kept exactly as data. A file that is not a JSON object, or whose servers are not
+# one, is left as it is: it belongs to the app, and a guess could break it. The file as it was is
+# kept beside it.
+esc=$(printf '%s' "$cli" | sed 's/\\/\\\\/g; s/"/\\"/g')
+entry=$(printf '{"command":"%s","args":["mcp"]}' "$esc")
+local_entry=$(printf '{"type":"local","command":["%s","mcp"],"enabled":true}' "$esc")
+
+# put_server <file> <keys, as a.b> <shape: command-args or local>
 put_server() {
   [ -f "$1" ] && cp "$1" "$1.before-bios"
-  osascript -l JavaScript - "$1" "$cli" >/dev/null 2>&1 <<'JS'
+  osascript -l JavaScript - "$1" "$cli" "$2" "$3" >/dev/null 2>&1 <<'JS'
 ObjC.import('Foundation')
 function run(argv) {
-  const [file, cli] = argv
+  const [file, cli, keys, shape] = argv
   let config = {}
   if ($.NSFileManager.defaultManager.fileExistsAtPath(file)) {
     const text = $.NSString.stringWithContentsOfFileEncodingError(file, $.NSUTF8StringEncoding, null)
@@ -148,18 +167,37 @@ function run(argv) {
   }
   const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
   if (!isObject(config)) throw new Error('not an object')
-  if (config.mcpServers === undefined) config.mcpServers = {}
-  if (!isObject(config.mcpServers)) throw new Error('mcpServers is not an object')
-  config.mcpServers.bios = { command: cli, args: ['mcp'] }
+  let at = config
+  for (const key of keys.split('.')) {
+    if (at[key] === undefined) at[key] = {}
+    if (!isObject(at[key])) throw new Error(key + ' is not an object')
+    at = at[key]
+  }
+  at.bios = shape === 'local' ? { type: 'local', command: [cli, 'mcp'], enabled: true } : { command: cli, args: ['mcp'] }
   const out = $(JSON.stringify(config, null, 2) + '\n')
   if (!out.writeToFileAtomicallyEncodingError(file, true, $.NSUTF8StringEncoding, null)) throw new Error('unwritable')
 }
 JS
 }
 
+# connect_app <name> <folder> <file name> <keys> <shape> <step>. The folder says whether the app
+# is on this computer: nothing is made for one that is not.
+connect_app() {
+  [ -d "$2" ] || return 0
+  shape_entry=$entry
+  [ "$5" = local ] && shape_entry=$local_entry
+  if put_server "$2/$3" "$4" "$5"; then
+    echo "Connected to $1 as \"bios\"."
+    done_for "$1: $6"
+  else
+    echo "Connecting $1 did not work: $2/$3 could not be read. Add this under \"$4\" there:"
+    echo "  \"bios\": $shape_entry"
+  fi
+}
+
 desktop="$HOME/Library/Application Support/Claude"
 if [ -d "$desktop" ]; then
-  if put_server "$desktop/claude_desktop_config.json"; then
+  if put_server "$desktop/claude_desktop_config.json" mcpServers command-args; then
     echo "Connected to the Claude app as \"bios\"."
     done_for "Claude app: quit it (Cmd-Q) and open it again."
   else
@@ -169,15 +207,73 @@ if [ -d "$desktop" ]; then
   fi
 fi
 
-if [ -d "$HOME/.cursor" ]; then
-  if put_server "$HOME/.cursor/mcp.json"; then
-    echo "Connected to Cursor as \"bios\"."
-    done_for "Cursor: restart it."
+connect_app Cursor "$HOME/.cursor" mcp.json mcpServers command-args "restart it."
+# Windsurf's newer builds keep the same file under another name; whichever folder is there is told.
+connect_app Windsurf "$HOME/.codeium/windsurf" mcp_config.json mcpServers command-args "restart it."
+connect_app Windsurf "$HOME/.config/devin" mcp_config.json mcpServers command-args "restart it."
+connect_app Zed "$HOME/.config/zed" settings.json context_servers command-args "restart it."
+connect_app Cline "$HOME/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings" \
+  cline_mcp_settings.json mcpServers command-args "reload VS Code."
+connect_app opencode "$HOME/.config/opencode" opencode.json mcp.servers local "start a new session."
+
+# The ChatGPT app reads Codex's own settings, ~/.codex/config.toml, so a Mac with the app and no
+# `codex` command line — which is most of them — is connected by writing that file. TOML, and
+# there is no TOML reader here, so only the two plain cases are written: a file with no
+# `[mcp_servers.bios]` has one added at its end, and one that has that block has it replaced.
+# Anything less plain (an `mcp_servers = { … }` on one line, a `bios = { … }` key) is left alone
+# with the lines to add printed, because appending to it would make two keys of one name and
+# Codex and the app would refuse the whole file.
+toml_entry="[mcp_servers.bios]
+command = \"$esc\"
+args = [\"mcp\"]"
+if [ -d /Applications/ChatGPT.app ] || [ -d "$HOME/Applications/ChatGPT.app" ]; then
+  codex_config=$HOME/.codex/config.toml
+  if [ ! -f "$codex_config" ]; then
+    mkdir -p "$HOME/.codex"
+    printf '%s\n' "$toml_entry" > "$codex_config"
+    chatgpt=yes
+  elif grep -Eq '^[[:space:]]*(mcp_servers[[:space:]]*=|bios[[:space:]]*=|\[mcp_servers\.bios\.)' "$codex_config"; then
+    chatgpt=no
   else
-    echo "Connecting Cursor did not work: ~/.cursor/mcp.json could not be read. Add this under"
-    echo "\"mcpServers\" there:"
-    echo "  \"bios\": $entry"
+    cp "$codex_config" "$codex_config.before-bios"
+    # Every line but the old [mcp_servers.bios] block, which runs to the next [header] or the end.
+    awk '/^[[:space:]]*\[/ { ours = ($0 ~ /^[[:space:]]*\[mcp_servers\.bios\][[:space:]]*$/) }
+         !ours { print }' "$codex_config.before-bios" > "$codex_config.bios-new"
+    printf '\n%s\n' "$toml_entry" >> "$codex_config.bios-new"
+    mv "$codex_config.bios-new" "$codex_config"
+    chatgpt=yes
   fi
+  # Read back before saying it is connected.
+  if [ "$chatgpt" = yes ] && grep -q "^command = \"$esc\"\$" "$codex_config"; then
+    echo "Connected to the ChatGPT app as \"bios\"."
+    done_for "ChatGPT app: quit it and open it again."
+  else
+    echo "Connecting the ChatGPT app did not work: $codex_config is not plain enough to add to"
+    echo "safely. Add this yourself:"
+    printf '%s\n' "$toml_entry" | sed 's/^/  /'
+  fi
+fi
+
+# Goose and Continue keep their servers in YAML, which nothing here rewrites: a person's comments
+# and quoting are their own. The lines to add are printed instead.
+if [ -f "$HOME/.config/goose/config.yaml" ]; then
+  echo "Goose is on this computer. Add these lines to ~/.config/goose/config.yaml yourself, then"
+  echo "start a new session:"
+  echo "  extensions:"
+  echo "    bios:"
+  echo "      type: stdio"
+  echo "      cmd: \"$esc\""
+  echo "      args: [\"mcp\"]"
+  echo "      enabled: true"
+fi
+
+if [ -f "$HOME/.continue/config.yaml" ]; then
+  echo "Continue is on this computer. Add these lines to ~/.continue/config.yaml yourself, then"
+  echo "reload your editor:"
+  echo "  mcpServers:"
+  echo "    - name: bios"
+  echo "      command: \"$esc\""
+  echo "      args: [\"mcp\"]"
 fi
 
 echo

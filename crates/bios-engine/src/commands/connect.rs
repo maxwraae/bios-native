@@ -11,7 +11,7 @@ use crate::{Args, CommandSpec, Effect, Failure, Kind, Param, Run, Session, conne
 
 pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
     name: "connect_agents",
-    description: "Connect the agents on this computer to this copy of Bios, as the installers do: Claude Code, Codex and Gemini CLI through their own `mcp add`, and the Claude app and Cursor by adding \"bios\" under \"mcpServers\" in their settings file, keeping everything else in it. An earlier \"bios\" is replaced, so each one points at this copy. A settings file that is not valid JSON is left as it is. Says, for each agent, whether it was connected, is not on this computer, or did not work and why; the one step left for its tools to appear; and how to connect it by hand.",
+    description: "Connect the agents on this computer to this copy of Bios, as the installers do: Claude Code, Codex, Gemini CLI and Grok Build through their own `mcp add`; the Claude app, Cursor, Windsurf, Zed, Cline and opencode by adding \"bios\" where each keeps its servers in its settings file; and the ChatGPT app through Codex's own `~/.codex/config.toml`, which it reads. Everything else in a settings file is kept as it was, and an earlier \"bios\" is replaced, so each one points at this copy. A file that is not valid JSON or TOML is left as it is. Goose and Continue keep their settings in YAML, which Bios does not rewrite: for those it gives the lines to add. Says, for each agent, whether it was connected, is not on this computer, is to be added by hand, or did not work and why; the one step left for its tools to appear; and how to connect it by hand.",
     params: &[Param {
         name: "dry_run",
         kind: Kind::Boolean,

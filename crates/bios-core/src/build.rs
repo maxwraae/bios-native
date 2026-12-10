@@ -310,69 +310,124 @@ fn xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
-/// The same four columns as a real `.xlsx`.
+/// One sheet of a workbook: the name on its tab, and its rows with the header row first.
+pub struct Tab<'a> {
+    pub name: &'a str,
+    pub rows: &'a [Vec<String>],
+    /// How wide each column opens, in characters. Short of a column, the rest take the default.
+    pub widths: &'a [u32],
+}
+
+/// The letter of a column, 0-based: A, B, … Z, AA. A sheet of more than 702 columns is not one
+/// anybody is reading, so the third letter is not written.
+fn column(mut i: usize) -> String {
+    let mut out = String::new();
+    loop {
+        let letter = char::from(b'A' + (i % 26) as u8);
+        out.insert(0, letter);
+        match i / 26 {
+            0 => return out,
+            next => i = next - 1,
+        }
+    }
+}
+
+/// Several sheets as one real `.xlsx`.
 ///
-/// A workbook is a zip of XML, and this writes the five files a spreadsheet needs and nothing
-/// else: no styles, no shared strings (inline strings are valid and mean one file fewer), no
-/// theme. It is what an order form wants — one sheet, one row per piece.
-pub fn order_xlsx(pieces: &[OrderPiece], sheet: &str) -> Vec<u8> {
-    let cell_text = |col: &str, r: usize, v: &str| format!("<c r=\"{col}{r}\" t=\"inlineStr\"><is><t>{}</t></is></c>", xml(v));
-    let cell_num = |col: &str, r: usize, v: usize| format!("<c r=\"{col}{r}\"><v>{v}</v></c>");
-    let mut rows = format!(
-        "<row r=\"1\">{}{}{}{}</row>",
-        cell_text("A", 1, "#"),
-        cell_text("B", 1, "name"),
-        cell_text("C", 1, "length"),
-        cell_text("D", 1, "sequence")
-    );
-    for (i, p) in pieces.iter().enumerate() {
-        let r = i + 2;
-        rows.push_str(&format!(
-            "<row r=\"{r}\">{}{}{}{}</row>",
-            cell_num("A", r, p.n),
-            cell_text("B", r, &p.name),
-            cell_num("C", r, p.length),
-            cell_text("D", r, &p.order)
+/// A workbook is a zip of XML, and this writes the four files a spreadsheet needs plus one per
+/// sheet, and nothing else: no styles, no shared strings (inline strings are valid and mean one
+/// file fewer), no theme.
+///
+/// A body cell that is nothing but digits is written as a number, so that lengths and the
+/// numbers on the tubes sort and add up in the spreadsheet rather than sitting there as text.
+/// The header row is always text, and so is anything else — a sequence cannot be all digits.
+pub fn workbook(tabs: &[Tab<'_>]) -> Vec<u8> {
+    let mut overrides = String::new();
+    let mut sheets = String::new();
+    let mut book_rels = String::new();
+    // Each sheet's XML is held until the zip is written, since the parts are named by index.
+    let mut parts: Vec<(String, String)> = Vec::new();
+    for (s, tab) in tabs.iter().enumerate() {
+        let n = s + 1;
+        let mut rows = String::new();
+        for (i, cells) in tab.rows.iter().enumerate() {
+            let r = i + 1;
+            rows.push_str(&format!("<row r=\"{r}\">"));
+            for (c, value) in cells.iter().enumerate() {
+                let at = format!("{}{r}", column(c));
+                let number = r > 1 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
+                if number {
+                    rows.push_str(&format!("<c r=\"{at}\"><v>{value}</v></c>"));
+                } else {
+                    rows.push_str(&format!("<c r=\"{at}\" t=\"inlineStr\"><is><t>{}</t></is></c>", xml(value)));
+                }
+            }
+            rows.push_str("</row>");
+        }
+        let cols: String = tab
+            .widths
+            .iter()
+            .enumerate()
+            .map(|(c, w)| format!("<col min=\"{}\" max=\"{}\" width=\"{w}\" customWidth=\"1\"/>", c + 1, c + 1))
+            .collect();
+        let cols = if cols.is_empty() { String::new() } else { format!("<cols>{cols}</cols>") };
+        parts.push((
+            format!("xl/worksheets/sheet{n}.xml"),
+            format!(
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
+{cols}<sheetData>{rows}</sheetData></worksheet>"
+            ),
+        ));
+        overrides.push_str(&format!(
+            "<Override PartName=\"/xl/worksheets/sheet{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
+        ));
+        sheets.push_str(&format!("<sheet name=\"{}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>", xml(tab.name)));
+        book_rels.push_str(&format!(
+            "<Relationship Id=\"rId{n}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{n}.xml\"/>"
         ));
     }
-    let sheet_xml = format!(
+    let content_types = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
-<cols><col min=\"1\" max=\"1\" width=\"5\" customWidth=\"1\"/><col min=\"2\" max=\"2\" width=\"24\" customWidth=\"1\"/>\
-<col min=\"3\" max=\"3\" width=\"9\" customWidth=\"1\"/><col min=\"4\" max=\"4\" width=\"80\" customWidth=\"1\"/></cols>\
-<sheetData>{rows}</sheetData></worksheet>"
-    );
-    let content_types = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
 <Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
 <Default Extension=\"xml\" ContentType=\"application/xml\"/>\
 <Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
-<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\
-</Types>";
+{overrides}</Types>"
+    );
     let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
 <Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\
-</Relationships>";
+</Relationships>"
+        .to_string();
     let workbook = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
-<sheets><sheet name=\"{}\" sheetId=\"1\" r:id=\"rId1\"/></sheets></workbook>",
-        xml(sheet)
+<sheets>{sheets}</sheets></workbook>"
     );
-    let workbook_rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
+    let workbook_rels = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
 <Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>\
-</Relationships>";
-    zip(&[
-        ("[Content_Types].xml", content_types),
-        ("_rels/.rels", rels),
+{book_rels}</Relationships>"
+    );
+    let mut files: Vec<(&str, &str)> = vec![
+        ("[Content_Types].xml", &content_types),
+        ("_rels/.rels", &rels),
         ("xl/workbook.xml", &workbook),
-        ("xl/_rels/workbook.xml.rels", workbook_rels),
-        ("xl/worksheets/sheet1.xml", &sheet_xml),
-    ])
+        ("xl/_rels/workbook.xml.rels", &workbook_rels),
+    ];
+    files.extend(parts.iter().map(|(name, text)| (name.as_str(), text.as_str())));
+    zip(&files)
 }
 
-// ── A ZIP OF FIVE SMALL FILES ───────────────────────────────────────────────────────────────
+/// The same four columns as a real `.xlsx`: one sheet, one row per piece.
+pub fn order_xlsx(pieces: &[OrderPiece], sheet: &str) -> Vec<u8> {
+    let mut rows = vec![["#", "name", "length", "sequence"].map(str::to_string).to_vec()];
+    rows.extend(pieces.iter().map(|p| vec![p.n.to_string(), p.name.clone(), p.length.to_string(), p.order.clone()]));
+    workbook(&[Tab { name: sheet, rows: &rows, widths: &[5, 24, 9, 80] }])
+}
+
+// ── A ZIP OF A FEW SMALL FILES ──────────────────────────────────────────────────────────────
 //
 // Written here rather than taken from a crate, because a workbook of four columns needs exactly
 // this much of the format: entries stored rather than deflated (valid, and a spreadsheet opens

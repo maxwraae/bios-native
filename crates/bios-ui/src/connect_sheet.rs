@@ -40,12 +40,22 @@ pub fn row_text(agent: &Agent) -> String {
         Status::Found => "On this computer".into(),
         Status::NotFound => "Not on this computer".into(),
         Status::Connected => {
-            // "Claude Code: type /mcp and reconnect…" is the person's next step; the name is the row's.
-            let step = agent.next.as_deref().map(|n| n.split_once(": ").map_or(n, |(_, step)| step)).unwrap_or_default();
-            if step.is_empty() { "Connected.".into() } else { format!("Connected. {}", capitalised(step)) }
+            let step = step(agent);
+            if step.is_empty() { "Connected.".into() } else { format!("Connected. {}", capitalised(&step)) }
+        }
+        // Its settings are YAML, which Bios does not rewrite: the lines to add are under the row.
+        Status::Manual => {
+            let step = step(agent);
+            if step.is_empty() { "On this computer.".into() } else { format!("On this computer. {}", capitalised(&step)) }
         }
         Status::Failed => format!("{}.", capitalised(agent.why.as_deref().unwrap_or("It did not work"))),
     }
+}
+
+/// The person's next step without the agent's name, which the row says itself: "Claude Code: type
+/// /mcp and reconnect…" is "type /mcp and reconnect…".
+fn step(agent: &Agent) -> String {
+    agent.next.as_deref().map(|n| n.split_once(": ").map_or(n, |(_, step)| step)).unwrap_or_default().to_string()
 }
 
 fn capitalised(text: &str) -> String {
@@ -72,7 +82,14 @@ pub fn show(ui: &mut egui::Ui, top: egui::Pos2, sheet: &ConnectSheet) -> Option<
                 match &sheet.found {
                     None if sheet.busy => muted(ui, "Looking for agents on this computer…"),
                     None => {}
-                    Some(found) => body(ui, found, sheet.copied.as_deref(), &mut pressed),
+                    // A dozen agents, each with lines to add, is taller than a short window: the
+                    // agents scroll, so the buttons under them are always there to press.
+                    Some(found) => {
+                        let room = (ui.ctx().content_rect().height() - 260.0).max(240.0);
+                        egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                            body(ui, found, sheet.copied.as_deref(), &mut pressed);
+                        });
+                    }
                 }
                 if let Some(problem) = &sheet.problem {
                     ui.label(RichText::new(problem).font(theme::sans(theme::TOKENS.text.ui)).color(theme::TOKENS.color.danger_text));
@@ -111,10 +128,11 @@ fn body(ui: &mut egui::Ui, found: &Connection, copied: Option<&str>, pressed: &m
     ui.add_space(theme::TOKENS.space.xs);
     for agent in &found.agents {
         row(ui, agent);
-        if agent.status == Status::Failed {
-            match &agent.add_to {
-                Some(file) => muted(ui, &format!("Add this under \"mcpServers\" in {file} yourself:")),
-                None => muted(ui, "Run this yourself, in a terminal:"),
+        if agent.status == Status::Failed || agent.status == Status::Manual {
+            match (&agent.add_to, &agent.under) {
+                (Some(file), Some(under)) => muted(ui, &format!("Add this under {under} in {file} yourself:")),
+                (Some(file), None) => muted(ui, &format!("Add this in {file} yourself:")),
+                (None, _) => muted(ui, "Run this yourself, in a terminal:"),
             }
             well(ui, &agent.manual, copied, pressed);
         }
@@ -144,7 +162,8 @@ fn row(ui: &mut egui::Ui, agent: &Agent) {
     let (mark, color) = match agent.status {
         Status::Connected => (Some(lucide::CIRCLE_CHECK), theme::TOKENS.color.sana_green),
         Status::Failed => (Some(lucide::X), theme::TOKENS.color.danger_text),
-        Status::Found => (None, theme::TOKENS.color.ink),
+        // Found, not connected: a plain dot, as a dry run's rows have.
+        Status::Found | Status::Manual => (None, theme::TOKENS.color.ink),
         Status::NotFound => (Some(lucide::MINUS), theme::TOKENS.color.hairline_strong),
     };
     let ink = if agent.status == Status::NotFound { theme::TOKENS.color.muted } else { theme::TOKENS.color.ink };

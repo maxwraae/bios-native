@@ -54,8 +54,8 @@ impl Did {
         match self {
             Did::Typed { count, after } => format!("Typed {} after base {after}", bases(*count)),
             Did::Pasted { count, after } => format!("Pasted {} after base {after}", bases(*count)),
-            Did::PastedWith { count, after, annotations: 1 } => format!("Pasted {} with 1 annotation after base {after}", bases(*count)),
-            Did::PastedWith { count, after, annotations } => format!("Pasted {} with {annotations} annotations after base {after}", bases(*count)),
+            Did::PastedWith { count, after, annotations: 1 } => format!("Pasted {} with 1 feature after base {after}", bases(*count)),
+            Did::PastedWith { count, after, annotations } => format!("Pasted {} with {annotations} features after base {after}", bases(*count)),
             Did::Deleted { from, to } if from == to => format!("Deleted base {from}"),
             Did::Deleted { from, to } => format!("Deleted {from}..{to}"),
             Did::Replaced { from, to, count } => format!("Replaced {from}..{to} with {}", bases(*count)),
@@ -524,7 +524,7 @@ mod tests {
         assert_eq!(e.paste_with("AACCGGTTAACC", Some(&fragment)), Ok(true));
         let features = &e.construct().unwrap().features;
         assert_eq!(features.iter().map(|f| (f.name.as_str(), f.start, f.end)).collect::<Vec<_>>(), [("gene", 4, 11), ("gene", 18, 25)]);
-        assert_eq!(e.summary(), "Pasted 12 bases with 1 annotation after base 16");
+        assert_eq!(e.summary(), "Pasted 12 bases with 1 feature after base 16");
         // Something else was copied since, in another program: it is pasted as bases alone.
         assert_eq!(e.paste_with("ggg", Some(&fragment)), Ok(true));
         assert_eq!(e.construct().unwrap().features.len(), 2);

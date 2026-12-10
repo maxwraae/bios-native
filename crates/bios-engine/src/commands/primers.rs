@@ -1,7 +1,10 @@
 //! Primers. A primer is a `primer_bind` feature: a footprint on the plasmid and a direction. The
-//! oligo to order is always the plasmid's own bases there, so a primer can never disagree with
-//! the sequence it sits on.
+//! oligo to order is the plasmid's own bases there, unless the primer carries bases of its own that
+//! do not all pair: a mutagenic primer, or one found by Find with a mismatch or two. Those are kept
+//! in its `/sequence`, one base for every column of the footprint, and are what it orders, what a
+//! PCR makes from it and what the rows draw, the changes standing off the template.
 
+use bios_core::find_align::alignment_hits;
 use bios_core::search::{SearchOptions, find_binding_sites};
 use bios_core::{Construct, Feature, Segment, Strand, seq};
 use serde_json::{Map, Value, json};
@@ -21,13 +24,13 @@ const OLIGO: Param = Param {
     name: "sequence",
     kind: Kind::String,
     required: false,
-    description: "The primer's sequence, 5' to 3'. It is placed where it binds, on either strand and through the origin; it must bind exactly once.",
+    description: "The primer's sequence, 5' to 3'. Alone, it is placed where it binds, on either strand and through the origin: where it binds exactly, else where it fits best with mismatches, base for base; either way in one place only. With start/end it is kept on that footprint as it is, mismatches and all, and must be as long as the footprint.",
 };
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "add_primer",
-        description: "Add a primer (a primer_bind feature). Give start/end/strand, or just the primer's sequence and it is placed where it binds (it must bind exactly once). Returns the oligo to order.",
+        description: "Add a primer (a primer_bind feature). Give start/end/strand, or just the primer's sequence and it is placed where it binds, or both to keep an oligo whose bases do not all match the plasmid (a mutagenic primer) on that footprint. A primer may disagree with the plasmid: its bases are kept and the mismatches are drawn and reported. Returns the oligo to order and its mismatches.",
         params: &[
             PLASMID,
             VERSION,
@@ -42,7 +45,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "update_primer",
-        description: "Edit a primer: rename it, give it a new sequence (it moves to where that oligo binds; must bind exactly once), or change its footprint (start..end) and/or strand. Only a rename needs no version.",
+        description: "Edit a primer: rename it, give it a new sequence (it moves to where that oligo binds or fits best, mismatches kept; in one place only), or change its footprint (start..end) and/or strand. Only a rename needs no version.",
         params: &[
             PLASMID,
             ANY_VERSION,
@@ -121,10 +124,38 @@ pub(crate) fn find_primer(c: &Construct, reference: &str) -> Result<usize, Failu
     }
 }
 
-/// The oligo to order for a footprint: the plasmid's bases there, read 5' to 3' on its strand.
-pub(crate) fn oligo(c: &Construct, f: &Feature) -> String {
+/// The plasmid's bases under a primer's footprint, read 5' to 3' on its strand.
+fn footprint(c: &Construct, f: &Feature) -> String {
     let top = slice(c, f.start as i64 + 1, f.end as i64 + 1);
     if f.strand == Strand::Reverse { seq::revcomp(&top) } else { top }
+}
+
+/// The bases a primer carries of its own, 5' to 3', when they cover its footprint column for
+/// column. Anything else in `/sequence` (a tail written by another program, a footprint changed
+/// since) does not say what sits on each column, and is left alone.
+fn own_bases(c: &Construct, f: &Feature) -> Option<String> {
+    let said: String = f.note("sequence")?.first()?.split_whitespace().collect::<String>().to_uppercase();
+    (said.len() == f.span(c.len()) && !said.is_empty()).then_some(said)
+}
+
+/// The oligo to order for a primer: its own bases if it carries them, else the plasmid's.
+pub(crate) fn oligo(c: &Construct, f: &Feature) -> String {
+    own_bases(c, f).unwrap_or_else(|| footprint(c, f))
+}
+
+/// Gives a primer `bases` of its own, or none when they are the plasmid's anyway: a primer that
+/// pairs all along carries nothing, so it can never disagree with the bases it sits on.
+fn keep_bases(c: &Construct, f: &mut Feature, bases: Option<&str>) {
+    f.notes.retain(|(key, _)| key != "sequence");
+    if let Some(bases) = bases.filter(|b| !b.eq_ignore_ascii_case(&footprint(c, f))) {
+        f.notes.push(("sequence".into(), vec![bases.to_uppercase()]));
+    }
+}
+
+/// The 1-based places along an oligo, 5' to 3', where it does not pair with the plasmid.
+fn mismatches(c: &Construct, f: &Feature) -> Vec<usize> {
+    let (own, plasmid) = (oligo(c, f), footprint(c, f));
+    own.bytes().zip(plasmid.bytes()).enumerate().filter(|(_, (a, b))| !a.eq_ignore_ascii_case(b)).map(|(i, _)| i + 1).collect()
 }
 
 /// What a person needs to know about a primer: where it is, the oligo, and how many places it binds.
@@ -138,22 +169,59 @@ fn card(c: &Construct, index: usize) -> Value {
     if let Some(map) = out.as_object_mut() {
         map.insert("bases".into(), json!(bases));
         map.insert("binding_sites".into(), json!(sites));
+        let off = mismatches(c, f);
+        if !off.is_empty() {
+            map.insert("mismatches".into(), json!(off));
+        }
     }
     out
 }
 
-/// Where `sequence` binds, as (start, end, strand), 1-based. It must bind exactly once.
+/// Where `sequence` binds, as (start, end, strand), 1-based: where it binds exactly, which must be
+/// one place, else where it fits best base for base with mismatches, which must be one place too.
 fn binding(c: &Construct, sequence: &str) -> Result<(i64, i64, Strand), Failure> {
-    let sites = find_binding_sites(&c.sequence, &bases(sequence)?, SearchOptions { max_mismatches: 0, circular: c.circular });
+    let sequence = bases(sequence)?;
+    let sites = find_binding_sites(&c.sequence, &sequence, SearchOptions { max_mismatches: 0, circular: c.circular });
     match sites.as_slice() {
         [one] => Ok((one.start as i64 + 1, one.end as i64 + 1, if one.forward { Strand::Forward } else { Strand::Reverse })),
-        [] => fail("that sequence does not bind anywhere on the plasmid exactly; give start/end"),
+        [] => best_fit(c, &sequence),
         many => {
             let places: Vec<String> =
                 many.iter().map(|s| format!("{}..{} {}", s.start + 1, s.end + 1, if s.forward { "forward" } else { "reverse" })).collect();
             fail(format!("that sequence binds {} times ({}); give start/end/strand instead", many.len(), places.join(", ")))
         }
     }
+}
+
+/// Where an oligo that binds nowhere exactly fits best, base for base: Find's alignment, kept only
+/// when its best fit has no gap and no other fit is as good.
+fn best_fit(c: &Construct, sequence: &str) -> Result<(i64, i64, Strand), Failure> {
+    let hits = alignment_hits(&c.sequence, c.circular, sequence);
+    let Some(best) = hits.first() else {
+        return fail("that sequence does not bind anywhere on the plasmid, even with mismatches; give start/end");
+    };
+    if hits.get(1).is_some_and(|next| next.alignment.score >= best.alignment.score) {
+        return fail("that sequence fits as well in more than one place on the plasmid; give start/end/strand instead");
+    }
+    let Some((start, end)) = best.gapless_footprint(c.len(), c.circular) else {
+        return fail(
+            "that sequence binds nowhere exactly, and its best fit has a gap or an insert, so it cannot sit base for base on a footprint; give start/end",
+        );
+    };
+    Ok((start as i64 + 1, end as i64 + 1, if best.alignment.forward { Strand::Forward } else { Strand::Reverse }))
+}
+
+/// The oligo given for a footprint: its bases, which must be one for every column.
+fn given_bases(c: &Construct, f: &Feature, sequence: &str) -> Result<String, Failure> {
+    let oligo = bases(sequence)?;
+    let span = f.span(c.len());
+    if oligo.len() != span {
+        return fail(format!(
+            "the sequence is {} bases and the footprint {span}; a primer's bases stand one on each base of its footprint",
+            oligo.len()
+        ));
+    }
+    Ok(oligo)
 }
 
 fn add_primer(_: &Session, args: &Args, c: &mut Construct) -> Result<Applied, Failure> {
@@ -180,11 +248,15 @@ fn add_primer(_: &Session, args: &Args, c: &mut Construct) -> Result<Applied, Fa
         location_unsupported: None,
     };
     set_span(c, &mut f, start, end)?;
+    let own = args.opt_str("sequence")?.map(|sequence| given_bases(c, &f, &sequence)).transpose()?;
+    keep_bases(c, &mut f, own.as_deref());
     c.features.push(f);
     let index = c.features.len().saturating_sub(1);
+    let off = c.features.get(index).map(|f| mismatches(c, f)).unwrap_or_default();
+    let notes = if off.is_empty() { Vec::new() } else { vec![format!("\"{name}\" does not pair with the plasmid at {} of its bases", off.len())] };
     let mut result = Map::new();
     result.insert("primer".into(), card(c, index));
-    Ok(Applied { summary: format!("Added primer {name} at {start}..{end}"), result, ..Applied::default() })
+    Ok(Applied { summary: format!("Added primer {name} at {start}..{end}"), notes, result })
 }
 
 fn update_primer(_: &Session, args: &Args, c: &mut Construct) -> Result<Applied, Failure> {
@@ -203,12 +275,20 @@ fn update_primer(_: &Session, args: &Args, c: &mut Construct) -> Result<Applied,
         let (start, end, strand) = binding(c, &sequence)?;
         set_span(c, &mut f, start, end)?;
         f.strand = strand;
+        let own = given_bases(c, &f, &sequence)?;
+        keep_bases(c, &mut f, Some(&own));
     } else if places(args) {
+        let was = (f.span(c.len()), f.strand);
         let start = args.opt_int("start")?.unwrap_or(f.start as i64 + 1);
         let end = args.opt_int("end")?.unwrap_or(f.end as i64 + 1);
         set_span(c, &mut f, start, end)?;
         if let Some(strand) = strand_of(args)? {
             f.strand = strand;
+        }
+        // Bases of its own stand on the columns they were given for; a footprint that grew, shrank
+        // or turned over has other columns, so it goes back to the plasmid's.
+        if (f.span(c.len()), f.strand) != was {
+            keep_bases(c, &mut f, None);
         }
     }
     let name = f.name.clone();
