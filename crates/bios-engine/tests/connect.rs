@@ -362,17 +362,29 @@ fn goose_and_continue_are_found_and_given_the_lines_to_add_in_their_own_yaml() {
 
     let agent = |name: &str| connection.agents.iter().find(|a| a.agent == name).unwrap();
     assert_eq!(agent("Goose").status, Status::Manual);
-    assert_eq!(agent("Goose").manual, format!("extensions:\n  bios:\n    type: stdio\n    cmd: \"{cli}\"\n    args: [\"mcp\"]\n    enabled: true"));
+    assert_eq!(
+        agent("Goose").manual,
+        format!("extensions:\n  bios:\n    type: stdio\n    cmd: {}\n    args: [\"mcp\"]\n    enabled: true", json!(cli))
+    );
     assert_eq!(agent("Goose").add_to.as_deref(), Some("~/.config/goose/config.yaml"));
     assert_eq!(agent("Goose").under, None, "the lines name their own section");
     assert_eq!(agent("Goose").next.as_deref(), Some("Goose: add these lines to ~/.config/goose/config.yaml yourself, then start a new session."));
     assert_eq!(agent("Continue").status, Status::Manual);
-    assert_eq!(agent("Continue").manual, format!("mcpServers:\n  - name: bios\n    command: \"{cli}\"\n    args: [\"mcp\"]"), "a list, not a map");
+    assert_eq!(
+        agent("Continue").manual,
+        format!("mcpServers:\n  - name: bios\n    command: {}\n    args: [\"mcp\"]", json!(cli)),
+        "a list, not a map"
+    );
     assert_eq!(agent("Continue").next.as_deref(), Some("Continue: add these lines to ~/.continue/config.yaml yourself, then reload your editor."));
     assert!(connection.said.contains("Goose is on this computer. Add these lines to ~/.config/goose/config.yaml yourself"), "{}", connection.said);
 }
 
 // --- The ChatGPT app and the TOML it shares with Codex ---
+
+/// A path as TOML writes it: a literal string when it holds a backslash, as a Windows path does.
+fn toml_str(path: &str) -> String {
+    toml_edit::Value::from(path).to_string()
+}
 
 /// A Mac with the ChatGPT app installed in the person's own Applications folder.
 fn with_chatgpt(home: &Path) -> Places {
@@ -397,7 +409,7 @@ fn the_chatgpt_app_is_told_through_codexs_own_toml_with_everything_else_left_whe
     let after = std::fs::read_to_string(&file).unwrap();
     assert!(after.starts_with("# my settings\nmodel = \"gpt-5\"\n"), "{after}");
     assert!(after.contains("[mcp_servers.web]\ncommand = \"npx\"\nargs = [\"-y\", \"web\"]"), "{after}");
-    assert!(after.contains(&format!("[mcp_servers.bios]\ncommand = \"{}\"\nargs = [\"mcp\"]", connection.cli)), "{after}");
+    assert!(after.contains(&format!("[mcp_servers.bios]\ncommand = {}\nargs = [\"mcp\"]", toml_str(&connection.cli))), "{after}");
     assert!(!after.contains("/old/bios-cli"), "{after}");
     assert!(after.find("[mcp_servers.bios]").unwrap() < after.find("[mcp_servers.web]").unwrap(), "bios stays where it was: {after}");
     assert_eq!(std::fs::read_to_string(home.join(".codex").join("config.toml.before-bios")).unwrap(), before);
@@ -418,7 +430,7 @@ fn the_chatgpt_app_without_codex_has_its_config_toml_made() {
     let connection = run(with_chatgpt(home), false);
     assert_eq!(status(&connection, "ChatGPT app"), Status::Connected);
     let written = std::fs::read_to_string(home.join(".codex").join("config.toml")).unwrap();
-    assert_eq!(written, format!("[mcp_servers.bios]\ncommand = \"{}\"\nargs = [\"mcp\"]\n", connection.cli));
+    assert_eq!(written, format!("[mcp_servers.bios]\ncommand = {}\nargs = [\"mcp\"]\n", toml_str(&connection.cli)));
 }
 
 #[test]
@@ -560,7 +572,7 @@ fn with_no_agent_it_says_how_to_connect_one_by_hand() {
     assert_eq!(opencode.manual, format!("\"bios\": {{\"type\":\"local\",\"command\":[{},\"mcp\"],\"enabled\":true}}", json!(cli)));
     assert_eq!(opencode.add_to.as_deref(), Some("~/.config/opencode/opencode.json"), "where it would be");
     let chatgpt = connection.agents.iter().find(|a| a.agent == "ChatGPT app").unwrap();
-    assert_eq!(chatgpt.manual, format!("[mcp_servers.bios]\ncommand = \"{cli}\"\nargs = [\"mcp\"]"));
+    assert_eq!(chatgpt.manual, format!("[mcp_servers.bios]\ncommand = {}\nargs = [\"mcp\"]", toml_str(cli)));
     assert_eq!(chatgpt.add_to.as_deref(), Some("~/.codex/config.toml"));
     let app = connection.agents.iter().find(|a| a.agent == "Claude app").unwrap();
     assert_eq!(app.add_to.as_deref(), Some("~/Library/Application Support/Claude/claude_desktop_config.json"), "where it would be");
