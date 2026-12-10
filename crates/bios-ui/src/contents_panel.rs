@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use bios_core::{Construct, Strand};
-use bios_layout::overview::display::{is_primer_bind, is_source, is_splice_scan, role_for_feature};
+use bios_layout::overview::display::{is_primer_bind, is_source, is_splice_scan};
 use egui::{Align2, CursorIcon, Rect, Sense, Ui, pos2, vec2};
 
 use crate::side_panel::{self, RowFace};
@@ -189,7 +189,7 @@ impl ContentsPanel {
                         let Some(f) = c.features.get(*i) else { continue };
                         let acts = edges.iter().filter(|e| e.actor == *i || e.target == Target::Feature(*i)).count();
                         let face = RowFace {
-                            color: Some(theme::role_color(role_for_feature(&f.kind, &f.name))),
+                            color: Some(theme::feature_bar_color(f)),
                             name: if f.name.is_empty() { "(unnamed)" } else { &f.name },
                             range: &range(f.start, f.end),
                             reverse: f.strand == Strand::Reverse,

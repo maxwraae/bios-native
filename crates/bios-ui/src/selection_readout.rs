@@ -295,7 +295,7 @@ fn parts(selected: &Selected, note: Option<&str>, keep: (bool, bool, bool), verb
 /// The two verbs, wherever they stand.
 const VERBS: [(&str, &str, Outcome); 2] = [
     ("+ Primer", "Make a primer from this selection (⌘⇧P)", Outcome::Primer),
-    ("+ Annotate", "Annotate this selection: name what it is (⌘⇧F)", Outcome::Feature),
+    ("+ Feature", "Make this selection a feature: name what it is (⌘⇧F)", Outcome::Feature),
 ];
 
 fn width_of(ui: &Ui, part: &Part) -> f32 {

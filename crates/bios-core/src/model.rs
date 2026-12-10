@@ -79,6 +79,33 @@ impl Feature {
         self.notes.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_slice())
     }
 
+    /// The colour a person chose for it in Bios (`bios-color: #rrggbb`), as `0xRRGGBB`. It wins
+    /// over the colour of what it is. A colour that came in with the file (`/color`, which
+    /// SnapGene writes on every feature) is not this, and is not drawn.
+    pub fn chosen_colour(&self) -> Option<u32> {
+        let said = self.note("note")?.iter().find_map(|n| n.strip_prefix("bios-color:"))?;
+        hex_colour(said)
+    }
+}
+
+/// `#rgb` or `#rrggbb` (the `#` optional, either case) as `0xRRGGBB`; anything else is `None`.
+pub fn hex_colour(text: &str) -> Option<u32> {
+    let digits = text.trim();
+    let digits = digits.strip_prefix('#').unwrap_or(digits);
+    if !digits.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    match digits.len() {
+        6 => u32::from_str_radix(digits, 16).ok(),
+        3 => {
+            let doubled: String = digits.chars().flat_map(|c| [c, c]).collect();
+            u32::from_str_radix(&doubled, 16).ok()
+        }
+        _ => None,
+    }
+}
+
+impl Feature {
     /// The pieces of a joined location. `None` for a simple span: a lone segment says no more than
     /// `start` and `end` do.
     pub fn locations(&self) -> Option<&[Segment]> {

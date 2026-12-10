@@ -1,0 +1,44 @@
+# How THIRD-PARTY.md is gathered.
+#
+# Bios is built from several hundred open-source crates. Apache-2.0 and the MIT licence both ask
+# that their notices travel with what is distributed, so `cargo xtask licences` regenerates
+# THIRD-PARTY.md from the real dependency graph and fails if the file on disk is out of date.
+# Nobody has to remember to update it.
+#
+# `accepted` is the licence this tool records for a crate that offers a choice: it reads the
+# list in order and takes the first one the crate allows. MIT comes first because that is the
+# side Bios takes. Whether a licence may appear at all is deny.toml's question, not this file's.
+
+# Every platform Bios is built for, so the Windows and Linux crates are recorded too and the
+# file does not change depending on who ran it.
+targets = [
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+    "x86_64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+]
+
+# Bios's own crates carry the repository's licence and are not third-party.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+workarounds = ["ring"]
+
+accepted = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "ISC",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "MIT-0",
+    "MPL-2.0",
+    "OFL-1.1",
+    "0BSD",
+    "Ubuntu-font-1.0",
+    "Unicode-3.0",
+    "Unlicense",
+    "Zlib",
+]

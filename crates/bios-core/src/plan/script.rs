@@ -456,6 +456,9 @@ fn read_end(piece: &Object, side: &str, name: &str, oligos: usize) -> Result<End
         },
         tm: float_at(&o, "tm").or_else(|| crate::gibson::gibson_tm(&string_at(&o, "bases").unwrap_or_default())),
         built_by,
+        // The same field a tail names its enzyme in, read for every carry: a cut end says what
+        // cut it the same way.
+        made_by: string_at(&o, "enzyme").filter(|named| !named.trim().is_empty()),
     })
 }
 

@@ -27,6 +27,7 @@ fn feature(name: &str, start: i64, end: i64) -> MapFeature {
         locations: None,
         location_unsupported: false,
         role: FeatureRole::Structural,
+        color: None,
         directional: false,
         source: 0,
     }

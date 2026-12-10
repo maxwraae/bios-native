@@ -84,6 +84,14 @@ pub struct End {
     pub tm: Option<f64>,
     /// The oligo that built this end, as an index into the plan's oligos.
     pub built_by: Option<usize>,
+    /// The enzyme that left this end, where the method named one.
+    ///
+    /// `Carry::Tail` already names the enzyme that takes the tail off, but a plain cut had nowhere
+    /// to say what cut it: `cut` was written for `digest::FragmentEnd` and nothing on the plan path
+    /// has ever filled it. So a sticky end could not say it came off EcoRI, and the overhang's own
+    /// bases cannot be worked back to one enzyme — EcoRI and MfeI both leave `AATT`. The method
+    /// chose the sites and knows; this is where it says so.
+    pub made_by: Option<String>,
 }
 
 impl End {
@@ -97,6 +105,7 @@ impl End {
             parent_anneal: None,
             tm: None,
             built_by: None,
+            made_by: None,
         }
     }
 }

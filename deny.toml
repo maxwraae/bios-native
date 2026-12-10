@@ -1,0 +1,125 @@
+# The licence policy for everything Bios is built from.
+#
+# Bios is MIT OR Apache-2.0, and it stays that way only if every crate underneath it can be
+# shipped on those terms. `cargo xtask licences` reads this file and fails if a dependency
+# arrives under anything else, so a copyleft crate cannot enter the tree unnoticed months before
+# anyone looks.
+#
+# `allow` below is the house allowlist from AGENTS.md, copied exactly. House rule 9 makes
+# licensing outside it something to stop and ask about, and the allowlist itself says a
+# repository may name a shorter list but may not add to it by editing its own copy. So nothing is
+# added here. What a dependency actually needs beyond that list is written out crate by crate
+# under `exceptions`, where each one can be read, questioned and removed.
+
+[graph]
+# Judge every platform's dependencies, not just this machine's, so a Windows-only or Linux-only
+# crate cannot slip past a check run on a Mac.
+all-features = true
+
+[licenses]
+# The house allowlist, unchanged. A crate offering a choice (`MIT OR Apache-2.0`) passes as soon
+# as one side is listed; a crate demanding two at once (`MIT AND Unicode-3.0`) needs both.
+allow = [
+    "ISC",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "Apache-2.0",
+    "OFL-1.1",
+    "Ubuntu-font-1.0",
+    "Bitstream-Vera",
+    "CC0-1.0",
+    "CC-BY-4.0",
+    "CC-BY-SA-4.0",
+    "LicenseRef-Public-Domain",
+]
+
+# Named exceptions: this crate, under this licence, and no other. They are deliberately not
+# `allow` entries, so a NEW crate arriving under one of these licences still fails the check and
+# gets looked at. All five licences are permissive in substance; the one to keep an eye on is
+# MPL-2.0, which is weak copyleft at file level: using option-ext unmodified as a dependency
+# asks nothing of Bios's own code, but modifying its files would.
+#
+# These are awaiting Max's ratification. Until he has read them, they record what the tree
+# already contained rather than a decision anyone made.
+exceptions = [
+    # Zlib: a permissive licence, shorter than MIT. Both arrive under egui.
+    { allow = ["Zlib"], crate = "foldhash" },
+    { allow = ["Zlib"], crate = "slotmap" },
+
+    # BSL-1.0 (Boost): permissive, and does not even ask for attribution in binaries.
+    # Both are Windows clipboard support, under arboard.
+    { allow = ["BSL-1.0"], crate = "clipboard-win" },
+    { allow = ["BSL-1.0"], crate = "error-code" },
+
+    # MPL-2.0: weak copyleft, per file. Reached through dirs -> dirs-sys, to find the settings
+    # folder. Bios does not modify it, so its terms stay inside that crate.
+    { allow = ["MPL-2.0"], crate = "option-ext" },
+
+    # CDLA-Permissive-2.0: a permissive licence written for data. This crate is the set of root
+    # certificates rustls trusts, which is data, not code.
+    { allow = ["CDLA-Permissive-2.0"], crate = "webpki-root-certs" },
+
+    # Unicode-3.0: the Unicode licence, permissive, carried by the ICU family that `url` and
+    # `idna` pull in to read internationalised addresses. unicode-ident and unicode-properties
+    # ask for it *and* MIT/Apache-2.0 together, which is why they appear here despite also being
+    # MIT.
+    { allow = ["Unicode-3.0"], crate = "icu_collections" },
+    { allow = ["Unicode-3.0"], crate = "icu_locale_core" },
+    { allow = ["Unicode-3.0"], crate = "icu_normalizer" },
+    { allow = ["Unicode-3.0"], crate = "icu_normalizer_data" },
+    { allow = ["Unicode-3.0"], crate = "icu_properties" },
+    { allow = ["Unicode-3.0"], crate = "icu_properties_data" },
+    { allow = ["Unicode-3.0"], crate = "icu_provider" },
+    { allow = ["Unicode-3.0"], crate = "litemap" },
+    { allow = ["Unicode-3.0"], crate = "potential_utf" },
+    { allow = ["Unicode-3.0"], crate = "tinystr" },
+    { allow = ["Unicode-3.0"], crate = "unicode-ident" },
+    { allow = ["Unicode-3.0"], crate = "unicode-properties" },
+    { allow = ["Unicode-3.0"], crate = "writeable" },
+    { allow = ["Unicode-3.0"], crate = "yoke" },
+    { allow = ["Unicode-3.0"], crate = "yoke-derive" },
+    { allow = ["Unicode-3.0"], crate = "zerofrom" },
+    { allow = ["Unicode-3.0"], crate = "zerofrom-derive" },
+    { allow = ["Unicode-3.0"], crate = "zerotrie" },
+    { allow = ["Unicode-3.0"], crate = "zerovec" },
+    { allow = ["Unicode-3.0"], crate = "zerovec-derive" },
+]
+
+# How sure the scanner must be that a licence file says what it claims. The default, kept
+# explicit so nobody lowers it quietly to make a failure go away.
+confidence-threshold = 0.93
+
+# Bios's own crates are not published to crates.io and carry the repository's licence.
+private = { ignore = true }
+
+[bans]
+# A second copy of a crate is a size and correctness problem, not a licence one, and this tree
+# has plenty for ordinary reasons (two bitflags, several windows-sys). Warn, never fail.
+multiple-versions = "warn"
+# A crate pulled in without a version is a crate nobody pinned. Bios's own crates refer to each
+# other by path and have no version to give, which is not the same thing, so those are allowed.
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+# Bios builds on ArtCraft's craft-libs and on their forks of egui and winit, taken from Bios's
+# own forks of all three rather than from storytold directly. All are public and MIT OR
+# Apache-2.0, and each is pinned to an exact revision in Cargo.toml (winit through a [patch],
+# which is why it is not a direct dependency).
+#
+# Building from our own copies is why: a revision pinned in someone else's repository can be
+# force-pushed or deleted, and then Bios does not build. The forks hold the exact revisions Bios
+# pins. Taking a change from upstream is `gh repo sync maxwraae/<repo>` and then a new revision
+# here, so upstream is still where the work happens — Bios just does not depend on it staying
+# put.
+#
+# This allows those three origins and no others, so a dependency arriving from a fourth is a
+# finding, and so is a revision quietly pointed back at an origin Bios does not control.
+allow-git = [
+    "https://github.com/maxwraae/craft-libs",
+    "https://github.com/maxwraae/egui.git",
+    "https://github.com/maxwraae/winit.git",
+]

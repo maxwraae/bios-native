@@ -217,11 +217,40 @@ pub fn overlaps(pieces: &[Piece], seams: &[Seam], clen: usize) -> Vec<Feature> {
         }
         let shared = upstream(pieces, seam).is_none_or(|end| !matches!(end.carry, Carry::Seam { .. }));
         let start = seam.child_start.rem_euclid(clen as i64) as usize;
-        let mut made = named(if shared { "overlap" } else { "junction" }, start, reads, clen);
-        made.notes = vec![("note".to_string(), vec![note_of(seam, reads, shared)])];
+        let mut made = named(&tells_it_apart(seam, reads, shared), start, reads, clen);
+        made.notes =
+            vec![("note".to_string(), vec![format!("bios-description: {}", describes(pieces, seam, reads)), format!("bios-category: {SCAFFOLD}")])];
         out.push(made);
     }
     out
+}
+
+/// The longest an overhang may be and still be spelled out in a feature's own name.
+///
+/// A Type IIS fusion site is four bases and a sticky end four or six; past that it is a homology
+/// arm, and a label is not where anybody reads twenty-six bases of one.
+const SPELLED: usize = 8;
+
+/// What tells this join from the next one on the same plasmid.
+///
+/// A Golden Gate ring carries four of these and they ARE the design; four features all named
+/// "overlap" say that there are four and nothing whatever about any of them.
+///
+/// THE NAME'S LENGTH TRACKS THE FEATURE'S. A bar only carries a name that fits inside it — and
+/// rightly: half a word on a four-base bar is worse than no word. So a four-base overhang is
+/// named by its own bases, which is both the most a bar that size can hold and the whole of what
+/// there is to know; and a twenty-six base homology arm, which has room, is named by the two
+/// numbers anybody actually checks it on, because nobody reads twenty-six letters off a map.
+/// The note carries the full sentence either way, and goes out through GenBank with it.
+fn tells_it_apart(seam: &Seam, reads: usize, shared: bool) -> String {
+    if reads <= SPELLED {
+        return seam.reads.to_ascii_uppercase();
+    }
+    let said = if shared { "overlap" } else { "junction" };
+    match seam.tm {
+        Some(tm) => format!("{said} \u{b7} {reads} bp \u{b7} {tm:.1} \u{b0}C"),
+        None => format!("{said} \u{b7} {reads} bp"),
+    }
 }
 
 /// The end this junction is made at, on the piece that runs into it.
@@ -233,17 +262,85 @@ fn upstream<'a>(pieces: &'a [Piece], seam: &Seam) -> Option<&'a End> {
     })
 }
 
-/// What a join says about itself in one line: how much of it there is, how warm it melts, and —
-/// only where the stretch is long enough for the question to mean anything — whether those bases
-/// turn up anywhere else on the plasmid they have just made.
-fn note_of(seam: &Seam, reads: usize, shared: bool) -> String {
-    let what = if shared { "shared where two pieces join" } else { "of new DNA where two pieces meet" };
-    let mut said = format!("{reads} bp {what}");
-    if let Some(tm) = seam.tm {
-        said.push_str(&format!(", Tm {tm:.1} \u{b0}C"));
+/// What a join is said to be, so that every join on the plasmid draws alike whatever it is named.
+///
+/// A four-base fusion site is named by its own bases and a twenty-six base homology arm by its
+/// numbers, because that is what fits on each. Nothing may be read into that difference: the
+/// colour comes from what the join IS, stated here, and never from how long its name happens to
+/// be.
+const SCAFFOLD: &str = "scaffold";
+
+/// Everything about one join, in a sentence: how much of it there is and what kind of end it is,
+/// which enzyme left it, which two pieces it holds together, how warm it melts, and — only where
+/// the stretch is long enough for the question to mean anything — whether those bases turn up
+/// anywhere else on the plasmid they have just made.
+///
+/// A BAR CARRIES ONLY A NAME THAT FITS INSIDE IT, and `BsaI` will not fit on four bases. So this
+/// is where a fusion site says which enzyme made it and which two parts it joins, and it is the
+/// reason the name may stay as short as the bar it sits on. It goes out through GenBank with the
+/// feature.
+fn describes(pieces: &[Piece], seam: &Seam, reads: usize) -> String {
+    let mut said = format!("{reads} bp {}", what_it_is(pieces, seam));
+    if let Some(enzyme) = made_by(pieces, seam) {
+        said.push_str(&format!(", left by {enzyme}"));
     }
-    if seam.unambiguous() == Some(false) {
-        said.push_str("; these bases are found elsewhere on this plasmid too");
+    if let Some((from, to)) = between(pieces, seam) {
+        said.push_str(&format!(", where {from} runs into {to}"));
+    }
+    match seam.tm {
+        Some(tm) => said.push_str(&format!(". Tm {tm:.1} \u{b0}C.")),
+        None => said.push('.'),
+    }
+    match seam.unambiguous() {
+        Some(true) => said.push_str(" These bases are found nowhere else on this plasmid."),
+        Some(false) => said.push_str(" These bases are found elsewhere on this plasmid too."),
+        None => {}
     }
     said
+}
+
+/// What kind of end this join was made at, from the ends' own `Carry` and never from how the bases
+/// read. A blunt join never reaches here: nothing is read at it, so `overlaps` leaves it out.
+///
+/// BOTH ENDS ARE ASKED, because only one of them need know. Gibson puts the whole homology arm on
+/// the insert and leaves the backbone's ends bare, so the upstream end of the first seam carries
+/// nothing at all — and reading that end alone called a 26 bp homology arm a bare junction while
+/// the feature's own name called it an overlap. A join is whatever the more particular of its two
+/// ends says it is.
+fn what_it_is(pieces: &[Piece], seam: &Seam) -> &'static str {
+    let said = |end: Option<&End>| match end.map(|end| &end.carry) {
+        Some(Carry::Tail { .. }) => Some("fusion site"),
+        Some(Carry::AsCut) => Some("sticky end"),
+        Some(Carry::Neighbour { .. }) => Some("homology arm"),
+        Some(Carry::Seam { .. }) => Some("of new DNA"),
+        _ => None,
+    };
+    said(upstream(pieces, seam)).or_else(|| said(downstream(pieces, seam))).unwrap_or("junction")
+}
+
+/// The enzyme that left this join, where either end names one: the enzyme in the tube that takes a
+/// Type IIS tail off, or the one that cut the molecule. The method chose the sites and says so, so
+/// nothing here reads an enzyme back out of the bases — `AATT` is EcoRI's overhang and MfeI's too.
+fn made_by<'a>(pieces: &'a [Piece], seam: &Seam) -> Option<&'a str> {
+    let named = |end: Option<&'a End>| end.and_then(|end| end.made_by.as_deref());
+    named(upstream(pieces, seam)).or_else(|| named(downstream(pieces, seam)))
+}
+
+/// The end this junction is made at, on the piece that runs out of it.
+fn downstream<'a>(pieces: &'a [Piece], seam: &Seam) -> Option<&'a End> {
+    let (which, side) = seam.to;
+    pieces.get(which).map(|piece| match side {
+        Side::Left => &piece.left,
+        Side::Right => &piece.right,
+    })
+}
+
+/// The two pieces this join holds together. `None` on a ring of one, where both ends are the same
+/// piece's and naming it twice would say less than saying nothing.
+fn between<'a>(pieces: &'a [Piece], seam: &Seam) -> Option<(&'a str, &'a str)> {
+    let (from, to) = (seam.from.0, seam.to.0);
+    if from == to {
+        return None;
+    }
+    Some((pieces.get(from)?.name.as_str(), pieces.get(to)?.name.as_str()))
 }

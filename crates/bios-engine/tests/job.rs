@@ -783,6 +783,119 @@ fn a_method_whose_tails_the_enzyme_removes_is_still_reported_as_checked() {
     assert_eq!(child["checked"], true, "so the child is checked: {child:#}");
 }
 
+/// A JOIN IS NAMED BY WHAT TELLS IT FROM THE NEXT ONE, in a name short enough to be drawn.
+///
+/// A Golden Gate ring carries four of these and the four overhangs ARE the design. Named
+/// "overlap" they said there were four and nothing whatever about any of them (Max, 2026-12-08:
+/// "can we somehow annotate it or show it more"). Named "overlap · GGAG" they said nothing
+/// at all, because a bar only carries a name that fits inside it and four bases is a narrow bar.
+/// So a short overhang is named by its own bases, which is both what fits and the whole of what
+/// there is to know; a long homology arm, which has the room, wears the two numbers anybody
+/// checks it on.
+#[test]
+fn a_short_overhang_is_named_by_its_own_bases_and_a_long_arm_by_its_length_and_heat() {
+    let (_dir, s) = session();
+    clean_parent(&s);
+    write_table(&s, "name,parent,where,insert,method\nGG,parents/clean,1200|1201,inserts/middling,golden-gate\n");
+    let made = s.execute("plan_job", &json!({ "job": ".", "sequences": true })).unwrap();
+    let names: Vec<String> =
+        made["children"][0]["makes"]["features"].as_array().unwrap().iter().map(|f| f["name"].as_str().unwrap_or_default().to_string()).collect();
+    let sites: Vec<&String> = names.iter().filter(|n| n.len() == 4 && n.chars().all(|c| "ACGT".contains(c))).collect();
+    assert_eq!(sites.len(), 2, "a ring of two carries two fusion sites, each named by its bases: {names:?}");
+    // SHORT ENOUGH TO BE DRAWN. A four-base bar is about nine characters wide, and a name that
+    // does not fit inside its bar is not drawn at all — which is how "overlap" became nothing.
+    assert!(sites.iter().all(|n| n.len() <= 9), "and each fits the bar it is drawn in: {sites:?}");
+
+    // A Gibson arm is long enough to have room, and twenty-six letters nobody would read.
+    write_table(&s, "name,parent,where,insert,method\nGIB,parents/clean,1200|1201,inserts/middling,gibson\n");
+    let made = s.execute("plan_job", &json!({ "job": ".", "sequences": true })).unwrap();
+    let arms: Vec<String> = made["children"][0]["makes"]["features"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["name"].as_str())
+        .filter(|n| n.starts_with("overlap"))
+        .map(str::to_string)
+        .collect();
+    assert_eq!(arms.len(), 2, "two pieces, two arms");
+    for arm in &arms {
+        assert!(arm.contains(" bp "), "it wears its length: {arm}");
+        assert!(arm.contains("°C"), "and the heat it was solved to: {arm}");
+    }
+}
+
+/// AND WHAT A BAR CANNOT CARRY, THE JOIN SAYS ANYWAY: the enzyme that left it, and which two
+/// pieces it holds together.
+///
+/// `BsaI · GGAG` is eleven characters and a four-base bar holds about nine, so the enzyme can
+/// never be in the name — and Max asked for it twice (2026-12-08: "also says you know the enzyme
+/// or there's more information"). It goes in the feature's own description, which the feature card
+/// shows on a click and GenBank carries out of Bios. An overhang's bases are no route to it: EcoRI
+/// and MfeI both leave `AATT`, so the method says which enzyme it chose and this reads that.
+#[test]
+fn a_join_says_which_enzyme_left_it_and_which_two_pieces_it_holds_together() {
+    let (_dir, s) = session();
+    clean_parent(&s);
+    let said = |child: &Value| {
+        child["makes"]["features"]
+            .as_array()
+            .expect("the product's features")
+            .iter()
+            .filter_map(|f| f["notes"]["note"].as_array())
+            .flatten()
+            .filter_map(|n| n.as_str())
+            .filter_map(|n| n.strip_prefix("bios-description: "))
+            .map(str::to_string)
+            .collect::<Vec<String>>()
+    };
+
+    // Type IIS: the enzyme in the tube takes the tail off, and the method names it.
+    write_table(
+        &s,
+        "name,parent,where,insert,method
+GG,parents/clean,1200|1201,inserts/middling,golden-gate
+",
+    );
+    let made = s.execute("plan_job", &json!({ "job": ".", "sequences": true })).unwrap();
+    let joins = said(&made["children"][0]);
+    assert_eq!(joins.len(), 2, "a ring of two has two joins: {joins:?}");
+    for join in &joins {
+        assert!(join.contains("fusion site"), "what kind of end it is: {join}");
+        assert!(join.contains("left by BsaI"), "and what left it: {join}");
+        assert!(join.contains(" runs into "), "and the two pieces it holds together: {join}");
+    }
+
+    // A plain digest: two different enzymes, and each join names its own. This method opens its
+    // vector with the pair rather than at a point, so it needs the parent that has the two sites.
+    s.execute("create_plasmid", &json!({ "name": "cuttable", "sequence": cuttable(5712, 7), "circular": true, "folder": "parents" })).unwrap();
+    write_table(
+        &s,
+        "name,parent,where,insert,method
+RE,parents/cuttable,EcoRI..HindIII,inserts/middling,restriction
+",
+    );
+    let made = s.execute("plan_job", &json!({ "job": ".", "sequences": true })).unwrap();
+    let joins = said(&made["children"][0]);
+    assert_eq!(joins.len(), 2, "{joins:?}");
+    assert!(joins.iter().all(|j| j.contains("sticky end")), "{joins:?}");
+    let enzymes: Vec<&String> = joins.iter().filter(|j| j.contains("left by ")).collect();
+    assert_eq!(enzymes.len(), 2, "each end of a digest knows what cut it: {joins:?}");
+    assert_ne!(joins[0], joins[1], "and the two ends were cut by different enzymes: {joins:?}");
+
+    // A ring of one has no second piece to name, and says nothing rather than naming it twice.
+    // Q5 carries what goes in on its primer tails, so the bases are written in the cell itself.
+    write_table(
+        &s,
+        "name,parent,where,insert,method
+Q5,parents/clean,1200|1201,GATTACAAGGATGACGACGATAAG,q5
+",
+    );
+    let made = s.execute("plan_job", &json!({ "job": ".", "sequences": true })).unwrap();
+    let joins = said(&made["children"][0]);
+    assert_eq!(joins.len(), 1, "{joins:?}");
+    assert!(!joins[0].contains(" runs into "), "one piece joins itself and naming it twice says less: {}", joins[0]);
+}
+
 #[test]
 fn a_frozen_child_is_its_own_plasmid_and_not_a_copy_of_its_parents_header() {
     let (dir, s) = session();
@@ -1070,9 +1183,12 @@ fn a_line_is_planned_by_the_method_its_own_cell_names() {
     let frozen = s.execute("freeze_job", &json!({ "job": ".", "label": "mixed" })).unwrap();
     let made_q5 = frozen["plasmids"].as_array().unwrap().iter().find(|p| p["name"] == "by-q5").unwrap()["plasmid"].as_str().unwrap().to_string();
     let read = s.execute("read_plasmid", &json!({ "plasmid": made_q5, "genbank": false })).unwrap();
-    let joins: Vec<&Value> = read["features"].as_array().unwrap().iter().filter(|f| f["name"] == "junction" || f["name"] == "overlap").collect();
+    // FOUND BY WHAT IT SAYS OF ITSELF, not by its name: a join is named by whatever tells it
+    // from the next one, which for a short overhang is its own bases.
+    let joins: Vec<&Value> = read["features"].as_array().unwrap().iter().filter(|f| f["category"] == "scaffold").collect();
     assert_eq!(joins.len(), 1, "a ring of one has one join, not a Gibson's two: {:#?}", read["features"]);
-    assert_eq!(joins[0]["name"], "junction", "its ends abut, they do not share a stretch");
+    let says = joins[0]["description"].as_str().unwrap_or_default();
+    assert!(says.contains("of new DNA"), "its ends abut, they do not share a stretch: {says}");
     assert_eq!(read["length"], 4203, "one base left and four went in");
 
     // A cell naming a method that is not there is refused by name, not planned as something else.
@@ -1155,13 +1271,19 @@ fn a_frozen_child_carries_the_overlaps_it_was_joined_by() {
     let made = frozen["plasmids"][0]["plasmid"].as_str().unwrap().to_string();
 
     let read = s.execute("read_plasmid", &json!({ "plasmid": made })).unwrap();
-    let joins: Vec<&Value> = read["features"].as_array().unwrap().iter().filter(|f| f["name"] == "overlap").collect();
+    let named = |f: &Value| f["name"].as_str().unwrap_or_default().to_string();
+    let joins: Vec<&Value> = read["features"].as_array().unwrap().iter().filter(|f| named(f).starts_with("overlap")).collect();
     // A Gibson of one insert into one opening is a ring of two pieces, so two joins.
     assert_eq!(joins.len(), 2, "{:#?}", read["features"]);
     for join in &joins {
-        let shown = join.to_string();
-        assert!(shown.contains("shared where two pieces join"), "{shown}");
-        assert!(shown.contains("Tm"), "a junction says how warm it melts: {shown}");
+        let shown = join["description"].as_str().unwrap_or_default().to_string();
+        assert!(shown.contains("homology arm"), "{join}");
+        assert!(shown.contains("Tm"), "a junction says how warm it melts: {join}");
+        assert_eq!(join["category"], "scaffold", "and every join draws as scaffolding: {join}");
+        // AND THE NAME ITSELF TELLS IT FROM THE NEXT ONE. A plasmid carrying four features all
+        // called "overlap" says there are four and nothing whatever about any of them; a long
+        // homology arm wears its length and the temperature it was solved to.
+        assert!(named(join).contains("bp ·") && named(join).contains("°C"), "a long arm wears its length and Tm: {}", named(join));
     }
 
     // AND THEY GO OUT THROUGH GENBANK, so the next tool to open the file sees them too.
@@ -1227,4 +1349,103 @@ fn every_piece_says_what_kind_of_thing_it_is() {
     let parent = pieces.iter().find(|p| p["kind"] == "parent").expect("the parent's piece");
     assert_eq!(parent["bought"], json!(false), "a backbone you amplify is not bought: {parent}");
     assert!(pieces.iter().any(|p| p["kind"] == "bought"), "the insert is bought: {kinds:?}");
+}
+
+/// WHAT A RECIPE NEEDS, and what a child could not say until now. Build draws a plan a machine
+/// wrote so a person can check it before paying for it, and three facts it had to guess at are
+/// facts the planner has known all along.
+///
+/// The worst of the three was the oligos. A plan reports where each one sits, on whatever it
+/// primes, and never said what that was — so a drawing that put the primers on the parent put an
+/// insert's primers on the parent. Restriction is the case that shows it: both its oligos amplify
+/// the INSERT, and both reported a footprint that a reader would have placed on the backbone.
+#[test]
+fn a_child_says_which_tube_makes_the_bonds_what_each_oligo_primes_and_the_bases_it_would_make() {
+    let (_dir, s) = session();
+    s.execute("create_plasmid", &json!({ "name": "cuttable", "sequence": cuttable(5712, 7), "circular": true, "folder": "parents" })).unwrap();
+    write_table(&s, "name,parent,where,insert,method\ncut,parents/cuttable,EcoRI..HindIII,inserts/middling,restriction\n");
+    let out = s.execute("plan_job", &json!({ "job": ".", "sequences": true })).unwrap();
+    let child = &out["children"][0];
+
+    // WHICH TUBE CLOSES THE RING. Restriction digests in one and ligates in the next, and the
+    // flat list of seams cannot tell them apart: a reader given only that cannot say whether the
+    // bonds are made before or after the enzymes go in.
+    let tubes = child["reactions"].as_array().expect("the tubes");
+    assert_eq!(tubes.len(), 2, "restriction digests, then ligates: {child:#}");
+    assert_eq!(tubes[0]["step"], "digest");
+    assert_eq!(tubes[0]["seams"], json!([]), "nothing is joined in the digest: {:#}", tubes[0]);
+    assert_eq!(tubes[1]["step"], "ligate");
+    assert_eq!(tubes[1]["seams"].as_array().unwrap().len(), 2, "both bonds are made here: {:#}", tubes[1]);
+
+    // The flat list stays exactly as it was, because the panel and the assembly read it.
+    assert_eq!(child["seams"].as_array().unwrap().len(), 2, "{child:#}");
+
+    // WHAT EACH OLIGO PRIMES. Both of these amplify the insert, not the parent.
+    let oligos = child["oligos"].as_array().expect("the oligos");
+    assert_eq!(oligos.len(), 2, "{child:#}");
+    for o in oligos {
+        assert_eq!(o["on"], "middling", "a restriction insert is amplified, so its primers are on it: {o:#}");
+    }
+
+    // THE BASES IT WOULD MAKE, so the child can be looked at before the job is frozen. A piece's
+    // own `bases` is the strand a supplier is sent, and for a method whose tails an enzyme takes
+    // off that is not what lands — nobody could put the child back together from the pieces.
+    let makes = &child["makes"];
+    let bases = makes["sequence"].as_str().expect("the child's bases");
+    assert_eq!(bases.len() as i64, child["length"].as_i64().unwrap(), "it is the length the child says it is: {makes:#}");
+    assert_eq!(makes["circular"], json!(true));
+    assert!(makes["features"].as_array().unwrap().len() > 1, "the parent's annotation came across: {makes:#}");
+
+    // And without `sequences` it is not there at all: most readers want the length.
+    let lean = plan_job(&s);
+    assert_eq!(lean["children"][0]["makes"], Value::Null, "{:#}", lean["children"][0]);
+}
+
+/// A SAVED SHEET AND A FROZEN ONE ARE THE SAME ARITHMETIC.
+///
+/// Freezing writes four csv files into the order's folder; saving writes the same four as the
+/// tabs of one workbook, outside the project, off a plan worked out there and then. They were
+/// two copies of one calculation waiting to disagree, so they are one, and this says so by
+/// saving before the freeze and reading both back.
+#[test]
+fn the_order_sheet_saves_as_the_same_four_sheets_a_freeze_writes() {
+    let (dir, s) = session();
+    three_tails(&s);
+    let file = dir.path().join("away").join("order.xlsx");
+    let out = s.execute("save_order_sheet", &json!({ "job": ".", "file": file.display().to_string() })).unwrap();
+    assert_eq!(out["children"], 3);
+    let tabs: Vec<&str> = out["tabs"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+    assert_eq!(tabs, ["order", "pcr", "assembly", "arrived"]);
+    assert_eq!(out["tabs"][0]["rows"], 5, "five things to buy, as the freeze also finds");
+
+    let book = std::fs::read(&file).unwrap();
+    assert_eq!(&book[..4], b"PK\x03\x04", "a workbook is a zip");
+    let text = String::from_utf8_lossy(&book);
+    assert!(text.contains("backbone-F"), "the primers are in it: a sheet with no bases is no use");
+
+    // Saving writes nothing into the project, so there is still nothing frozen.
+    assert!(s.execute("read_job", &json!({ "job": "." })).unwrap()["frozen"].as_array().unwrap().is_empty());
+
+    // And the freeze that follows says the same numbers.
+    let frozen = s.execute("freeze_job", &json!({ "job": "." })).unwrap();
+    assert_eq!(frozen["to_order"], 5);
+    let folder = frozen["order"].as_str().unwrap();
+    let csv = std::fs::read_to_string(dir.path().join("Lab").join(folder).join("order.csv")).unwrap();
+    assert_eq!(csv.lines().count(), 6, "a header and the same five things");
+
+    // It is a file outside the project, and it is not written over by accident.
+    let again = s.execute("save_order_sheet", &json!({ "job": ".", "file": file.display().to_string() })).unwrap_err();
+    assert!(format!("{again}").contains("already"), "{again}");
+    let inside = dir.path().join("Lab").join("order.xlsx").display().to_string();
+    let refused = s.execute("save_order_sheet", &json!({ "job": ".", "file": inside })).unwrap_err();
+    assert!(format!("{refused}").contains("inside the project"), "{refused}");
+}
+
+/// The door to the folder a project really is. Only the refusal is checked: opening one for real
+/// puts a Finder window on whoever is running the tests.
+#[test]
+fn showing_a_folder_that_is_not_there_says_so_rather_than_opening_something_else() {
+    let (_dir, s) = session();
+    let out = s.execute("show_folder", &json!({ "folder": "parents/nowhere" })).unwrap_err();
+    assert!(format!("{out}").contains("no folder"), "{out}");
 }

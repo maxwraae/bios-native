@@ -45,7 +45,12 @@ pub const COMMANDS: &[CommandSpec] = &[
             },
             Param { name: "why", kind: Kind::String, required: false, description: "Why it is here. Empty text clears it." },
             Param { name: "description", kind: Kind::String, required: false, description: "What it does. Empty text clears it." },
-            Param { name: "color", kind: Kind::String, required: false, description: "Display colour, such as \"#b7e6d7\". Empty text clears it." },
+            Param {
+                name: "color",
+                kind: Kind::String,
+                required: false,
+                description: "The colour Bios draws it in on the map and in the rows, as #rrggbb (such as \"#2f6fe4\"). It wins over the colour of what it is. Empty text gives it back the colour of what it is.",
+            },
             Param {
                 name: "qualifiers",
                 kind: Kind::TextMap,
@@ -270,7 +275,7 @@ fn update_feature(_: &Session, args: &Args, c: &mut Construct) -> Result<Applied
         }
     }
     if let Some(color) = args.opt_str("color")? {
-        set_qualifier(&mut f, "color", color.trim());
+        set_bios_note(&mut f, "color", &super::chosen_colour_arg(&color)?);
     }
     for (key, value) in args.text_map("qualifiers") {
         if key == "label" {

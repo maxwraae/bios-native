@@ -81,10 +81,13 @@ fn listed(f: &Feature) -> bool {
     !f.kind.eq_ignore_ascii_case("source") && !f.kind.eq_ignore_ascii_case("primer_bind") && !bios_core::parts::is_part(f)
 }
 
-/// The colour a relationship is drawn in: its actor's own colour from the file (`/color`), and
-/// the muted ink when the file gives none, as the web draws it (`.seq-inter-line`,
+/// The colour a relationship is drawn in: the colour chosen for its actor, else its own colour
+/// from the file (`/color`), and the muted ink when there is neither, as the web draws it (`.seq-inter-line`,
 /// `.overview-inter-line` fall back to `--ink-muted`).
 pub fn wire_color(f: &Feature) -> Color32 {
+    if let Some(own) = f.chosen_colour() {
+        return theme::hex(own);
+    }
     f.note("color")
         .and_then(|v| v.first())
         .and_then(|c| c.trim().strip_prefix('#').filter(|h| h.len() == 6).and_then(|h| u32::from_str_radix(h, 16).ok()))
@@ -92,7 +95,7 @@ pub fn wire_color(f: &Feature) -> Color32 {
 }
 
 fn color_of(f: &Feature) -> Color32 {
-    theme::row_feature_color(&f.kind, &f.name)
+    theme::feature_bar_color(f)
 }
 
 impl ActsOn {

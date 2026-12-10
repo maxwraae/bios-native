@@ -35,7 +35,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     },
     CommandSpec {
         name: "copy_features",
-        description: "Copy features from one plasmid onto another wherever their bases occur (both strands, through the origin; with mismatches if asked). Name, type and qualifiers come along; a feature matched on the other strand flips. Reports features with no match or several matches (added at each). A feature already annotated at the same place under the same name is not added again.",
+        description: "Copy features from one plasmid onto another wherever their bases occur (both strands, through the origin; with mismatches if asked). Name, type and qualifiers come along; a feature matched on the other strand flips. Reports features with no match or several matches (added at each). A feature already at the same place under the same name is not added again.",
         params: &[
             PLASMID,
             VERSION,
@@ -228,7 +228,7 @@ fn copy_features(session: &Session, args: &Args, c: &mut Construct) -> Result<Ap
         for hit in hits {
             let strand = if hit.forward { f.strand } else { opposite(f.strand) };
             if annotated_at(c, hit.start, hit.end, strand, Some(&f.name)).is_some() {
-                report.push(format!("\"{}\" is already annotated at {}..{}; not added again", f.name, hit.start + 1, hit.end + 1));
+                report.push(format!("\"{}\" is already a feature at {}..{}; not added again", f.name, hit.start + 1, hit.end + 1));
                 continue;
             }
             let (start_fuzzy, end_fuzzy) = if hit.forward { (f.start_fuzzy, f.end_fuzzy) } else { (flip(f.end_fuzzy), flip(f.start_fuzzy)) };

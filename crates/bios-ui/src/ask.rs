@@ -210,7 +210,16 @@ fn label(ui: &mut egui::Ui, words: &str) {
 /// Draws the sheet rising from `point`, the top middle of the verb that opened it, kept inside
 /// `room`, and says whether it was settled. `verdict` is the primer's: where it anneals and whether
 /// the design is clean ([`crate::selection_readout::verdict`]).
-pub fn show(ui: &mut egui::Ui, point: Pos2, room: Rect, ask: &mut Ask, verdict: Option<&(String, bool, Vec<String>)>) -> Option<Outcome> {
+/// A press anywhere off the sheet lets go of it, as Escape does, except on `keep`: the verb it
+/// rose from, which closes it itself when pressed again.
+pub fn show(
+    ui: &mut egui::Ui,
+    point: Pos2,
+    room: Rect,
+    ask: &mut Ask,
+    verdict: Option<&(String, bool, Vec<String>)>,
+    keep: &[Rect],
+) -> Option<Outcome> {
     let mut outcome = None;
     let width = match ask.what {
         What::Feature => WIDTH,
@@ -236,7 +245,7 @@ pub fn show(ui: &mut egui::Ui, point: Pos2, room: Rect, ask: &mut Ask, verdict: 
                 ui.set_width(width - 24.0);
                 ui.spacing_mut().item_spacing = vec2(theme::TOKENS.space.sm, theme::TOKENS.space.md);
                 let (title, hint) = match ask.what {
-                    What::Feature => ("Annotate", "Name what this is"),
+                    What::Feature => ("New feature", "Name this feature"),
                     What::Primer => ("New primer", "Name this primer"),
                 };
                 label(ui, title);
@@ -343,6 +352,10 @@ pub fn show(ui: &mut egui::Ui, point: Pos2, room: Rect, ask: &mut Ask, verdict: 
     painter.line_segment([l, tip], edge);
     painter.line_segment([tip, r], edge);
     if ui.input(|i| i.key_pressed(Key::Escape)) {
+        outcome = Some(Outcome::Cancelled);
+    }
+    let away = ui.input(|i| (i.pointer.primary_pressed() || i.pointer.secondary_pressed()).then(|| i.pointer.interact_pos()).flatten());
+    if outcome.is_none() && away.is_some_and(|at| !sheet.contains(at) && !keep.iter().any(|r| r.contains(at))) {
         outcome = Some(Outcome::Cancelled);
     }
     outcome

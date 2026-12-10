@@ -186,7 +186,10 @@ try {
         @{ Name = 'Codex'; Exe = 'codex'; Next = 'Codex: start a new session, or restart the app.'
            Remove = @('mcp', 'remove', 'bios'); Add = @('mcp', 'add', 'bios', '--', $cli, 'mcp') },
         @{ Name = 'Gemini CLI'; Exe = 'gemini'; Next = 'Gemini CLI: start a new session.'
-           Remove = @('mcp', 'remove', '--scope', 'user', 'bios'); Add = @('mcp', 'add', '--scope', 'user', 'bios', $cli, 'mcp') }
+           Remove = @('mcp', 'remove', '--scope', 'user', 'bios'); Add = @('mcp', 'add', '--scope', 'user', 'bios', $cli, 'mcp') },
+        # xAI's own command line, which keeps its servers in ~/.grok/config.toml and adds one itself.
+        @{ Name = 'Grok Build'; Exe = 'grok'; Next = 'Grok Build: start a new session.'
+           Remove = @('mcp', 'remove', 'bios'); Add = @('mcp', 'add', 'bios', '--', $cli, 'mcp') }
     )
     foreach ($agent in $agents) {
         $found = Get-Command -Name $agent.Exe -ErrorAction SilentlyContinue | Select-Object -First 1
@@ -205,8 +208,11 @@ try {
     # a JSON object is left as it is: it belongs to the app, and a guess could break it. The file
     # as it was is kept beside it. Written as UTF-8 without a byte-order mark, which Windows
     # PowerShell 5.1's own Set-Content would add and a JSON reader may refuse.
+    # Under `mcpServers` for most, `context_servers` for Zed, `mcp`.`servers` for opencode, whose
+    # entry is of another shape again.
     $entry = [ordered]@{ command = $cli; args = @('mcp') }
-    function Set-BiosServer($file) {
+    $localEntry = [ordered]@{ type = 'local'; command = @($cli, 'mcp'); enabled = $true }
+    function Set-BiosServer($file, [string[]]$keys, $theEntry) {
         try {
             $config = $null
             if (Test-Path -LiteralPath $file) {
@@ -218,13 +224,17 @@ try {
             }
             if ($null -eq $config) { $config = [pscustomobject]@{} }
             if ($config -isnot [System.Management.Automation.PSCustomObject]) { return $false }
-            # By name, not `.Properties.Name -contains`: on an object with no properties yet that
-            # reads a member of nothing, which Set-StrictMode turns into an error.
-            if ($null -eq $config.PSObject.Properties['mcpServers']) {
-                $config | Add-Member -NotePropertyName mcpServers -NotePropertyValue ([pscustomobject]@{})
+            $at = $config
+            foreach ($key in $keys) {
+                # By name, not `.Properties.Name -contains`: on an object with no properties yet
+                # that reads a member of nothing, which Set-StrictMode turns into an error.
+                if ($null -eq $at.PSObject.Properties[$key]) {
+                    $at | Add-Member -NotePropertyName $key -NotePropertyValue ([pscustomobject]@{})
+                }
+                if ($at.$key -isnot [System.Management.Automation.PSCustomObject]) { return $false }
+                $at = $at.$key
             }
-            if ($config.mcpServers -isnot [System.Management.Automation.PSCustomObject]) { return $false }
-            $config.mcpServers | Add-Member -NotePropertyName bios -NotePropertyValue $entry -Force
+            $at | Add-Member -NotePropertyName bios -NotePropertyValue $theEntry -Force
             $json = ConvertTo-Json -InputObject $config -Depth 32
             [System.IO.File]::WriteAllText($file, $json, (New-Object System.Text.UTF8Encoding $false))
             return $true
@@ -233,6 +243,19 @@ try {
         }
     }
     $line = '  "bios": ' + (ConvertTo-Json -InputObject $entry -Compress)
+
+    # One app that keeps its servers in a JSON file. The folder says whether it is on this
+    # computer: nothing is made for one that is not.
+    function Connect-App($name, $folder, $file, [string[]]$keys, $theEntry, $step) {
+        if (-not (Test-Path -LiteralPath $folder)) { return $null }
+        if (Set-BiosServer (Join-Path $folder $file) $keys $theEntry) {
+            Write-Host "Connected to $name as `"bios`"."
+            return "${name}: $step"
+        }
+        Write-Host "Connecting $name did not work: $(Join-Path $folder $file) could not be read. Add this under `"$($keys[-1])`" there:"
+        Write-Host ('  "bios": ' + (ConvertTo-Json -InputObject $theEntry -Compress))
+        return $null
+    }
 
     # The Claude app keeps its settings in %APPDATA%\Claude, or, installed from the Store, in its
     # package's own copy of that folder. Each one that is there is told.
@@ -245,7 +268,7 @@ try {
     $desktopDone = $false
     foreach ($folder in $desktops) {
         $file = Join-Path $folder 'claude_desktop_config.json'
-        if (Set-BiosServer $file) {
+        if (Set-BiosServer $file @('mcpServers') $entry) {
             $desktopDone = $true
         } else {
             Write-Host 'Connecting the Claude app did not work: its settings file could not be read. Add this'
@@ -258,16 +281,82 @@ try {
         $next += 'Claude app: quit it (right-click its icon by the clock, Quit) and open it again.'
     }
 
-    $cursor = Join-Path $env:USERPROFILE '.cursor'
-    if (Test-Path -LiteralPath $cursor) {
-        $file = Join-Path $cursor 'mcp.json'
-        if (Set-BiosServer $file) {
-            Write-Host 'Connected to Cursor as "bios".'
-            $next += 'Cursor: restart it.'
-        } else {
-            Write-Host "Connecting Cursor did not work: $file could not be read. Add this under `"mcpServers`" there:"
-            Write-Host $line
+    $home_ = $env:USERPROFILE
+    $code = Join-Path $env:APPDATA 'Code\User\globalStorage\saoudrizwan.claude-dev\settings'
+    $apps = @(
+        @{ Name = 'Cursor'; Folder = (Join-Path $home_ '.cursor'); File = 'mcp.json'; Keys = @('mcpServers'); Entry = $entry; Step = 'restart it.' },
+        # Windsurf's newer builds keep the same file under another name; whichever folder is there is told.
+        @{ Name = 'Windsurf'; Folder = (Join-Path $home_ '.codeium\windsurf'); File = 'mcp_config.json'; Keys = @('mcpServers'); Entry = $entry; Step = 'restart it.' },
+        @{ Name = 'Windsurf'; Folder = (Join-Path $home_ '.config\devin'); File = 'mcp_config.json'; Keys = @('mcpServers'); Entry = $entry; Step = 'restart it.' },
+        @{ Name = 'Zed'; Folder = (Join-Path $env:APPDATA 'Zed'); File = 'settings.json'; Keys = @('context_servers'); Entry = $entry; Step = 'restart it.' },
+        @{ Name = 'Cline'; Folder = $code; File = 'cline_mcp_settings.json'; Keys = @('mcpServers'); Entry = $entry; Step = 'reload VS Code.' },
+        @{ Name = 'opencode'; Folder = (Join-Path $env:APPDATA 'opencode'); File = 'opencode.json'; Keys = @('mcp', 'servers'); Entry = $localEntry; Step = 'start a new session.' },
+        @{ Name = 'opencode'; Folder = (Join-Path $home_ '.config\opencode'); File = 'opencode.json'; Keys = @('mcp', 'servers'); Entry = $localEntry; Step = 'start a new session.' }
+    )
+    foreach ($app in $apps) {
+        $step = Connect-App $app.Name $app.Folder $app.File $app.Keys $app.Entry $app.Step
+        if ($step) { $next += $step }
+    }
+
+    # The ChatGPT app reads Codex's own settings, %USERPROFILE%\.codex\config.toml, so a PC with
+    # the app and no `codex` command line — which is most of them — is connected by writing that
+    # file. TOML, and there is no TOML reader here, so only the two plain cases are written: a
+    # file with no [mcp_servers.bios] has one added at its end, and one that has that block has it
+    # replaced. Anything less plain (an `mcp_servers = { … }` on one line, a `bios = { … }` key) is
+    # left alone with the lines to add printed, because appending to it would make two keys of one
+    # name and Codex and the app would refuse the whole file.
+    $tomlEntry = "[mcp_servers.bios]`ncommand = " + (ConvertTo-Json -InputObject $cli) + "`nargs = [`"mcp`"]"
+    $chatgptHere = @(Join-Path $env:LOCALAPPDATA 'Programs\ChatGPT') +
+        @(Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA 'Packages') -Directory -Filter 'OpenAI.ChatGPT*' -ErrorAction SilentlyContinue |
+            ForEach-Object { $_.FullName }) | Where-Object { Test-Path -LiteralPath $_ }
+    if ($chatgptHere) {
+        $codexConfig = Join-Path $home_ '.codex\config.toml'
+        $written = $false
+        try {
+            if (-not (Test-Path -LiteralPath $codexConfig)) {
+                New-Item -ItemType Directory -Path (Split-Path -Parent $codexConfig) -Force | Out-Null
+                [System.IO.File]::WriteAllText($codexConfig, $tomlEntry + "`n", (New-Object System.Text.UTF8Encoding $false))
+                $written = $true
+            } else {
+                $lines = @([System.IO.File]::ReadAllLines($codexConfig))
+                if (-not ($lines | Where-Object { $_ -match '^\s*(mcp_servers\s*=|bios\s*=|\[mcp_servers\.bios\.)' })) {
+                    Copy-Item -LiteralPath $codexConfig -Destination "$codexConfig.before-bios" -Force
+                    $kept = New-Object System.Collections.ArrayList
+                    $ours = $false
+                    foreach ($l in $lines) {
+                        if ($l -match '^\s*\[') { $ours = ($l -match '^\s*\[mcp_servers\.bios\]\s*$') }
+                        if (-not $ours) { $null = $kept.Add($l) }
+                    }
+                    $out = (($kept -join "`n") + "`n`n" + $tomlEntry + "`n")
+                    [System.IO.File]::WriteAllText($codexConfig, $out, (New-Object System.Text.UTF8Encoding $false))
+                    $written = $true
+                }
+            }
+        } catch {
+            $written = $false
         }
+        # Read back before saying it is connected.
+        if ($written -and (Select-String -LiteralPath $codexConfig -SimpleMatch -Pattern ('command = ' + (ConvertTo-Json -InputObject $cli)) -Quiet)) {
+            Write-Host 'Connected to the ChatGPT app as "bios".'
+            $next += 'ChatGPT app: quit it and open it again.'
+        } else {
+            Write-Host "Connecting the ChatGPT app did not work: $codexConfig is not plain enough to add to safely. Add this yourself:"
+            foreach ($l in ($tomlEntry -split "`n")) { Write-Host "  $l" }
+        }
+    }
+
+    # Goose and Continue keep their servers in YAML, which nothing here rewrites: a person's
+    # comments and quoting are their own. The lines to add are printed instead.
+    $yaml = @(
+        @{ Name = 'Goose'; File = (Join-Path $env:APPDATA 'Block\goose\config\config.yaml'); Step = 'start a new session'
+           Lines = @('extensions:', '  bios:', '    type: stdio', ('    cmd: ' + (ConvertTo-Json -InputObject $cli)), '    args: ["mcp"]', '    enabled: true') },
+        @{ Name = 'Continue'; File = (Join-Path $home_ '.continue\config.yaml'); Step = 'reload your editor'
+           Lines = @('mcpServers:', '  - name: bios', ('    command: ' + (ConvertTo-Json -InputObject $cli)), '    args: ["mcp"]') }
+    )
+    foreach ($one in $yaml) {
+        if (-not (Test-Path -LiteralPath $one.File)) { continue }
+        Write-Host "$($one.Name) is on this computer. Add these lines to $($one.File) yourself, then $($one.Step):"
+        foreach ($l in $one.Lines) { Write-Host "  $l" }
     }
 
     Write-Host ''

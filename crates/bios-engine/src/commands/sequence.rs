@@ -85,6 +85,12 @@ pub const COMMANDS: &[CommandSpec] = &[
             },
             Param { name: "why", kind: Kind::String, required: false, description: "Why it is here, in a sentence." },
             Param {
+                name: "color",
+                kind: Kind::String,
+                required: false,
+                description: "The colour Bios draws it in, as #rrggbb (such as \"#2f6fe4\"). Without it, it takes the colour of what it is.",
+            },
+            Param {
                 name: "serves",
                 kind: Kind::String,
                 required: false,
@@ -249,6 +255,10 @@ fn add_feature(session: &Session, args: &Args, c: &mut Construct) -> Result<Appl
     };
     let why = args.opt_str("why")?.map(|w| w.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|w| !w.is_empty());
     let category = args.opt_str("category")?.map(|k| k.trim().to_lowercase()).filter(|k| !k.is_empty());
+    let color = match args.opt_str("color")? {
+        Some(given) => Some(super::chosen_colour_arg(&given)?).filter(|c| !c.is_empty()),
+        None => None,
+    };
     let annotation = Annotation { name: name.clone(), kind, strand, notes };
     let result = edits::apply_annotate(&c.sequence, &c.features, start, end, annotation).map_err(|e| Failure(e.to_string()))?;
     c.features = result.features;
@@ -256,7 +266,7 @@ fn add_feature(session: &Session, args: &Args, c: &mut Construct) -> Result<Appl
     if let Some(f) = c.features.get_mut(index) {
         // `newFeature.ts`: a why with no target serves the construct, and who said it is kept.
         let serves = serves.or_else(|| why.as_ref().map(|_| "construct".to_string()));
-        for (key, value) in [("category", category), ("use", why.clone()), ("for", serves)] {
+        for (key, value) in [("category", category), ("use", why.clone()), ("for", serves), ("color", color)] {
             if let Some(value) = value {
                 super::features::set_bios_note(f, key, &value);
             }

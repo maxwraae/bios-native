@@ -591,17 +591,35 @@ fn design_report(name: &str, design: &DesignGibsonMultiResult) -> Value {
 ///
 /// Asked for by name, because it is the one part of a design that is as big as a plasmid: a
 /// hundred inserts is a hundred products, and a window that wants to show one wants exactly one.
+/// One annotation of a product, 1-based as a person counts it.
+///
+/// ONE FUNCTION, because `plan_job` reports the child it would make in this same shape and the
+/// two drifted apart: what a join is, which enzyme left it and which two pieces it holds together
+/// is all carried in the notes, and a report of names and positions alone drops every word of it.
+/// A product drawn before it is frozen must not say less than the file it freezes into.
+pub(crate) fn wire_feature(f: &bios_core::Feature) -> Value {
+    let mut keys: serde_json::Map<String, Value> = serde_json::Map::new();
+    for (key, values) in &f.notes {
+        let held = keys.entry(key.clone()).or_insert_with(|| Value::Array(Vec::new()));
+        if let Value::Array(held) = held {
+            held.extend(values.iter().map(|value| Value::String(value.clone())));
+        }
+    }
+    json!({
+        "name": f.name,
+        "type": f.kind,
+        "start": f.start + 1,
+        "end": f.end + 1,
+        "strand": if f.strand == bios_core::Strand::Reverse { "reverse" } else { "forward" },
+        "notes": Value::Object(keys),
+    })
+}
+
 fn product_report(design: &DesignGibsonMultiResult) -> Value {
     json!({
         "sequence": design.assembled.sequence,
         "circular": design.assembled.circular,
-        "features": design.assembled.features.iter().map(|f| json!({
-            "name": f.name,
-            "type": f.kind,
-            "start": f.start + 1,
-            "end": f.end + 1,
-            "strand": if f.strand == bios_core::Strand::Reverse { "reverse" } else { "forward" },
-        })).collect::<Vec<_>>(),
+        "features": design.assembled.features.iter().map(wire_feature).collect::<Vec<_>>(),
     })
 }
 

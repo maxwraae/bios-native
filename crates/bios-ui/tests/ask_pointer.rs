@@ -25,7 +25,7 @@ impl Window {
         self.ctx
             .run_ui(input, |ui| {
                 gesture = rows::show(ui, c, 1, plan, &Cursor::default());
-                outcome = ask::show(ui, POINT, Rect::from_min_size(Pos2::ZERO, SIZE), sheet, None);
+                outcome = ask::show(ui, POINT, Rect::from_min_size(Pos2::ZERO, SIZE), sheet, None, &[]);
             })
             .drop_without_applying_deltas();
         (gesture, outcome)
@@ -51,10 +51,10 @@ fn a_press_on_the_sheet_does_not_reach_the_sequence_under_it() {
     // On the sheet's own paper, left of its buttons along its foot.
     let on_sheet = POINT + vec2(-ask::WIDTH / 2.0 + 30.0, -17.0);
     assert_eq!(window.press(on_sheet), (None, None));
-    // Well clear of the sheet the same press is a caret in the sequence.
+    // Well clear of the sheet the same press is a caret in the sequence, and lets go of the sheet.
     let (gesture, outcome) = window.press(pos2(120.0, 400.0));
     assert!(matches!(gesture, Some(Gesture::Press { shift: false, .. })), "{gesture:?}");
-    assert_eq!(outcome, None);
+    assert_eq!(outcome, Some(ask::Outcome::Cancelled));
 }
 
 #[test]
@@ -64,4 +64,24 @@ fn escape_lets_go_of_the_sheet() {
     assert_eq!(window.frame(Vec::new()), (None, None));
     let escape = Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
     assert_eq!(window.frame(vec![escape]).1, Some(ask::Outcome::Cancelled));
+}
+
+#[test]
+fn a_press_off_the_sheet_lets_go_of_it_but_not_one_on_the_verb_it_rose_from() {
+    let verb = Rect::from_center_size(POINT, vec2(60.0, 20.0));
+    let ctx = egui::Context::default();
+    let mut sheet = Ask::new(What::Primer, true);
+    let mut frame = |events: Vec<Event>| {
+        let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SIZE)), events, ..RawInput::default() };
+        let mut outcome = None;
+        ctx.run_ui(input, |ui| outcome = ask::show(ui, POINT, Rect::from_min_size(Pos2::ZERO, SIZE), &mut sheet, None, &[verb]))
+            .drop_without_applying_deltas();
+        outcome
+    };
+    let press = |pos: Pos2| {
+        vec![Event::PointerMoved(pos), Event::PointerButton { pos, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]
+    };
+    assert_eq!(frame(Vec::new()), None);
+    assert_eq!(frame(press(POINT)), None, "the verb closes its own sheet when it is clicked");
+    assert_eq!(frame(press(pos2(40.0, 40.0))), Some(ask::Outcome::Cancelled));
 }

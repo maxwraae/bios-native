@@ -23,6 +23,40 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Whether Bios may be distributed at all, and whether it credits what it is built from. It
+  # reads the dependency graph and never builds the workspace, so it runs on Linux in a couple of
+  # minutes rather than waiting behind the Mac and Windows builds. It is a job of its own so that
+  # the matrix above does not have to install two tools it otherwise never needs.
+  licences:
+    name: Licences
+    timeout-minutes: 15
+    runs-on: ubuntu-latest
+    steps:
+      - name: Harden runner
+        uses: step-security/harden-runner@v2.22.4
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: step-security/dtolnay-rust-toolchain@v1.0.0
+        with:
+          toolchain: stable
+
+      - uses: step-security/rust-cache@v2.9.2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # Prebuilt, so this costs seconds rather than compiling two tools from source.
+      - uses: taiki-e/install-action@v2.90.17
+        with:
+          tool: cargo-deny,cargo-about
+
+      - name: Every dependency is one Bios may ship, and is credited
+        run: cargo xtask licences
+
   check:
     name: ${{ matrix.name }}
     # A cold build of this workspace is slow: egui, winit and ArtCraft's libraries come from git.

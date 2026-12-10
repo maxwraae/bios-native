@@ -312,7 +312,7 @@ fn multiple_native_sites_become_linked_annotations_without_simplified_duplicates
     let ps: Vec<&Feature> = result.construct.features.iter().filter(|f| f.kind == "primer_bind").collect();
     assert_eq!(ps.len(), 2);
     assert_eq!(ps.iter().map(|f| place(f)).collect::<Vec<_>>(), [(0, 3, 1), (8, 11, -1)]);
-    assert!(result.notices.iter().any(|n| n.contains("has 2 binding sites") && n.contains("one primer annotation per site")));
+    assert!(result.notices.iter().any(|n| n.contains("has 2 binding sites") && n.contains("one primer per site")));
     let (saved, _) = roundtrip(&result.construct);
     for p in &saved.construct.features {
         assert_eq!(p.note("sequence").unwrap(), ["GGACGT"]);

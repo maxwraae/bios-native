@@ -240,6 +240,7 @@ mod tests {
             locations: None,
             location_unsupported: false,
             role: super::super::display::FeatureRole::Coding,
+            color: None,
             directional: true,
             source: 0,
         }

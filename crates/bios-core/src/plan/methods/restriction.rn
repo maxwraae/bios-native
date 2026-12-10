@@ -86,12 +86,12 @@ pub fn plan(job) {
         pieces: [
             #{ name: parent.name, source: "cut", template: parent.name,
                kept_from: hi.top_cut, kept_to: lo.top_cut - 1, middle: vector_mid,
-               left: #{ carry: "as_cut", bases: hi.overhang, phosphate: "from_cut" },
-               right: #{ carry: "as_cut", bases: lo.overhang, phosphate: "from_cut" } },
+               left: #{ carry: "as_cut", bases: hi.overhang, enzyme: hi.enzyme, phosphate: "from_cut" },
+               right: #{ carry: "as_cut", bases: lo.overhang, enzyme: lo.enzyme, phosphate: "from_cut" } },
             #{ name: inserts[0].name, source: "amplify", template: inserts[0].name, forward: 0, reverse: 1,
                middle: insert_mid,
-               left: #{ carry: "as_cut", bases: lo.overhang, phosphate: "from_cut" },
-               right: #{ carry: "as_cut", bases: hi.overhang, phosphate: "from_cut" } },
+               left: #{ carry: "as_cut", bases: lo.overhang, enzyme: lo.enzyme, phosphate: "from_cut" },
+               right: #{ carry: "as_cut", bases: hi.overhang, enzyme: hi.enzyme, phosphate: "from_cut" } },
         ],
         oligos: [
             // The tail is a couple of spare bases and the site itself, read off the enzyme table.

@@ -94,7 +94,7 @@ pub enum FragmentError {
 impl fmt::Display for FragmentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            FragmentError::InvalidFragment => write!(f, "The copied DNA fragment contains invalid sequence or annotation data."),
+            FragmentError::InvalidFragment => write!(f, "The copied DNA fragment contains invalid sequence or feature data."),
             FragmentError::DestinationNotDna => write!(f, "The destination must contain DNA bases."),
             FragmentError::Position => write!(f, "Choose an insertion position or selection inside the destination DNA."),
             FragmentError::Edit(error) => write!(f, "{error}"),
@@ -290,7 +290,7 @@ fn partial_feature(mut feature: Feature, kept: usize, original: usize, coding: O
     let frame = coding.zip(codon_start(&feature.notes)).filter(|_| first_note(&feature.notes, "bios_translation_unavailable") != Some("true"));
     let review = if cds && frame.is_none() { " CDS reading frame and translation require review." } else { "" };
     let mut lines = note(&feature.notes, "note").unwrap_or_default().to_vec();
-    lines.push(format!("Partial feature copied: {kept} of {original} annotated bases retained.{review}"));
+    lines.push(format!("Partial feature copied: {kept} of its {original} bases kept.{review}"));
     set_note(&mut feature.notes, "note", lines);
     set_note(&mut feature.notes, "bios_fragment_partial", vec!["true".to_string()]);
     if cds {
@@ -1225,7 +1225,7 @@ impl fmt::Display for ClipboardError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             ClipboardError::Invalid => write!(f, "The selected DNA fragment could not be copied."),
-            ClipboardError::TooLarge => write!(f, "This annotated selection is too large to copy. Export the construct instead."),
+            ClipboardError::TooLarge => write!(f, "This selection and its features are too large to copy. Export the construct instead."),
         }
     }
 }

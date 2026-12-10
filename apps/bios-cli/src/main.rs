@@ -25,7 +25,9 @@ bios-cli update [--check]                 install the newest release of Bios in 
                                           (an open window reopens on it on a Mac, and is reopened
                                           by hand on Windows); --check only says whether there is one
 bios-cli connect [--dry-run]              connect every agent on this computer (Claude Code, the
-                                          Claude app, Codex, Gemini CLI, Cursor) to this copy of
+                                          Claude app, Codex, the ChatGPT app, Gemini CLI, Grok
+                                          Build, Cursor, Windsurf, Zed, Cline, opencode; Goose and
+                                          Continue are given the lines to add) to this copy of
                                           Bios; --dry-run only says which are there
 
   --agent    record the change as made by an agent, not a person

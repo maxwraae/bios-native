@@ -669,7 +669,7 @@ fn the_web_app_s_own_answers_for_the_cases_above() {
     assert_eq!(disjoint.sequence, "GTCCGATAACGTGCATCGGAATGCGTACG");
     let f = &disjoint.features[0];
     assert_eq!((place(f), spans(f)), (at("contiguous (partial)", 0, 28), vec![(22, 28), (0, 10)]));
-    let partial = "Partial feature copied: 18 of 29 annotated bases retained. CDS reading frame and translation require review.";
+    let partial = "Partial feature copied: 18 of its 29 bases kept. CDS reading frame and translation require review.";
     let expected: Vec<(String, Vec<String>)> =
         [("note", vec!["bios-id: contiguous", partial]), ("bios_fragment_partial", vec!["true"]), ("bios_translation_unavailable", vec!["true"])]
             .into_iter()
@@ -727,11 +727,7 @@ fn the_web_app_s_own_answers_for_the_cases_above() {
     let ids = [("PASTED", bios_id(&inserted.features[0]))];
     assert_eq!(
         named_lines(&second.features[0], &ids),
-        vec![
-            "Partial feature copied: 17 of 24 annotated bases retained.",
-            "bios-id: PASTED",
-            "Partial feature copied: 11 of 17 annotated bases retained."
-        ]
+        vec!["Partial feature copied: 17 of its 24 bases kept.", "bios-id: PASTED", "Partial feature copied: 11 of its 17 bases kept."]
     );
     assert_eq!(note(&second.features[0], "codon_start"), Some(vec!["3"]));
 }

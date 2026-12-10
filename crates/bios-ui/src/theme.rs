@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use bios_core::Feature;
 use egui::epaint::text::{FontTweak, VariationCoords};
 use egui::{Color32, FontData, FontDefinitions, FontFamily, FontId};
 
@@ -725,12 +726,31 @@ pub fn alpha(c: Color32, a: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (a.clamp(0.0, 1.0) * 255.0).round() as u8)
 }
 
+/// The colours a feature can be given in its card, in the order they are offered, each with the
+/// name its swatch says on hover. The palette's own hues are among them, so a feature can be put
+/// back in with its kind by hand; the rest are pitched at the same strength, so none shouts.
+pub const FEATURE_SWATCHES: [(&str, Color32); 12] = [
+    ("Green", COLORS.coding),
+    ("Sage", COLORS.sage),
+    ("Teal", hex(0x1a9a96)),
+    ("Blue", hex(0x2f6fe4)),
+    ("Slate", COLORS.scaffold),
+    ("Violet", COLORS.promoter),
+    ("Magenta", hex(0xc0479b)),
+    ("Red", hex(0xd63a3a)),
+    ("Coral", COLORS.regulatory),
+    ("Orange", hex(0xe8892b)),
+    ("Gold", hex(0xc9a227)),
+    ("Grey", COLORS.structural),
+];
+
 /// The colour of a feature, by what role its GenBank key plays in the construct.
 pub fn feature_color(kind: &str) -> Color32 {
     match kind.to_ascii_lowercase().as_str() {
         "cds" | "gene" | "ncrna" | "mrna" => TOKENS.color.coding,
         "promoter" | "rbs" => TOKENS.color.promoter,
         "enhancer" | "terminator" | "polya_signal" | "regulatory" => TOKENS.color.regulatory,
+        "scaffold" => TOKENS.color.scaffold,
         _ => TOKENS.color.structural,
     }
 }
@@ -769,17 +789,100 @@ pub fn row_feature_color(kind: &str, name: &str) -> Color32 {
     }
 }
 
-/// The darker twin of a feature colour, used for its label and leader line.
-pub fn label_color(feature: Color32) -> Color32 {
-    if feature == TOKENS.color.coding {
-        TOKENS.color.coding_label
-    } else if feature == TOKENS.color.promoter {
-        TOKENS.color.promoter_label
-    } else if feature == TOKENS.color.regulatory {
-        TOKENS.color.regulatory_label
-    } else {
-        TOKENS.color.structural_label
+/// What this feature was SAID to be (`bios-category`), where anything said: a person in the
+/// feature card, or the plan that made it.
+pub fn stated_category(f: &Feature) -> Option<&str> {
+    let said = f.note("note")?.iter().find_map(|n| n.strip_prefix("bios-category:"))?.trim();
+    Some(said).filter(|said| !said.is_empty())
+}
+
+/// The colour of a feature's bar: what it was SAID to be first, then its GenBank key's role, and
+/// only then its name.
+///
+/// WHAT IT WAS SAID TO BE WINS, because a guess from the name cannot help being uneven. Four
+/// Golden Gate fusion sites are named by their own bases and a Gibson homology arm by its length
+/// and heat — the names a bar that size can hold — and nothing about the colour may follow from
+/// that difference. The plan states `scaffold` on every join it makes, so they all draw alike.
+///
+/// A colour the person CHOSE wins over all of it: picking one is the one way to say "draw this
+/// one differently" that no rule can guess.
+pub fn feature_bar_color(f: &Feature) -> Color32 {
+    f.chosen_colour().map_or_else(|| automatic_color(f), hex)
+}
+
+/// The colour a feature takes when none was chosen: what it was said to be, its key, its name.
+pub fn automatic_color(f: &Feature) -> Color32 {
+    row_feature_color(stated_category(f).unwrap_or(&f.kind), &f.name)
+}
+
+/// What the map is told about a feature's colour beyond its role ([`bios_layout::overview::display::MapFeature::color`]):
+/// the colour chosen, else the colour of what it was said to be, so the map and the rows agree.
+pub fn map_color_of(f: &Feature) -> Option<u32> {
+    f.chosen_colour().or_else(|| stated_category(f).map(|said| rgb(row_feature_color(said, &f.name))))
+}
+
+/// A map feature's colour and the darker twin its name and leader are drawn in.
+pub fn map_feature_colors(f: &bios_layout::overview::display::MapFeature) -> (Color32, Color32) {
+    match f.color {
+        Some(own) => (hex(own), label_color(hex(own))),
+        None => (role_color(f.role), role_label_color(f.role)),
     }
+}
+
+/// A colour as `0xRRGGBB`.
+pub fn rgb(c: Color32) -> u32 {
+    (u32::from(c.r()) << 16) | (u32::from(c.g()) << 8) | u32::from(c.b())
+}
+
+/// The darker twin of a feature colour, used for its label and leader line. A colour of the
+/// palette has its own; any other, a colour somebody chose, is darkened until it reads on paper.
+pub fn label_color(feature: Color32) -> Color32 {
+    let c = &TOKENS.color;
+    if feature == c.coding {
+        c.coding_label
+    } else if feature == c.promoter {
+        c.promoter_label
+    } else if feature == c.regulatory {
+        c.regulatory_label
+    } else if feature == c.sage {
+        c.sage_label
+    } else if feature == c.scaffold {
+        c.scaffold_label
+    } else if feature == c.signal {
+        c.signal
+    } else if feature == c.structural {
+        c.structural_label
+    } else {
+        readable_twin(feature)
+    }
+}
+
+/// How bright the darker twin of a chosen colour may be: dark enough to read as a name on paper,
+/// about 4:1 against white.
+const TWIN_LUMINANCE: f32 = 0.21;
+
+/// A chosen colour darkened as the palette's twins are (about 0.83 of each channel), and further
+/// until it is no brighter than [`TWIN_LUMINANCE`], so a pale yellow still names its feature.
+fn readable_twin(color: Color32) -> Color32 {
+    let scale = |c: Color32, by: f32| {
+        let ch = |x: u8| (f32::from(x) * by).round().clamp(0.0, 255.0) as u8;
+        Color32::from_rgb(ch(c.r()), ch(c.g()), ch(c.b()))
+    };
+    let luminance = |c: Color32| {
+        let lin = |x: u8| {
+            let v = f32::from(x) / 255.0;
+            if v <= 0.040_45 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+    };
+    let mut twin = scale(color, 0.83);
+    for _ in 0..12 {
+        if luminance(twin) <= TWIN_LUMINANCE {
+            break;
+        }
+        twin = scale(twin, 0.88);
+    }
+    twin
 }
 
 /// The colour of a feature on the map, by the family the map's layout gave it. The three families

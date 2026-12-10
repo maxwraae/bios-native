@@ -1,0 +1,28 @@
+# Third-party notices
+
+Bios is built from the open-source crates below. This file is generated: run
+`cargo xtask licences` to rebuild it, and that check fails when it no longer matches the
+dependency graph. Edit `about.toml`, never this file.
+
+Bios's own code is MIT OR Apache-2.0; see `LICENSE-MIT` and `LICENSE-APACHE`. Fonts, icons and
+other assets are listed separately in `ATTRIBUTION.md`.
+
+{{#each licenses}}
+## {{{name}}}
+
+Used by:
+
+{{#each used_by}}
+- [{{{crate.name}}} {{crate.version}}]({{#if crate.repository}}{{{crate.repository}}}{{else}}https://crates.io/crates/{{{crate.name}}}{{/if}})
+{{/each}}
+
+<details>
+<summary>Licence text</summary>
+
+```
+{{{text}}}
+```
+
+</details>
+
+{{/each}}

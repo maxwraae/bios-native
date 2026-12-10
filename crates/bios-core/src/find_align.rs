@@ -34,6 +34,35 @@ pub struct AlignHit {
     pub primable: bool,
 }
 
+impl AlignHit {
+    /// The footprint the whole query covers base for base, 0-based and inclusive on the plus
+    /// strand, when it has no insert and no deletion: the aligned stretch widened over the
+    /// overhangs, which then sit on template columns as mismatches. An end before the start runs
+    /// through the origin. `None` when the fit has a gap, or a linear construct ends first.
+    ///
+    /// The alignment is local, so a mismatched last base is an overhang of one; this is what lets
+    /// a primer found that way be kept with all its bases, the mismatched ends included.
+    pub fn gapless_footprint(&self, length: usize, circular: bool) -> Option<(usize, usize)> {
+        let a = &self.alignment;
+        if length == 0 || a.blocks.iter().any(|b| b.op == AlignOp::Insertion || b.op == AlignOp::Deletion) {
+            return None;
+        }
+        // The 5' overhang lies before the start on the query's own strand: left of a forward fit,
+        // right of a reverse one.
+        let (left, right) = if a.forward { (a.leading_overhang, a.trailing_overhang) } else { (a.trailing_overhang, a.leading_overhang) };
+        let from = i64::try_from(a.start).ok()? - i64::try_from(left).ok()?;
+        let to = i64::try_from(a.end).ok()? + i64::try_from(right).ok()?;
+        let n = i64::try_from(length).ok()?;
+        if to - from + 1 != i64::try_from(self.oligo.len()).ok()? || to - from + 1 > n {
+            return None;
+        }
+        if !circular && (from < 0 || to >= n) {
+            return None;
+        }
+        Some((usize::try_from(from.rem_euclid(n)).ok()?, usize::try_from(to.rem_euclid(n)).ok()?))
+    }
+}
+
 /// Below this a query is too short to mean anything; nothing is aligned.
 pub const FIND_MIN_NT: usize = 6;
 /// Above this Find says so rather than trying.

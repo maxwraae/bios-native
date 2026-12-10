@@ -17,7 +17,7 @@ use bios_core::{Construct, Feature, Strand, seq};
 use bios_layout::cuts::{self, Cut, RowCut};
 use bios_layout::interactions::{self as edge_layout, Anchor, EdgePiece, EdgeSpan, RowEdge};
 use bios_layout::overview::viewport::Viewport;
-use bios_layout::row_features::{self as annotations, CellKind, End, Kind, Piece, RowFeature, RowPieces, Seg};
+use bios_layout::row_features::{self as annotations, Beside, CellKind, End, Kind, Piece, RowFeature, RowPieces, Seg};
 use bios_layout::rows::{self as layout, Lanes, Metrics, Row, RowPlan, StrandLanes, Tracks, track};
 use bios_layout::strip;
 use bios_layout::translations::{self as aa, Coding, Residue, Translation};
@@ -352,7 +352,7 @@ fn shown(index: usize, f: &Feature, sequence: &str) -> Shown {
     let primer = is_primer(f);
     Shown {
         index,
-        color: theme::row_feature_color(&f.kind, &f.name),
+        color: theme::feature_bar_color(f),
         start: f.start as i64,
         end: f.end as i64,
         forward: f.strand == Strand::Forward,
@@ -1951,7 +1951,8 @@ impl Sheet<'_> {
     }
 
     /// Features as flat tinted bars: the feature's own colour thinned over the paper, the name
-    /// inside when it fits, and a solid cap at the 5' end of a feature that reads one way.
+    /// inside when it fits and beside the bars in their darker ink when it does not, and a solid cap
+    /// at the 5' end of a feature that reads one way. A press on the name is a press on the bar.
     fn features(&self, list: &[Shown], kind: Kind, pieces: &RowPieces, top: f64) {
         let bar = annotations::bar_height(kind);
         for p in &pieces.pieces {
@@ -1982,11 +1983,24 @@ impl Sheet<'_> {
                     fade(theme::TOKENS.color.ink),
                 );
             }
+            if let Some(beside) = &p.beside {
+                let named = self.beside(&f.name, beside, y + bar - 4.0, fade(theme::label_color(f.color)));
+                self.claim(named, f);
+            }
         }
     }
 
+    /// A name that fits none of its bars, standing beside them on their lane. Gives the box it was
+    /// drawn in.
+    fn beside(&self, name: &str, beside: &Beside, baseline: f64, ink: Color32) -> Rect {
+        let anchor = if beside.right { Align::Min } else { Align::Max };
+        let font = theme::sans_weight(theme::TOKENS.text.tiny, Weight::Medium);
+        self.text((beside.x, baseline), anchor, &annotations::beside_text(name, beside), font, ink)
+    }
+
     /// Open reading frames: derived, not declared, so drawn quieter than a feature somebody
-    /// annotated, a faint fill under a dashed outline (`.seq-orf .seq-feature-bar`).
+    /// annotated, a faint fill under a dashed outline (`.seq-orf .seq-feature-bar`). A name that
+    /// does not fit stands beside the bar, as a feature's does.
     fn orfs(&self, pieces: &RowPieces, top: f64) {
         let bar = annotations::bar_height(Kind::Orf);
         for p in &pieces.pieces {
@@ -2009,6 +2023,9 @@ impl Sheet<'_> {
                     theme::sans_weight(theme::TOKENS.text.tiny, Weight::Medium),
                     theme::TOKENS.color.ink,
                 );
+            }
+            if let Some(beside) = &p.beside {
+                self.beside(&f.name, beside, y + bar - 3.0, theme::label_color(f.color));
             }
         }
     }
@@ -2041,14 +2058,14 @@ impl Sheet<'_> {
             let ends = annotations::ends_of(p, &f.geometry());
             let cw = self.plan.metrics.char_width;
             let mut named = ribbon;
-            if ends.five_here && !f.name.is_empty() {
-                let five_at = p.five_at.unwrap_or(if f.forward { f.start } else { f.end });
-                let edge = annotations::col_x(p, five_at, cw);
-                let (x, anchor) = if above { (edge - annotations::NAME_GAP, Align::Max) } else { (edge + cw + annotations::NAME_GAP, Align::Min) };
-                // Level with whatever the 5' end sits on: the tail, if there is one.
-                let level = if p.cells.iter().any(|c| c.kind == CellKind::Tail) { half_y } else { y };
+            if let Some(beside) = &p.beside {
+                // By the 5' end it is level with whatever that end sits on: the tail, if there is one.
+                let by_five = beside.right != f.forward;
+                let level = if by_five && p.cells.iter().any(|c| c.kind == CellKind::Tail) { half_y } else { y };
+                let anchor = if beside.right { Align::Min } else { Align::Max };
                 let font = theme::sans_weight(theme::TOKENS.text.tiny, Weight::Semibold);
-                named = named.union(self.text((x, level + annotations::LETTER_BASELINE), anchor, &f.name, font, f.ribbon.ink));
+                let text = annotations::beside_text(&f.name, beside);
+                named = named.union(self.text((beside.x, level + annotations::LETTER_BASELINE), anchor, &text, font, f.ribbon.ink));
             }
             self.claim_primer(ribbon, named, f);
             let chains = annotations::primer_chains(p, cw, y, half_y);

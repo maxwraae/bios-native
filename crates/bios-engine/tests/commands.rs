@@ -160,6 +160,24 @@ fn undo_takes_back_the_last_change_to_the_text() {
 }
 
 #[test]
+fn a_chosen_colour_is_checked_written_whole_and_taken_away_by_empty_text() {
+    let (_dir, s, version) = with("pUC19.gb");
+    let refused = s.execute("update_feature", &json!({ "plasmid": "pUC19", "feature": "lacZ alpha", "color": "blurple" }));
+    assert!(refused.unwrap_err().0.contains("is not a colour"), "a typo never lands as a colour");
+    let short = s.execute("update_feature", &json!({ "plasmid": "pUC19", "feature": "lacZ alpha", "color": " #F0A " })).unwrap();
+    assert_eq!(short["after"]["color"], "#ff00aa", "#rgb is written as #rrggbb");
+    let cleared = s.execute("update_feature", &json!({ "plasmid": "pUC19", "feature": "lacZ alpha", "color": "" })).unwrap();
+    assert!(cleared["after"].get("color").is_none(), "empty text gives it back the colour of what it is");
+    let genbank = s.execute("read_plasmid", &json!({ "plasmid": "pUC19" })).unwrap();
+    assert!(!text(&genbank["genbank"]).contains("bios-color"));
+
+    let added = s
+        .execute("add_feature", &json!({ "plasmid": "pUC19", "version": version, "name": "site", "start": 10, "end": 30, "color": "#2F6FE4" }))
+        .unwrap();
+    assert_eq!(added["feature"]["color"], "#2f6fe4", "a feature can be added in a colour");
+}
+
+#[test]
 fn a_feature_is_changed_without_a_version_but_moved_only_with_one() {
     let (_dir, s, version) = with("pUC19.gb");
     let changed = s
@@ -167,8 +185,9 @@ fn a_feature_is_changed_without_a_version_but_moved_only_with_one() {
         .unwrap();
     assert_eq!(changed["before"]["name"], "lacZ alpha");
     assert_eq!(changed["after"]["name"], "lacZ");
+    assert_eq!(changed["after"]["color"], "#b7e6d7", "the colour chosen is read back");
     let genbank = s.execute("read_plasmid", &json!({ "plasmid": "pUC19" })).unwrap();
-    for line in ["/note=\"bios-category: promoter\"", "/note=\"bios-use: drives the reporter\"", "/color=\"#b7e6d7\"", "/gene=\"lacZ\""] {
+    for line in ["/note=\"bios-category: promoter\"", "/note=\"bios-use: drives the reporter\"", "/note=\"bios-color: #b7e6d7\"", "/gene=\"lacZ\""] {
         assert!(text(&genbank["genbank"]).contains(line), "{line}");
     }
 
@@ -274,6 +293,80 @@ fn a_primer_is_placed_where_its_sequence_binds() {
     let removed = s.execute("remove_primer", &json!({ "plasmid": "pUC19", "primer": "rev2" })).unwrap();
     assert_eq!(removed["removed"]["bases"], reverse);
     assert!(read(&s, "pUC19")["features"].as_array().unwrap().iter().all(|f| f["name"] != "rev2"));
+}
+
+/// `bases` with the base at each 0-based `places` changed to one that does not pair.
+fn changed_at(bases: &str, places: &[usize]) -> String {
+    bases
+        .char_indices()
+        .map(|(i, b)| {
+            if !places.contains(&i) {
+                b
+            } else if b == 'A' {
+                'C'
+            } else {
+                'A'
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn a_primer_keeps_bases_that_do_not_match_the_plasmid_and_says_where() {
+    let (_dir, s, version) = with("pUC19.gb");
+    // On a footprint: kept as given, mismatches and all, and ordered as given.
+    let template = bios_core::seq::revcomp(&bases(&s, "pUC19", 400, 419));
+    let mutagenic = changed_at(&template, &[9]);
+    let a = s
+        .execute(
+            "add_primer",
+            &json!({ "plasmid": "pUC19", "version": version, "name": "mut", "sequence": mutagenic, "start": 400, "end": 419, "strand": "reverse" }),
+        )
+        .unwrap();
+    assert_eq!(a["primer"]["location"], "complement(400..419)");
+    assert_eq!(a["primer"]["bases"], mutagenic);
+    assert_eq!(a["primer"]["mismatches"], json!([10]));
+    assert!(text(&a["changes"][0]).contains("1 of its bases"), "{a}");
+    assert_eq!(bases(&s, "pUC19", 400, 419), bios_core::seq::revcomp(&template), "the plasmid is not changed");
+
+    // Alone, it goes where it fits best, a mismatched 3' end included.
+    let fits = changed_at(&bases(&s, "pUC19", 300, 321), &[8, 21]);
+    let b = s.execute("add_primer", &json!({ "plasmid": "pUC19", "version": a["version"], "name": "near", "sequence": fits })).unwrap();
+    assert_eq!(b["primer"]["location"], "300..321");
+    assert_eq!(b["primer"]["bases"], fits);
+    assert_eq!(b["primer"]["mismatches"], json!([9, 22]));
+
+    // One that pairs all along carries nothing of its own.
+    let exact = bases(&s, "pUC19", 500, 519);
+    let c = s
+        .execute("add_primer", &json!({ "plasmid": "pUC19", "version": b["version"], "name": "exact", "sequence": exact, "start": 500, "end": 519 }))
+        .unwrap();
+    assert!(c["primer"].get("mismatches").is_none());
+    assert!(c["primer"]["qualifiers"].as_array().is_none_or(|q| q.iter().all(|q| !text(q).starts_with("/sequence"))), "{c}");
+
+    // A PCR reads its own bases: the change ends up in the product, and a mismatched 3' end
+    // does not prime.
+    let up = bases(&s, "pUC19", 250, 269);
+    let c0 = s.execute("add_primer", &json!({ "plasmid": "pUC19", "version": c["version"], "name": "up", "sequence": up })).unwrap();
+    let pcr = s.execute("simulate_pcr", &json!({ "plasmid": "pUC19", "forward": "up", "reverse": "mut" })).unwrap();
+    let product = text(&pcr["product"]["sequence"]);
+    assert!(product.starts_with(&up) && product.ends_with(&bios_core::seq::revcomp(&mutagenic)), "{pcr}");
+    let unpaired = s.execute("simulate_pcr", &json!({ "plasmid": "pUC19", "forward": "near", "reverse": "mut" }));
+    assert!(unpaired.unwrap_err().0.contains("3′ end is not paired"));
+    let c = c0;
+
+    // A footprint of another length cannot hold its bases one to a column.
+    let short = s.execute(
+        "add_primer",
+        &json!({ "plasmid": "pUC19", "version": c["version"], "name": "x", "sequence": "ACGTACGT", "start": 600, "end": 619 }),
+    );
+    assert!(short.unwrap_err().0.contains("8 bases and the footprint 20"));
+
+    // Stretched, its bases no longer stand on their columns, so it goes back to the plasmid's.
+    let stretched =
+        s.execute("update_primer", &json!({ "plasmid": "pUC19", "version": c["version"], "primer": "mut", "start": 399, "end": 419 })).unwrap();
+    assert!(stretched["after"].get("mismatches").is_none());
+    assert_eq!(stretched["after"]["bases"], bios_core::seq::revcomp(&bases(&s, "pUC19", 399, 419)));
 }
 
 #[test]

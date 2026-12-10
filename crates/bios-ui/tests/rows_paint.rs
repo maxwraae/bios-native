@@ -194,3 +194,20 @@ fn the_interactions_layer_draws_what_acts_on_what_and_greys_back_what_the_pointe
     let elsewhere = paint(&c, rows::Options { layers: on, lit: Some(2), ..rows::Options::default() });
     assert!(name(&elsewhere, "transcribes").a() < verb.a(), "an edge not touching the lit feature greys back");
 }
+
+#[test]
+fn a_name_too_long_for_its_bar_prints_beside_it_in_the_bar_s_darker_ink() {
+    use bios_ui::theme;
+    let long = "a name far too long for five bases";
+    let c = wired(&format!("     misc_feature    100..104\n                     /label=\"{long}\"\n"));
+    let p = paint(&c, rows::Options::default());
+    let (_, at, color) = p.texts.iter().find(|(t, _, _)| t == long).expect("the whole name is drawn");
+    let feature = c.features.iter().find(|f| f.name == long).unwrap();
+    assert_eq!(*color, theme::label_color(theme::feature_bar_color(feature)));
+    // Base 100 is the 40th of the second row: the name starts just past the bar's last base.
+    let metrics = layout::metrics_for(f64::from(SIZE.x), None, None);
+    assert_eq!(metrics.bps_per_row, 60);
+    let bar_end = metrics.margin_width / 2.0 + 44.0 * metrics.char_width;
+    let gap = f64::from(at.x) - bar_end;
+    assert!((gap - bios_layout::row_features::BESIDE_GAP).abs() < 1.0, "the name starts {gap} past the bar");
+}

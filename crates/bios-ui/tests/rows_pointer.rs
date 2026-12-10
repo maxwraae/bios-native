@@ -37,7 +37,11 @@ struct Window {
 
 impl Window {
     fn new() -> Window {
-        let mut window = Window { ctx: egui::Context::default(), plan: None, c: construct() };
+        Window::with(construct())
+    }
+
+    fn with(c: Construct) -> Window {
+        let mut window = Window { ctx: egui::Context::default(), plan: None, c };
         // One frame with nothing happening, so the sheet exists to be pressed on.
         assert_eq!(window.frame(Vec::new(), Modifiers::NONE), None);
         window
@@ -138,4 +142,35 @@ fn a_press_on_a_feature_bar_selects_the_feature_and_a_press_on_the_letters_under
     let _ = window.release(20);
     let beside = pos2(window.at(45).x, FIRST_ROW_Y - step as f32 * 2.0);
     assert_eq!(window.press_at(beside, Modifiers::NONE), Some(Gesture::Press { gap: 45, shift: false }));
+}
+
+#[test]
+fn a_press_on_a_name_beside_its_bar_selects_the_feature_as_a_press_on_the_bar_does() {
+    // Four bases are far too narrow for this name, so it stands to the right of the bar.
+    let mut c = construct();
+    let gene = &mut c.features[0];
+    gene.name = "a name far too long for four bases".into();
+    (gene.start, gene.end, gene.segments) = (10, 13, vec![Segment::new(10, 13)]);
+    let mut window = Window::with(c);
+    // A little way past the bar's end, over the name: walk up from the letters until it is pressed.
+    let x = window.at(14).x + 30.0;
+    let mut found = None;
+    for step in 0..30 {
+        let y = FIRST_ROW_Y - step as f32 * 2.0;
+        match window.press_at(pos2(x, y), Modifiers::NONE) {
+            Some(Gesture::Span { feature: 0, start, end }) => {
+                found = Some((start, end, y));
+                break;
+            }
+            Some(Gesture::Press { gap, shift: false }) => {
+                let _ = window.release(gap);
+            }
+            other => panic!("a press at y {y} gave {other:?}"),
+        }
+    }
+    let (start, end, y) = found.expect("no press landed on the name beside the bar");
+    assert_eq!((start, end), (10, 13));
+    // Past the name, at the same height, it is a press in the sequence again.
+    let _ = window.release(16);
+    assert_eq!(window.press_at(pos2(window.at(50).x, y), Modifiers::NONE), Some(Gesture::Press { gap: 50, shift: false }));
 }

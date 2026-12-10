@@ -612,7 +612,7 @@ impl Reading {
         }
         if sites.len() > 1 {
             self.notices.push(format!(
-                "SnapGene primer \"{name}\" has {} binding sites. Bios imported one primer annotation per site, each retaining the full oligo and shared source identity.",
+                "SnapGene primer \"{name}\" has {} binding sites. Bios imported one primer per site, each retaining the full oligo and shared source identity.",
                 sites.len()
             ));
         }

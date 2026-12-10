@@ -22,7 +22,8 @@ pub struct RowFeature<'a> {
     pub forward: bool,
     /// Whether orientation means anything for it. Only then is its 5' end capped.
     pub directional: bool,
-    /// The name as it is shown. Only a primer's is measured here: it prints beside the ribbon.
+    /// The name as it is shown. A primer's is measured here, since it prints beside the ribbon, and
+    /// so is any other's that fits none of its bars in a row and prints beside them instead.
     pub name: &'a str,
     /// Every piece of a joined location, in stored order. `None` for a simple span.
     pub locations: Option<&'a [(i64, i64)]>,
@@ -107,6 +108,25 @@ pub struct Piece {
     /// does not. `None` for a primer read off its footprint.
     pub five_at: Option<i64>,
     pub three_at: Option<i64>,
+    /// The name printed beside the feature's bars in this row, because it fits none of them. One
+    /// piece of the feature in the row carries it, the one nearest the side it stands on. A
+    /// primer's name always stands beside it, on the piece that holds its 5' end.
+    pub beside: Option<Beside>,
+}
+
+/// A name that fits none of its feature's bars in a row, standing beside them on their lane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Beside {
+    /// The name's edge nearest the bars: its left edge when it stands to their right, its right
+    /// edge when it stands to their left.
+    pub x: f64,
+    /// It stands to the right of the bars.
+    pub right: bool,
+    /// The room packing keeps clear for it, at [`NAME_CHAR_PX`] a character.
+    pub width: f64,
+    /// How many of the name's characters print. Fewer than all only when neither side of the row
+    /// has room for the whole name, and an ellipsis follows them then.
+    pub chars: usize,
 }
 
 /// Bases the oligo carries that the template has no column for, and the junction they open.
@@ -199,7 +219,8 @@ pub struct RowPieces {
     pub lift: f64,
 }
 
-/// Roughly how wide a name prints inside a bar, so a name that cannot fit is not drawn.
+/// Roughly how wide a name prints at the bars' type, so a name that cannot fit inside a bar is
+/// printed beside it instead.
 pub const NAME_CHAR_PX: f64 = 6.4;
 /// Depth of every chevron on a primer.
 pub const CHEV: f64 = 4.0;
@@ -211,6 +232,8 @@ pub const PRIMER_NAME_PX: f64 = 6.2;
 pub const NAME_GAP: f64 = 9.0;
 /// Air between two bars packed into one lane.
 pub const PACK_GAP: f64 = 4.0;
+/// Air between a bar and the name printed beside it.
+pub const BESIDE_GAP: f64 = 4.0;
 /// A hairline off each end of a bar, so two features that meet are two features. Not taken off an
 /// end that was cut by the row's edge: there the bar is continuing, and a gap would claim it stopped.
 pub const NIB: f64 = 0.75;
@@ -316,12 +339,57 @@ pub fn ends_of(p: &Piece, f: &RowFeature) -> Ends {
     Ends { left, right, five_here: has(five_at) }
 }
 
-/// Room the name and the chevrons take beside a primer, so packing keeps two of them apart.
+/// Room the chevrons take beside a primer. Its name is a [`Beside`] of its own, kept clear by
+/// packing as any other name beside its bars is.
 fn primer_padding(p: &Piece, f: &RowFeature) -> (f64, f64) {
     let ends = ends_of(p, f);
-    let name_w = if ends.five_here && !f.name.is_empty() { utf16_len(f.name) * PRIMER_NAME_PX + NAME_GAP } else { 0.0 };
     let chev = |e: End| if e == End::Flat { 0.0 } else { CHEV };
-    if f.forward { (chev(ends.left) + name_w, chev(ends.right)) } else { (chev(ends.left), chev(ends.right) + name_w) }
+    (chev(ends.left), chev(ends.right))
+}
+
+/// Gives each primer piece that holds its 5' end a name beside it: by the 5' end, where it has
+/// always stood; past the 3' chevron when the 5' side would run off the row; and when neither side
+/// has room for all of it, as much as fits on the roomier side and an ellipsis. A name is never
+/// printed off the row, where nobody sees it.
+fn place_primer_names(pieces: &mut [Piece], features: &[RowFeature], row: Row, char_width: f64) {
+    let row_width = (row.end - row.start + 1).max(0) as f64 * char_width;
+    for p in pieces.iter_mut() {
+        let Some(f) = features.get(p.feature) else { continue };
+        let ends = ends_of(p, f);
+        if !ends.five_here || f.name.is_empty() {
+            continue;
+        }
+        let five_at = p.five_at.unwrap_or(if f.forward { f.start } else { f.end });
+        let five_x = col_x(p, five_at, char_width);
+        let chev = |e: End| if e == End::Flat { 0.0 } else { CHEV };
+        // The name's edge nearest the ribbon on each side, and the room from there to the row's edge.
+        let (five, three) = if f.forward {
+            ((five_x - NAME_GAP, false), (p.x_start + p.width + chev(ends.right) + BESIDE_GAP, true))
+        } else {
+            ((five_x + char_width + NAME_GAP, true), (p.x_start - chev(ends.left) - BESIDE_GAP, false))
+        };
+        let room = |(x, right): (f64, bool)| if right { row_width - x } else { x };
+        let whole = utf16_len(f.name) * PRIMER_NAME_PX;
+        let side = if whole <= room(five) {
+            five
+        } else if whole <= room(three) || room(three) > room(five) {
+            three
+        } else {
+            five
+        };
+        let total = f.name.chars().count();
+        let (chars, width) = if whole <= room(side) {
+            (total, whole)
+        } else {
+            // As many characters as leave room for the ellipsis after them.
+            let fit = (room(side) / PRIMER_NAME_PX).floor() - 1.0;
+            if fit < 1.0 {
+                continue;
+            }
+            ((fit as usize).min(total), (fit + 1.0) * PRIMER_NAME_PX)
+        };
+        p.beside = Some(Beside { x: side.0, right: side.1, width, chars });
+    }
 }
 
 /// How far outward a piece's unpaired parts hang: nothing, a half-line, or a whole line.
@@ -435,7 +503,8 @@ pub fn rows_of_feature(f: &RowFeature, length: i64, bps_per_row: i64, row_count:
 /// Lanes are assigned by OVERLAP, not by label width: two features covering the same bases must be
 /// on separate lines even if both are nameless, because they are two different things and a single
 /// bar would claim they are one. A primer's name sits beside it rather than inside, so a primer
-/// packs by its VISUAL span, name and chevrons included, or the next one would print over it.
+/// packs by its VISUAL span, name and chevrons included, or the next one would print over it. So
+/// does any other feature whose name fits none of its bars in the row (see [`Beside`]).
 ///
 /// `seq` is the template a primer's bases are judged against; other kinds ignore it. All of
 /// `features` read on one strand: the hang of a lifted primer lane goes OUTWARD from the duplex, up
@@ -475,6 +544,7 @@ pub fn pieces_for_row(
                 inserts: laid.inserts,
                 five_at: Some(laid.five_at),
                 three_at: Some(laid.three_at),
+                beside: None,
             });
             continue;
         }
@@ -498,14 +568,25 @@ pub fn pieces_for_row(
                 inserts: Vec::new(),
                 five_at: None,
                 three_at: None,
+                beside: None,
             });
         }
+    }
+    if kind == Kind::Primer {
+        place_primer_names(&mut pieces, features, row, char_width);
+    } else {
+        place_names_beside(&mut pieces, features, row, char_width);
     }
     let spans: Vec<(f64, f64)> = pieces
         .iter()
         .map(|p| {
             let (left, right) = features.get(p.feature).filter(|_| kind == Kind::Primer).map_or((0.0, 0.0), |f| primer_padding(p, f));
-            (p.x_start - left, p.x_start + p.width + right)
+            let (from, to) = (p.x_start - left, p.x_start + p.width + right);
+            match p.beside {
+                Some(b) if b.right => (from, to.max(b.x + b.width)),
+                Some(b) => (from.min(b.x - b.width), to),
+                None => (from, to),
+            }
         })
         .collect();
     let lane_of = pack_groups(&pieces, &spans);
@@ -570,6 +651,72 @@ fn pack_groups(pieces: &[Piece], spans: &[(f64, f64)]) -> Vec<usize> {
 /// Whether a bar is wide enough to carry its name inside it.
 pub fn name_fits(p: &Piece, name: &str) -> bool {
     !p.connector && p.width > utf16_len(name) * NAME_CHAR_PX + 8.0
+}
+
+/// Gives each feature whose name fits none of its bars in this row a name beside them: to the
+/// right of its last piece here, or to the left of its first when the right would run off the row.
+/// When neither side has room for all of it, the roomier side takes as much as fits. A row that
+/// holds only a feature's dashed join says nothing beside it: the join is not the feature.
+fn place_names_beside(pieces: &mut [Piece], features: &[RowFeature], row: Row, char_width: f64) {
+    let row_width = (row.end - row.start + 1).max(0) as f64 * char_width;
+    for (index, f) in features.iter().enumerate() {
+        if f.name.is_empty() {
+            continue;
+        }
+        // How far the feature reaches in this row, and its solid pieces nearest each end.
+        let (mut left, mut right) = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut first: Option<(usize, f64)> = None;
+        let mut last: Option<(usize, f64)> = None;
+        let mut inside = false;
+        for (i, p) in pieces.iter().enumerate().filter(|(_, p)| p.feature == index) {
+            let end = p.x_start + p.width;
+            left = left.min(p.x_start);
+            right = right.max(end);
+            inside |= name_fits(p, f.name);
+            if p.connector {
+                continue;
+            }
+            if first.is_none_or(|(_, x)| p.x_start < x) {
+                first = Some((i, p.x_start));
+            }
+            if last.is_none_or(|(_, x)| end > x) {
+                last = Some((i, end));
+            }
+        }
+        let (Some((first, _)), Some((last, _))) = (first, last) else { continue };
+        if inside {
+            continue;
+        }
+        let whole = utf16_len(f.name) * NAME_CHAR_PX;
+        let room_right = row_width - right - BESIDE_GAP;
+        let room_left = left - BESIDE_GAP;
+        let on_right = whole <= room_right || (whole > room_left && room_right >= room_left);
+        let room = if on_right { room_right } else { room_left };
+        let total = f.name.chars().count();
+        let (chars, width) = if whole <= room {
+            (total, whole)
+        } else {
+            // As many characters as leave room for the ellipsis after them.
+            let fit = (room / NAME_CHAR_PX).floor() - 1.0;
+            if fit < 1.0 {
+                continue;
+            }
+            ((fit as usize).min(total), (fit + 1.0) * NAME_CHAR_PX)
+        };
+        let (carrier, x) = if on_right { (last, right + BESIDE_GAP) } else { (first, left - BESIDE_GAP) };
+        if let Some(p) = pieces.get_mut(carrier) {
+            p.beside = Some(Beside { x, right: on_right, width, chars });
+        }
+    }
+}
+
+/// What a name beside its bars prints: all of it, or as much as there was room for and an ellipsis.
+pub fn beside_text(name: &str, beside: &Beside) -> String {
+    if beside.chars >= name.chars().count() {
+        return name.to_string();
+    }
+    let kept: String = name.chars().take(beside.chars).collect();
+    format!("{}…", kept.trim_end())
 }
 
 /// A feature bar's left edge and width, with the hairline off each end that really is an end.

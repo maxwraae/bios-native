@@ -236,6 +236,9 @@ pub struct MapFeature {
     pub locations: Option<Vec<(i64, i64)>>,
     pub location_unsupported: bool,
     pub role: FeatureRole,
+    /// A colour of its own, `0xRRGGBB`, that wins over the role's: the one a person chose, or the
+    /// one of what they said it is. `None` and it is drawn in its role's colour.
+    pub color: Option<u32>,
     /// Whether it carries a direction mark ([`is_directional`]).
     pub directional: bool,
     /// Index of the file's feature this draws. Fusing rewrites the span, so this is the way back.
@@ -305,6 +308,7 @@ fn shown(source: usize, f: &FileFeature<'_>) -> MapFeature {
         locations: f.locations.clone(),
         location_unsupported: f.location_unsupported,
         role: role_for_feature(f.kind, f.name),
+        color: None,
         source,
     }
 }

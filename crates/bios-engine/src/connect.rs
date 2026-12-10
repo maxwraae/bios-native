@@ -1,13 +1,18 @@
 //! Connecting the agents on this computer to this copy of Bios: what `connect_agents` does, and
 //! what the installers (`install.sh`, `install.ps1`) do at the end of an install.
 //!
-//! An agent with a command line (Claude Code, Codex, Gemini CLI) is told through it, with its own
-//! `mcp remove` and `mcp add`: `mcp add` refuses a name it already has and would leave an old path
-//! in place. An app that keeps its servers in an `mcpServers` JSON file (the Claude app, Cursor)
-//! has `bios` written into that file, every other key and server kept as it was, in its order.
+//! An agent with a command line (Claude Code, Codex, Gemini CLI, Grok Build) is told through it,
+//! with its own `mcp remove` and `mcp add`: `mcp add` refuses a name it already has and would
+//! leave an old path in place. An app that keeps its servers in a settings file has `bios`
+//! written into that file, every other key and server kept as it was, in its order: a JSON file
+//! under `mcpServers` (the Claude app, Cursor, Windsurf, Cline), under `context_servers` (Zed) or
+//! under `mcp.servers` (opencode), and a TOML file under `[mcp_servers]` (the ChatGPT app, which
+//! reads Codex's own `~/.codex/config.toml`). Goose and Continue keep theirs in YAML, which Bios
+//! reads but does not rewrite, so for those the lines to add are shown instead.
+//!
 //! Each is pointed at *this* copy's `bios-cli`, replacing an earlier `bios`: whoever connects
 //! means this copy to be the one their agent talks to. Only per-user settings are touched, never a
-//! project's shared ones.
+//! project's shared ones, and nothing is written for an app that is not on this computer.
 //!
 //! Where the programs and files are is a [`Places`]: this computer's ([`Places::here`]) in a real
 //! run, a made-up one in a test ([`crate::Session::with_places`]), so no test reaches a real
@@ -108,6 +113,9 @@ pub struct Places {
     pub path: Vec<PathBuf>,
     /// Folders outside the home folder that agents are installed in: Homebrew's, `/usr/local/bin`.
     pub system: Vec<PathBuf>,
+    /// The folders whole applications are installed in: `/Applications` and the person's own on a
+    /// Mac. Where an app keeps no settings of its own, this is what says whether it is here.
+    pub apps: Vec<PathBuf>,
     /// The `bios-cli` agents are pointed at.
     pub cli: Option<PathBuf>,
     /// How long an agent's command line has to answer before it is stopped.
@@ -129,14 +137,20 @@ impl Places {
             Os::Windows => Vec::new(),
             Os::Mac | Os::Other => vec![PathBuf::from("/opt/homebrew/bin"), PathBuf::from("/usr/local/bin")],
         };
+        let local_app_data = var("LOCALAPPDATA");
+        let apps = match os {
+            Os::Mac => [Some(PathBuf::from("/Applications")), under(&home, &["Applications"])].into_iter().flatten().collect(),
+            Os::Windows => under(&local_app_data, &["Programs"]).into_iter().collect(),
+            Os::Other => Vec::new(),
+        };
         let cli = std::env::current_exe().ok().and_then(|exe| cli_beside(&exe, os));
-        Places { os, home, app_data: var("APPDATA"), local_app_data: var("LOCALAPPDATA"), path, system, cli, wait: WAIT }
+        Places { os, home, app_data: var("APPDATA"), local_app_data, path, system, apps, cli, wait: WAIT }
     }
 
     /// A computer with nothing on it but what is named: no PATH, no system folders, and the
     /// usual wait. A test fills in what it needs.
     pub fn empty(os: Os) -> Places {
-        Places { os, home: None, app_data: None, local_app_data: None, path: Vec::new(), system: Vec::new(), cli: None, wait: WAIT }
+        Places { os, home: None, app_data: None, local_app_data: None, path: Vec::new(), system: Vec::new(), apps: Vec::new(), cli: None, wait: WAIT }
     }
 
     /// The folders searched for an agent's command line, in order: the PATH, then where its
@@ -192,22 +206,31 @@ impl Places {
             Os::Mac => dirs.extend(self.home.as_ref().map(|h| h.join("Library").join("Application Support").join("Claude"))),
             Os::Windows => {
                 dirs.extend(self.app_data.as_ref().map(|a| a.join("Claude")));
-                if let Some(packages) = self.local_app_data.as_ref().map(|l| l.join("Packages")) {
-                    let mut store: Vec<PathBuf> = std::fs::read_dir(&packages)
-                        .into_iter()
-                        .flatten()
-                        .flatten()
-                        .take(4096)
-                        .filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with("claude_"))
-                        .map(|e| e.path().join("LocalCache").join("Roaming").join("Claude"))
-                        .collect();
-                    store.sort();
-                    dirs.extend(store);
-                }
+                dirs.extend(store_packages(&self.local_app_data, "claude_").into_iter().map(|p| p.join("LocalCache").join("Roaming").join("Claude")));
             }
             Os::Other => dirs.extend(self.home.as_ref().map(|h| h.join(".config").join("Claude"))),
         }
         dirs.retain(|d| d.is_dir());
+        dirs
+    }
+
+    /// Where the ChatGPT app is on this computer, if it is. Its own folder, not its settings: it
+    /// keeps no MCP settings of its own and reads Codex's `~/.codex/config.toml`, so that file
+    /// says nothing about whether the app is here.
+    fn chatgpt_app_dirs(&self) -> Vec<PathBuf> {
+        // There is no ChatGPT app for Linux.
+        let Some(name) = (match self.os {
+            Os::Mac => Some("ChatGPT.app"),
+            Os::Windows => Some("ChatGPT"),
+            Os::Other => None,
+        }) else {
+            return Vec::new();
+        };
+        let mut dirs: Vec<PathBuf> = self.apps.iter().map(|d| d.join(name)).collect();
+        if self.os == Os::Windows {
+            dirs.extend(store_packages(&self.local_app_data, "openai.chatgpt"));
+        }
+        dirs.retain(|d| d.exists());
         dirs
     }
 
@@ -285,6 +308,24 @@ impl Places {
     }
 }
 
+/// The folders in `%LOCALAPPDATA%\Packages` whose name starts with `prefix`, sorted: an app
+/// installed from the Microsoft Store keeps its settings inside its own package.
+fn store_packages(local_app_data: &Option<PathBuf>, prefix: &str) -> Vec<PathBuf> {
+    let Some(packages) = local_app_data.as_ref().map(|l| l.join("Packages")) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = std::fs::read_dir(&packages)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .take(4096)
+        .filter(|e| e.file_name().to_string_lossy().to_lowercase().starts_with(prefix))
+        .map(|e| e.path())
+        .collect();
+    found.sort();
+    found
+}
+
 /// The `bin` folders of the node versions nvm installed, the newest first.
 fn node_versions(nvm: &Path) -> Vec<PathBuf> {
     let mut versions: Vec<(Vec<u64>, PathBuf)> = std::fs::read_dir(nvm)
@@ -344,6 +385,9 @@ pub enum Status {
     Connected,
     /// Not on this computer.
     NotFound,
+    /// On this computer, but Bios does not write its kind of settings file: the lines to add are
+    /// in `manual`, and the file in `add_to`.
+    Manual,
     /// On this computer, but adding Bios did not work.
     Failed,
 }
@@ -363,11 +407,16 @@ pub struct Agent {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub why: Option<String>,
     /// How to connect it by hand, as text to copy: a line to run in a terminal, or for an app the
-    /// entry to add under "mcpServers" in `add_to`.
+    /// entry to add in `add_to`.
     pub manual: String,
     /// For an app, the settings file the entry goes in by hand: its own, or where it would be.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub add_to: Option<String>,
+    /// For an app whose JSON file keeps its servers under a key, what a sentence calls that key:
+    /// `"mcpServers"`. `None` when the entry in `manual` names its own section, as TOML and YAML
+    /// do.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub under: Option<String>,
     /// Its command line, when it has one and it was found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub program: Option<String>,
@@ -406,29 +455,38 @@ struct CommandLine {
 /// Where the path of `bios-cli` goes among an agent's words.
 const CLI: &str = "<bios-cli>";
 
-const COMMAND_LINES: [CommandLine; 3] = [
-    CommandLine {
-        name: "Claude Code",
-        program: "claude",
-        remove: &["mcp", "remove", "--scope", "user", NAME],
-        add: &["mcp", "add", "--scope", "user", NAME, "--", CLI, "mcp"],
-        next: "Claude Code: type /mcp and reconnect \"bios\".",
-    },
-    CommandLine {
-        name: "Codex",
-        program: "codex",
-        remove: &["mcp", "remove", NAME],
-        add: &["mcp", "add", NAME, "--", CLI, "mcp"],
-        next: "Codex: start a new session, or restart the app.",
-    },
-    CommandLine {
-        name: "Gemini CLI",
-        program: "gemini",
-        remove: &["mcp", "remove", "--scope", "user", NAME],
-        add: &["mcp", "add", "--scope", "user", NAME, CLI, "mcp"],
-        next: "Gemini CLI: start a new session.",
-    },
-];
+const CLAUDE_CODE: CommandLine = CommandLine {
+    name: "Claude Code",
+    program: "claude",
+    remove: &["mcp", "remove", "--scope", "user", NAME],
+    add: &["mcp", "add", "--scope", "user", NAME, "--", CLI, "mcp"],
+    next: "Claude Code: type /mcp and reconnect \"bios\".",
+};
+
+const CODEX: CommandLine = CommandLine {
+    name: "Codex",
+    program: "codex",
+    remove: &["mcp", "remove", NAME],
+    add: &["mcp", "add", NAME, "--", CLI, "mcp"],
+    next: "Codex: start a new session, or restart the app.",
+};
+
+const GEMINI: CommandLine = CommandLine {
+    name: "Gemini CLI",
+    program: "gemini",
+    remove: &["mcp", "remove", "--scope", "user", NAME],
+    add: &["mcp", "add", "--scope", "user", NAME, CLI, "mcp"],
+    next: "Gemini CLI: start a new session.",
+};
+
+/// xAI's own command line, which keeps its servers in `~/.grok/config.toml` and adds one itself.
+const GROK: CommandLine = CommandLine {
+    name: "Grok Build",
+    program: "grok",
+    remove: &["mcp", "remove", NAME],
+    add: &["mcp", "add", NAME, "--", CLI, "mcp"],
+    next: "Grok Build: start a new session.",
+};
 
 impl CommandLine {
     fn add_words(&self, cli: &str) -> Vec<String> {
@@ -452,6 +510,7 @@ impl CommandLine {
                 why: None,
                 manual,
                 add_to: None,
+                under: None,
                 program: None,
                 files: Vec::new(),
             };
@@ -464,6 +523,7 @@ impl CommandLine {
             why: None,
             manual,
             add_to: None,
+            under: None,
             program: Some(program.display().to_string()),
             files: Vec::new(),
         };
@@ -489,29 +549,98 @@ impl CommandLine {
     }
 }
 
-/// An app that keeps its servers in an `mcpServers` JSON file.
-struct FileApp<'a> {
+/// How one server's entry is written where an app keeps them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// `{"command": "<bios-cli>", "args": ["mcp"]}`, as nearly every agent writes a stdio server.
+    CommandArgs,
+    /// `{"type": "local", "command": ["<bios-cli>", "mcp"], "enabled": true}`: opencode's shape,
+    /// where the program and its arguments are one list and there is no `args`.
+    Local,
+}
+
+/// Where in a JSON settings file an app's servers sit, and how one entry is written there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Shape {
+    /// The keys down to the object the servers sit in: `["mcpServers"]`, `["mcp", "servers"]`.
+    pub path: &'static [&'static str],
+    pub entry: Entry,
+}
+
+/// `mcpServers`, which the Claude app, Cursor, Windsurf and Cline all keep their servers under.
+pub const MCP_SERVERS: Shape = Shape { path: &["mcpServers"], entry: Entry::CommandArgs };
+
+/// Zed's `context_servers`: the same entry under another name.
+pub const CONTEXT_SERVERS: Shape = Shape { path: &["context_servers"], entry: Entry::CommandArgs };
+
+/// opencode's `mcp.servers`, whose entries are [`Entry::Local`].
+pub const OPENCODE: Shape = Shape { path: &["mcp", "servers"], entry: Entry::Local };
+
+/// What an app keeps its servers in.
+#[derive(Clone, Copy)]
+enum Keep {
+    /// A JSON file of this shape.
+    Json(Shape),
+    /// A TOML file: `[mcp_servers.bios]`, with `command` and `args`.
+    Toml,
+    /// A YAML file, which Bios reads but does not rewrite: there is no YAML library in Bios, and
+    /// a person's own comments, anchors and quoting are not worth guessing at. The lines to add
+    /// are shown instead, written by this.
+    ByHand(fn(&str) -> String),
+}
+
+/// An app that keeps its servers in a settings file of its own.
+struct FileApp {
     name: &'static str,
     /// What a sentence calls it: "the Claude app", "Cursor".
     called: &'static str,
+    keep: Keep,
+    /// What a sentence calls the place the entry goes, for adding it by hand: `"mcpServers"`.
+    /// `None` when the lines name their own section, as TOML and YAML do.
+    under: Option<&'static str>,
     /// Where its file is on this kind of system, for saying where to add Bios by hand.
-    somewhere: &'a str,
-    next: &'a str,
+    somewhere: String,
+    /// What the person does for the tools to appear, without the agent's name: "restart it".
+    next: &'static str,
+    /// Its settings files on this computer, one for each place it keeps one: empty when the app
+    /// is not here.
+    files: Vec<PathBuf>,
 }
 
-impl FileApp<'_> {
-    fn connect(&self, places: &Places, files: &[PathBuf], cli: &str, dry_run: bool) -> Agent {
-        let entry = format!("\"bios\": {}", entry_json(cli));
+impl FileApp {
+    /// The lines to add by hand, in the file's own language.
+    fn snippet(&self, cli: &str) -> String {
+        match self.keep {
+            Keep::Json(shape) => format!("\"{NAME}\": {}", serde_json::to_string(&entry(shape.entry, cli)).unwrap_or_default()),
+            Keep::Toml => toml_snippet(cli),
+            Keep::ByHand(lines) => lines(cli),
+        }
+    }
+
+    /// "Add this under "mcpServers" in ~/.cursor/mcp.json", or, where the lines say their own
+    /// section, "Add this in ~/.codex/config.toml".
+    fn add_this(&self, file: &str) -> String {
+        match self.under {
+            Some(under) => format!("Add this under {under} in {file}"),
+            None => format!("Add this in {file}"),
+        }
+    }
+
+    fn connect(&self, places: &Places, cli: &str, dry_run: bool) -> Agent {
+        let files = &self.files;
+        let snippet = self.snippet(cli);
         let shown: Vec<String> = files.iter().map(|f| places.shown(f)).collect();
         let called = capitalised(self.called);
+        let where_to = shown.first().unwrap_or(&self.somewhere).clone();
         let mut agent = Agent {
             agent: self.name.into(),
             status: Status::Found,
             said: format!("{called} is on this computer."),
             next: None,
             why: None,
-            manual: entry.clone(),
-            add_to: Some(shown.first().map_or(self.somewhere, String::as_str).to_string()),
+            manual: snippet.clone(),
+            add_to: Some(where_to.clone()),
+            under: self.under.map(str::to_string),
             program: None,
             files: files.iter().map(|f| f.display().to_string()).collect(),
         };
@@ -523,12 +652,18 @@ impl FileApp<'_> {
         if dry_run {
             return agent;
         }
+        if let Keep::ByHand(_) = self.keep {
+            agent.status = Status::Manual;
+            agent.said = format!("{called} is on this computer. Add these lines to {where_to} yourself, then {}:\n{snippet}", self.next);
+            agent.next = Some(format!("{}: add these lines to {where_to} yourself, then {}.", self.name, self.next));
+            return agent;
+        }
         let refused: Vec<(String, String)> =
-            files.iter().zip(&shown).filter_map(|(file, shown)| put_server(file, Path::new(cli)).err().map(|why| (shown.clone(), why))).collect();
+            files.iter().zip(&shown).filter_map(|(file, shown)| self.put(file, Path::new(cli)).err().map(|why| (shown.clone(), why))).collect();
         if refused.is_empty() {
             agent.status = Status::Connected;
             agent.said = format!("Connected to {} as \"bios\".", self.called);
-            agent.next = Some(self.next.into());
+            agent.next = Some(format!("{}: {}.", self.name, self.next));
             return agent;
         }
         let why: Vec<String> = refused.iter().map(|(file, why)| format!("{file} {why}, so it was left as it is")).collect();
@@ -536,11 +671,201 @@ impl FileApp<'_> {
         let refused_files: Vec<&str> = refused.iter().map(|(f, _)| f.as_str()).collect();
         let add_to = refused_files.join(" and in ");
         agent.status = Status::Failed;
-        agent.said = format!("Connecting {} did not work: {why}. Add this under \"mcpServers\" in {add_to}:\n{entry}", self.called);
+        agent.said = format!("Connecting {} did not work: {why}. {}:\n{snippet}", self.called, self.add_this(&add_to));
         agent.add_to = Some(add_to);
         agent.why = Some(why);
         agent
     }
+
+    /// Puts Bios into one of its settings files, in that file's own language.
+    fn put(&self, file: &Path, cli: &Path) -> Result<Put, String> {
+        match self.keep {
+            Keep::Json(shape) => put_server(file, cli, shape),
+            Keep::Toml => put_toml_server(file, cli),
+            // Never reached: a by-hand app writes nothing. Said, not guessed at, so a change
+            // that made one writable would be caught here rather than written wrongly.
+            Keep::ByHand(_) => Err("is written by hand".into()),
+        }
+    }
+}
+
+/// `base/parts…`, when there is a base at all.
+fn under(base: &Option<PathBuf>, parts: &[&str]) -> Option<PathBuf> {
+    base.as_ref().map(|b| parts.iter().fold(b.clone(), |p, part| p.join(part)))
+}
+
+/// The settings file in each of `dirs` that is there, for an app that may keep one in more than
+/// one place. A folder that is not there means the app is not on this computer, so no folder is
+/// made and nothing is written.
+fn files_in(dirs: &[Option<PathBuf>], name: &str) -> Vec<PathBuf> {
+    dirs.iter().flatten().filter(|d| d.is_dir()).map(|d| d.join(name)).collect()
+}
+
+/// The settings files of `dirs` that are there already, for an app whose file Bios only reads.
+fn files_there(dirs: &[Option<PathBuf>], name: &str) -> Vec<PathBuf> {
+    files_in(dirs, name).into_iter().filter(|f| f.is_file()).collect()
+}
+
+/// The same settings file as each kind of system writes it, for saying where to add Bios by hand
+/// when the app is not on this computer.
+fn where_it_is(os: Os, mac: &str, windows: &str, linux: &str) -> String {
+    match os {
+        Os::Mac => mac,
+        Os::Windows => windows,
+        Os::Other => linux,
+    }
+    .to_string()
+}
+
+/// The Claude app, which keeps its servers in `claude_desktop_config.json`.
+fn claude_app(places: &Places) -> FileApp {
+    let quit = if places.os == Os::Windows {
+        "quit it (right-click its icon by the clock, Quit) and open it again"
+    } else {
+        "quit it (Cmd-Q) and open it again"
+    };
+    FileApp {
+        name: "Claude app",
+        called: "the Claude app",
+        keep: Keep::Json(MCP_SERVERS),
+        under: Some("\"mcpServers\""),
+        somewhere: places.claude_app_file(),
+        next: quit,
+        files: places.claude_app_dirs().into_iter().map(|d| d.join("claude_desktop_config.json")).collect(),
+    }
+}
+
+/// The ChatGPT app, which reads the same host settings as Codex: `~/.codex/config.toml`. It is
+/// told whether or not the `codex` command line is here, because most people with the app do not
+/// have it; where both are, `codex mcp add` has already written the same entry and this finds
+/// nothing to change.
+fn chatgpt_app(places: &Places) -> FileApp {
+    let installed = !places.chatgpt_app_dirs().is_empty();
+    FileApp {
+        name: "ChatGPT app",
+        called: "the ChatGPT app",
+        keep: Keep::Toml,
+        under: None,
+        somewhere: where_it_is(places.os, "~/.codex/config.toml", "%USERPROFILE%\\.codex\\config.toml", "~/.codex/config.toml"),
+        next: "quit it and open it again",
+        files: under(&places.home, &[".codex", "config.toml"]).filter(|_| installed).into_iter().collect(),
+    }
+}
+
+/// The apps whose own settings file says whether they are on this computer, in the order the
+/// answer lists them.
+fn file_apps(places: &Places) -> Vec<FileApp> {
+    let os = places.os;
+    let home = &places.home;
+    // Cline is a VS Code extension, and keeps its servers in VS Code's storage for it.
+    let cline = ["Code", "User", "globalStorage", "saoudrizwan.claude-dev", "settings"];
+    let cline_dir = match os {
+        Os::Mac => under(home, &[&["Library", "Application Support"][..], &cline[..]].concat()),
+        Os::Windows => under(&places.app_data, &cline),
+        Os::Other => under(home, &[&[".config"][..], &cline[..]].concat()),
+    };
+    let zed_dir = match os {
+        Os::Windows => under(&places.app_data, &["Zed"]),
+        Os::Mac | Os::Other => under(home, &[".config", "zed"]),
+    };
+    let goose_dir = match os {
+        Os::Windows => under(&places.app_data, &["Block", "goose", "config"]),
+        Os::Mac | Os::Other => under(home, &[".config", "goose"]),
+    };
+    vec![
+        FileApp {
+            name: "Cursor",
+            called: "Cursor",
+            keep: Keep::Json(MCP_SERVERS),
+            under: Some("\"mcpServers\""),
+            somewhere: where_it_is(os, "~/.cursor/mcp.json", "%USERPROFILE%\\.cursor\\mcp.json", "~/.cursor/mcp.json"),
+            next: "restart it",
+            files: files_in(&[under(home, &[".cursor"])], "mcp.json"),
+        },
+        FileApp {
+            name: "Windsurf",
+            called: "Windsurf",
+            keep: Keep::Json(MCP_SERVERS),
+            under: Some("\"mcpServers\""),
+            somewhere: where_it_is(
+                os,
+                "~/.codeium/windsurf/mcp_config.json",
+                "%USERPROFILE%\\.codeium\\windsurf\\mcp_config.json",
+                "~/.codeium/windsurf/mcp_config.json",
+            ),
+            next: "restart it",
+            // Newer builds keep the same file under another name; whichever folder is there is told.
+            files: files_in(&[under(home, &[".codeium", "windsurf"]), under(home, &[".config", "devin"])], "mcp_config.json"),
+        },
+        FileApp {
+            name: "Zed",
+            called: "Zed",
+            keep: Keep::Json(CONTEXT_SERVERS),
+            under: Some("\"context_servers\""),
+            somewhere: where_it_is(os, "~/.config/zed/settings.json", "%APPDATA%\\Zed\\settings.json", "~/.config/zed/settings.json"),
+            next: "restart it",
+            files: files_in(&[zed_dir], "settings.json"),
+        },
+        FileApp {
+            name: "Cline",
+            called: "Cline",
+            keep: Keep::Json(MCP_SERVERS),
+            under: Some("\"mcpServers\""),
+            somewhere: where_it_is(
+                os,
+                "~/Library/Application Support/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+                "%APPDATA%\\Code\\User\\globalStorage\\saoudrizwan.claude-dev\\settings\\cline_mcp_settings.json",
+                "~/.config/Code/User/globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json",
+            ),
+            next: "reload VS Code",
+            files: files_in(&[cline_dir], "cline_mcp_settings.json"),
+        },
+        FileApp {
+            name: "opencode",
+            called: "opencode",
+            keep: Keep::Json(OPENCODE),
+            under: Some("\"servers\" inside \"mcp\""),
+            somewhere: where_it_is(os, "~/.config/opencode/opencode.json", "%APPDATA%\\opencode\\opencode.json", "~/.config/opencode/opencode.json"),
+            next: "start a new session",
+            files: files_in(
+                &[under(home, &[".config", "opencode"]), under(&places.app_data, &["opencode"]).filter(|_| os == Os::Windows)],
+                "opencode.json",
+            ),
+        },
+        FileApp {
+            name: "Goose",
+            called: "Goose",
+            keep: Keep::ByHand(goose_lines),
+            under: None,
+            somewhere: where_it_is(os, "~/.config/goose/config.yaml", "%APPDATA%\\Block\\goose\\config\\config.yaml", "~/.config/goose/config.yaml"),
+            next: "start a new session",
+            files: files_there(&[goose_dir], "config.yaml"),
+        },
+        FileApp {
+            name: "Continue",
+            called: "Continue",
+            keep: Keep::ByHand(continue_lines),
+            under: None,
+            somewhere: where_it_is(os, "~/.continue/config.yaml", "%USERPROFILE%\\.continue\\config.yaml", "~/.continue/config.yaml"),
+            next: "reload your editor",
+            files: files_there(&[under(home, &[".continue"])], "config.yaml"),
+        },
+    ]
+}
+
+/// Goose's `extensions`, which name the program `cmd` and not `command`.
+fn goose_lines(cli: &str) -> String {
+    format!("extensions:\n  {NAME}:\n    type: stdio\n    cmd: {}\n    args: [\"mcp\"]\n    enabled: true", quoted(cli))
+}
+
+/// Continue's `mcpServers`, which is a list and not a map.
+fn continue_lines(cli: &str) -> String {
+    format!("mcpServers:\n  - name: {NAME}\n    command: {}\n    args: [\"mcp\"]", quoted(cli))
+}
+
+/// A path as a double-quoted scalar, which YAML and JSON write the same way.
+fn quoted(text: &str) -> String {
+    serde_json::to_string(text).unwrap_or_else(|_| format!("\"{text}\""))
 }
 
 /// A sentence's first word: "the Claude app" as "The Claude app".
@@ -561,23 +886,19 @@ pub fn connect(places: &Places, dry_run: bool) -> Result<Connection, String> {
     if cli_text.contains("/AppTranslocation/") {
         return Err("Bios is running from a temporary copy macOS made of it, because it was opened where it was downloaded. Move Bios to Applications, open it from there, and connect again.".into());
     }
-    let mut agents: Vec<Agent> = Vec::new();
-    agents.push(COMMAND_LINES[0].connect(places, &cli_text, dry_run));
-    let quit = if places.os == Os::Windows {
-        "Claude app: quit it (right-click its icon by the clock, Quit) and open it again."
-    } else {
-        "Claude app: quit it (Cmd-Q) and open it again."
-    };
-    let claude_files: Vec<PathBuf> = places.claude_app_dirs().into_iter().map(|d| d.join("claude_desktop_config.json")).collect();
-    let claude_app = FileApp { name: "Claude app", called: "the Claude app", somewhere: &places.claude_app_file(), next: quit };
-    agents.push(claude_app.connect(places, &claude_files, &cli_text, dry_run));
-    agents.extend(COMMAND_LINES[1..].iter().map(|c| c.connect(places, &cli_text, dry_run)));
-    let cursor_files: Vec<PathBuf> = places.home.iter().map(|h| h.join(".cursor")).filter(|d| d.is_dir()).map(|d| d.join("mcp.json")).collect();
-    let somewhere = if places.os == Os::Windows { "%USERPROFILE%\\.cursor\\mcp.json" } else { "~/.cursor/mcp.json" };
-    let cursor = FileApp { name: "Cursor", called: "Cursor", somewhere, next: "Cursor: restart it." };
-    agents.push(cursor.connect(places, &cursor_files, &cli_text, dry_run));
+    // The order the answer lists them in: each command line beside the app that shares its
+    // settings, then the apps that keep their own.
+    let mut agents: Vec<Agent> = vec![
+        CLAUDE_CODE.connect(places, &cli_text, dry_run),
+        claude_app(places).connect(places, &cli_text, dry_run),
+        CODEX.connect(places, &cli_text, dry_run),
+        chatgpt_app(places).connect(places, &cli_text, dry_run),
+        GEMINI.connect(places, &cli_text, dry_run),
+        GROK.connect(places, &cli_text, dry_run),
+    ];
+    agents.extend(file_apps(places).iter().map(|app| app.connect(places, &cli_text, dry_run)));
     let next: Vec<String> = agents.iter().filter_map(|a| a.next.clone()).collect();
-    let connect_line = COMMAND_LINES[0].line(&cli_text);
+    let connect_line = CLAUDE_CODE.line(&cli_text);
     let said = summary(&agents, &next, &connect_line, &cli_text, dry_run);
     Ok(Connection { cli: cli_text.clone(), dry_run, agents, said, next, connect_line, server_json: server_json(&cli_text) })
 }
@@ -599,7 +920,7 @@ fn summary(agents: &[Agent], next: &[String], line: &str, cli: &str, dry_run: bo
     if !connected.is_empty() {
         said.push(format!("Connected to {} as \"bios\".", and_list(&connected)));
     }
-    said.extend(agents.iter().filter(|a| a.status == Status::Failed).map(|a| a.said.clone()));
+    said.extend(agents.iter().filter(|a| a.status == Status::Manual || a.status == Status::Failed).map(|a| a.said.clone()));
     if !next.is_empty() {
         said.push(format!("One thing left, for the tools to appear:\n{}", next.join("\n")));
     } else if named(Status::Failed).is_empty() {
@@ -624,19 +945,42 @@ fn and_list(names: &[String]) -> String {
     }
 }
 
-/// The server's entry: `{"command": "<cli>", "args": ["mcp"]}`.
-fn entry(cli: &str) -> Doc {
-    Doc::Object(vec![("command".into(), Doc::Text(cli.into())), ("args".into(), Doc::List(vec![Doc::Text("mcp".into())]))])
-}
-
-fn entry_json(cli: &str) -> String {
-    serde_json::to_string(&entry(cli)).unwrap_or_default()
+/// The server's entry, in the shape the app writes one.
+fn entry(shape: Entry, cli: &str) -> Doc {
+    match shape {
+        Entry::CommandArgs => Doc::Object(vec![("command".into(), Doc::Text(cli.into())), ("args".into(), Doc::List(vec![Doc::Text("mcp".into())]))]),
+        Entry::Local => Doc::Object(vec![
+            ("type".into(), Doc::Text("local".into())),
+            ("command".into(), Doc::List(vec![Doc::Text(cli.into()), Doc::Text("mcp".into())])),
+            ("enabled".into(), Doc::Bool(true)),
+        ]),
+    }
 }
 
 /// The whole of what an `mcpServers` file needs, for connecting an agent by hand.
 fn server_json(cli: &str) -> String {
-    let doc = Doc::Object(vec![("mcpServers".into(), Doc::Object(vec![(NAME.into(), entry(cli))]))]);
+    let doc = Doc::Object(vec![("mcpServers".into(), Doc::Object(vec![(NAME.into(), entry(Entry::CommandArgs, cli))]))]);
     serde_json::to_string(&doc).unwrap_or_default()
+}
+
+/// `[mcp_servers.bios]` as [`put_toml_server`] writes it, for adding it by hand.
+fn toml_snippet(cli: &str) -> String {
+    let mut servers = toml_edit::Table::new();
+    servers.set_implicit(true);
+    servers.insert(NAME, toml_edit::Item::Table(toml_entry(cli)));
+    let mut doc = toml_edit::DocumentMut::new();
+    doc.insert("mcp_servers", toml_edit::Item::Table(servers));
+    doc.to_string().trim_end().to_string()
+}
+
+/// The server's entry as a TOML table: `command` and `args`.
+fn toml_entry(cli: &str) -> toml_edit::Table {
+    let mut table = toml_edit::Table::new();
+    table.insert("command", toml_edit::value(cli));
+    let mut args = toml_edit::Array::new();
+    args.push("mcp");
+    table.insert("args", toml_edit::value(args));
+    table
 }
 
 /// What putting Bios into a settings file did.
@@ -648,47 +992,101 @@ pub enum Put {
     Unchanged,
 }
 
-/// Puts `"bios": {"command": <cli>, "args": ["mcp"]}` under `mcpServers` in the JSON settings
-/// file `file`, keeping every other key and server as it was, in its order, and replacing an
-/// earlier `bios`. A file that is not there is made, in a folder that is. A file that is not a
-/// JSON object, or whose `mcpServers` is not one, is refused and left as it is: it belongs to the
-/// app, and a guess could break it. The file as it was is kept beside it as `<name>.before-bios`.
-/// A file that is a link is written where it points, so the link stays.
-pub fn put_server(file: &Path, cli: &Path) -> Result<Put, String> {
-    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    let before = match std::fs::metadata(&file) {
-        Ok(meta) if !meta.is_file() => return Err("is not a file".into()),
-        Ok(meta) if meta.len() > MOST_SETTINGS => {
-            return Err(format!("is larger than {} MB, which no settings file is", MOST_SETTINGS / 1024 / 1024));
-        }
-        Ok(_) => Some(std::fs::read(&file).map_err(|e| format!("could not be read ({e})"))?),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-        Err(e) => return Err(format!("could not be read ({e})")),
-    };
-    let mut doc = match &before {
-        None => Doc::Object(Vec::new()),
-        Some(bytes) => {
-            let text = std::str::from_utf8(bytes).map_err(|_| "is not text".to_string())?;
+/// Reads a settings file: its text, or `None` when there is no file there yet. One that is not a
+/// file, is too large to be anyone's settings, or is not text is refused.
+fn read_settings(file: &Path) -> Result<Option<String>, String> {
+    match std::fs::metadata(file) {
+        Ok(meta) if !meta.is_file() => Err("is not a file".into()),
+        Ok(meta) if meta.len() > MOST_SETTINGS => Err(format!("is larger than {} MB, which no settings file is", MOST_SETTINGS / 1024 / 1024)),
+        Ok(_) => {
+            let bytes = std::fs::read(file).map_err(|e| format!("could not be read ({e})"))?;
+            let text = String::from_utf8(bytes).map_err(|_| "is not text".to_string())?;
             // Windows PowerShell 5.1 writes a byte-order mark, which a JSON reader refuses.
-            let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-            if text.trim().is_empty() {
-                Doc::Object(Vec::new())
-            } else {
-                serde_json::from_str(text).map_err(|e| format!("is not valid JSON ({e})"))?
-            }
+            Ok(Some(text.strip_prefix('\u{feff}').unwrap_or(&text).to_string()))
         }
-    };
-    let Doc::Object(top) = &mut doc else {
-        return Err("does not hold a JSON object".into());
-    };
-    if !top.iter().any(|(k, _)| k == "mcpServers") {
-        top.push(("mcpServers".into(), Doc::Object(Vec::new())));
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("could not be read ({e})")),
     }
-    // Where a key is written twice, a JSON reader takes the last.
-    let Some((_, Doc::Object(servers))) = top.iter_mut().rev().find(|(k, _)| k == "mcpServers") else {
-        return Err("has an \"mcpServers\" that is not a JSON object".into());
+}
+
+/// Writes `text` where `file` is. With `keep`, the file as it was is first kept beside it as
+/// `<name>.before-bios`. The new text is written beside the file and moved into place, so the app
+/// never reads half a file, and the file's permissions are kept: a settings file may hold other
+/// servers' keys. A folder that is not there is made, which happens only for an app that is on
+/// this computer but has not written its settings yet.
+fn write_settings(file: &Path, text: &str, keep: bool) -> Result<(), String> {
+    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("has no file name")?;
+    let permissions = std::fs::metadata(file).ok().map(|m| m.permissions());
+    if keep {
+        std::fs::copy(file, file.with_file_name(format!("{name}.before-bios"))).map_err(|e| format!("could not be kept as it was before ({e})"))?;
+    } else if let Some(folder) = file.parent().filter(|f| !f.as_os_str().is_empty() && !f.is_dir()) {
+        std::fs::create_dir_all(folder).map_err(|e| format!("could not be written: its folder could not be made ({e})"))?;
+    }
+    let staged = file.with_file_name(format!("{name}.bios-new"));
+    std::fs::write(&staged, text).map_err(|e| format!("could not be written ({e})"))?;
+    if let Some(permissions) = permissions {
+        let _ = std::fs::set_permissions(&staged, permissions);
+    }
+    if let Err(e) = std::fs::rename(&staged, file) {
+        let _ = std::fs::remove_file(&staged);
+        return Err(format!("could not be written ({e})"));
+    }
+    Ok(())
+}
+
+/// Why a file could not be read as JSON. A settings file with comments in it (Zed's own, as it
+/// comes) is said plainly: nothing here can rewrite it, and the answer is for the person to add
+/// the entry themselves rather than wonder what is wrong with their file.
+fn json_problem(text: &str, said: &str) -> String {
+    let commented = text.lines().map(str::trim_start).any(|l| l.starts_with("//") || l.starts_with("/*"));
+    if commented {
+        "has comments in it, which is not valid JSON and which Bios does not rewrite".into()
+    } else {
+        format!("is not valid JSON ({said})")
+    }
+}
+
+/// The object an app's servers sit in, with an empty object made at each key of `path` that is
+/// not there yet. A key that is there but is not an object is refused.
+fn servers_at<'a>(doc: &'a mut Doc, path: &[&str]) -> Result<&'a mut Vec<(String, Doc)>, String> {
+    let mut at = doc;
+    for key in path {
+        let Doc::Object(fields) = at else {
+            return Err("does not hold a JSON object".into());
+        };
+        if !fields.iter().any(|(k, _)| k == key) {
+            fields.push(((*key).to_string(), Doc::Object(Vec::new())));
+        }
+        // Where a key is written twice, a JSON reader takes the last.
+        let Some((_, value)) = fields.iter_mut().rev().find(|(k, _)| k == key) else {
+            return Err("does not hold a JSON object".into());
+        };
+        if !matches!(value, Doc::Object(_)) {
+            return Err(format!("has a \"{key}\" that is not a JSON object"));
+        }
+        at = value;
+    }
+    match at {
+        Doc::Object(fields) => Ok(fields),
+        _ => Err("does not hold a JSON object".into()),
+    }
+}
+
+/// Puts `"bios"` where `shape` says an app keeps its servers in the JSON settings file `file`,
+/// keeping every other key and server as it was, in its order, and replacing an earlier `bios`.
+/// A file that is not there is made. A file that is not a JSON object, or whose servers are not
+/// one, is refused and left as it is: it belongs to the app, and a guess could break it. The file
+/// as it was is kept beside it as `<name>.before-bios`. A file that is a link is written where it
+/// points, so the link stays.
+pub fn put_server(file: &Path, cli: &Path, shape: Shape) -> Result<Put, String> {
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let before = read_settings(&file)?;
+    let mut doc = match before.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+        None => Doc::Object(Vec::new()),
+        Some(text) => serde_json::from_str(text).map_err(|e| json_problem(text, &e.to_string()))?,
     };
-    let ours = entry(&cli.display().to_string());
+    let ours = entry(shape.entry, &cli.display().to_string());
+    let servers = servers_at(&mut doc, shape.path)?;
     let theirs: Vec<&Doc> = servers.iter().filter(|(k, _)| k == NAME).map(|(_, v)| v).collect();
     if before.is_some() && theirs.len() == 1 && theirs[0] == &ours {
         return Ok(Put::Unchanged);
@@ -705,29 +1103,66 @@ pub fn put_server(file: &Path, cli: &Path) -> Result<Put, String> {
         None => servers.push((NAME.into(), ours.clone())),
     }
     let text = serde_json::to_string_pretty(&doc).map_err(|e| format!("could not be written ({e})"))? + "\n";
-    let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).ok_or("has no file name")?;
-    // A settings file may hold other servers' keys: the copy and the new file keep its permissions.
-    let permissions = std::fs::metadata(&file).ok().map(|m| m.permissions());
-    if before.is_some() {
-        std::fs::copy(&file, file.with_file_name(format!("{name}.before-bios"))).map_err(|e| format!("could not be kept as it was before ({e})"))?;
-    }
-    // Written beside it and moved into place, so the app never reads half a file.
-    let staged = file.with_file_name(format!("{name}.bios-new"));
-    std::fs::write(&staged, &text).map_err(|e| format!("could not be written ({e})"))?;
-    if let Some(permissions) = permissions {
-        let _ = std::fs::set_permissions(&staged, permissions);
-    }
-    if let Err(e) = std::fs::rename(&staged, &file) {
-        let _ = std::fs::remove_file(&staged);
-        return Err(format!("could not be written ({e})"));
-    }
+    write_settings(&file, &text, before.is_some())?;
     // Read back before saying it is saved.
     let back = std::fs::read_to_string(&file).map_err(|e| format!("could not be read back ({e})"))?;
     let back: Doc = serde_json::from_str(&back).map_err(|e| format!("did not read back as JSON ({e})"))?;
-    if back.server(NAME) != Some(&ours) {
+    if back.at(shape.path).and_then(|servers| servers.field(NAME)) != Some(&ours) {
         return Err("did not read back with Bios in it".into());
     }
     Ok(Put::Written)
+}
+
+/// Puts `[mcp_servers.bios]` into the TOML settings file `file`, as Codex's host config and Grok
+/// Build's are, keeping every other key, server, comment and blank line exactly where it was and
+/// replacing an earlier `bios`. A file that is not valid TOML, or whose `mcp_servers` is not a
+/// table, is refused and left as it is. Otherwise as [`put_server`]: the file as it was is kept
+/// beside it, and it is read back before being called saved.
+pub fn put_toml_server(file: &Path, cli: &Path) -> Result<Put, String> {
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let before = read_settings(&file)?;
+    let mut doc = match before.as_deref() {
+        None => toml_edit::DocumentMut::new(),
+        Some(text) => text.parse::<toml_edit::DocumentMut>().map_err(|e| format!("is not valid TOML ({e})"))?,
+    };
+    let cli = cli.display().to_string();
+    if doc.get("mcp_servers").is_none() {
+        let mut servers = toml_edit::Table::new();
+        servers.set_implicit(true);
+        doc.insert("mcp_servers", toml_edit::Item::Table(servers));
+    }
+    // A `mcp_servers = { … }` written on one line takes an entry written the same way.
+    let inline = doc.get("mcp_servers").is_some_and(toml_edit::Item::is_inline_table);
+    let servers = doc.get_mut("mcp_servers").and_then(toml_edit::Item::as_table_like_mut).ok_or("has an \"mcp_servers\" that is not a TOML table")?;
+    if before.is_some() && is_our_toml_entry(servers.get(NAME), &cli) {
+        return Ok(Put::Unchanged);
+    }
+    let ours = if inline {
+        toml_edit::Item::Value(toml_edit::Value::InlineTable(toml_entry(&cli).into_inline_table()))
+    } else {
+        toml_edit::Item::Table(toml_entry(&cli))
+    };
+    servers.insert(NAME, ours);
+    let text = doc.to_string();
+    write_settings(&file, &text, before.is_some())?;
+    let back = std::fs::read_to_string(&file).map_err(|e| format!("could not be read back ({e})"))?;
+    let back = back.parse::<toml_edit::DocumentMut>().map_err(|e| format!("did not read back as TOML ({e})"))?;
+    let written = back.get("mcp_servers").and_then(toml_edit::Item::as_table_like).and_then(|servers| servers.get(NAME));
+    if !is_our_toml_entry(written, &cli) {
+        return Err("did not read back with Bios in it".into());
+    }
+    Ok(Put::Written)
+}
+
+/// Whether a TOML `bios` is already this copy's: this `bios-cli`, with the one argument, and
+/// nothing else in it.
+fn is_our_toml_entry(entry: Option<&toml_edit::Item>, cli: &str) -> bool {
+    let Some(table) = entry.and_then(toml_edit::Item::as_table_like) else {
+        return false;
+    };
+    let command = table.get("command").and_then(|c| c.as_str()) == Some(cli);
+    let args: Vec<&str> = table.get("args").and_then(|a| a.as_array()).into_iter().flatten().filter_map(toml_edit::Value::as_str).collect();
+    command && args == ["mcp"] && table.len() == 2
 }
 
 /// A JSON value that keeps each object's keys in the order the file has them, so a person's
@@ -744,9 +1179,9 @@ enum Doc {
 }
 
 impl Doc {
-    /// `mcpServers.<name>`, as a JSON reader finds it: the last of a key written twice.
-    fn server(&self, name: &str) -> Option<&Doc> {
-        self.field("mcpServers").and_then(|servers| servers.field(name))
+    /// What is at `path`, as a JSON reader finds it: the last of a key written twice.
+    fn at(&self, path: &[&str]) -> Option<&Doc> {
+        path.iter().try_fold(self, |doc, key| doc.field(key))
     }
 
     /// An object's field, as a JSON reader finds it: the last of a key written twice.

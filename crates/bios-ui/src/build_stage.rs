@@ -134,13 +134,25 @@ pub fn rows(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>]
     table(ui, rect, heading, says, list, false).0
 }
 
+/// What the person asked of an order table.
+pub enum Took {
+    /// This text, on the clipboard.
+    Copy(String),
+    /// Write the whole job out as a workbook they pick the place for.
+    Save,
+}
+
 /// THE SAME LIST AS A TABLE YOU CAN TAKE AWAY.
 ///
 /// An order list is read in Bios and then bought somewhere else, so the thing it has to be good
 /// at is leaving: four columns, tab-separated, straight into a spreadsheet. The columns are the
 /// ones a person checks a design by — what it is called, the overlap at each end, and the bases
 /// to paste into the supplier's form.
-pub fn order_table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>]) -> Option<String> {
+///
+/// Copy and Save are not the same door. Copy is this list, for pasting into a supplier's box;
+/// Save is the whole job — what to buy, what to make first, what goes in which tube and what to
+/// weigh when it turns up — as one workbook, which is what you take to the bench.
+pub fn order_table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>]) -> Option<Took> {
     table(ui, rect, heading, says, list, true).1
 }
 
@@ -153,15 +165,24 @@ pub fn as_tsv(list: &[Row<'_>]) -> String {
     out
 }
 
-fn table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>], copy: bool) -> (Option<usize>, Option<String>) {
+fn table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>], copy: bool) -> (Option<usize>, Option<Took>) {
     ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
     head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), heading, says);
     let mut took = None;
     if copy && !list.is_empty() {
+        let y = rect.top() + theme::TOKENS.size.stage_says_y;
         let button = Button { small: true, ..Button::label("Copy for a spreadsheet", Material::Ghost) };
-        let at = pos2(rect.right() - PAD - button.width(ui), rect.top() + theme::TOKENS.size.stage_says_y);
+        let at = pos2(rect.right() - PAD - button.width(ui), y);
         if button.show_at(ui, at).on_hover_text("Name, both overlaps and the bases, tab-separated: paste it straight into Excel.").clicked() {
-            took = Some(as_tsv(list));
+            took = Some(Took::Copy(as_tsv(list)));
+        }
+        // THE WHOLE JOB AS A FILE. The clipboard holds what to buy and nothing about what to do
+        // with it, and a plan that cannot leave Bios is one somebody retypes.
+        let save = Button { small: true, ..Button::label("Save…", Material::Ghost) };
+        let save_at = pos2(at.x - 6.0 - save.width(ui), y);
+        let tip = "One spreadsheet with four tabs: what to buy, what to make first, what goes in which tube, and what to weigh when it arrives";
+        if save.show_at(ui, save_at).on_hover_text(tip).clicked() {
+            took = Some(Took::Save);
         }
     }
     let body = Rect::from_min_max(pos2(rect.left(), rect.top() + HEAD_H), rect.max);

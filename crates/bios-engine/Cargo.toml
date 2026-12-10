@@ -3,6 +3,7 @@ name = "bios-engine"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+publish.workspace = true
 rust-version.workspace = true
 
 [lints]
@@ -26,6 +27,11 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 # A frozen order keeps each parent's fingerprint (MIT OR Apache-2.0, already in the tree).
 sha2 = { workspace = true }
+# The ChatGPT app's and Grok Build's settings are TOML: `connect_agents` puts
+# `[mcp_servers.bios]` into them with every other key, comment and blank line left exactly where
+# it was (MIT OR Apache-2.0, already in the tree: craft-settings keeps the window's config.toml
+# with it).
+toml_edit = "0.25"
 # Sending a problem report to usebios.bio (MIT OR Apache-2.0, already in the tree for sharing).
 ureq = { workspace = true }
 uuid = { workspace = true }
