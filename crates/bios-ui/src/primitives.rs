@@ -2,8 +2,9 @@
 //! one, the segmented group, and the glass they take on when they float on the artifact.
 //!
 //! The web's rule (button.css, top): GLASS IS FOR THINGS FLOATING ON THE ARTIFACT. Outside the one
-//! cell a button is a ghost (transparent, a hairline ring, filling with paper on hover); inside it
-//! (`.oge-cell .oge-btn`) the same button is glass. Here the caller says which with [`Material`].
+//! cell a button is a ghost (transparent, a hairline ring, filling with `row_hover` on hover, as the
+//! page is white); inside it (`.oge-cell .oge-btn`) the same button is glass. Here the caller says
+//! which with [`Material`].
 
 use egui::epaint::{CornerRadius, RectShape};
 use egui::{Align2, Color32, CursorIcon, FontId, Painter, Pos2, Rect, Response, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
@@ -147,7 +148,7 @@ impl<'a> Button<'a> {
             }
             (Tone::Ghost, Material::Ghost) => {
                 if lit > 0.0 {
-                    painter.rect_filled(rect, corner(radius, rect), theme::alpha(theme::TOKENS.color.cell, lit));
+                    painter.rect_filled(rect, corner(radius, rect), theme::alpha(theme::TOKENS.color.row_hover, lit));
                 }
                 painter.rect_stroke(rect, corner(radius, rect), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), StrokeKind::Inside);
                 if self.enabled {

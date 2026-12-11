@@ -21,7 +21,9 @@ pub const SAVE: &str = "plasmid.save";
 pub const REVERT: &str = "plasmid.revert";
 pub const UNDO: &str = "edit.undo";
 pub const REDO: &str = "edit.redo";
-/// Find in the open plasmid (`FindBar.tsx`).
+/// The island: search this plasmid, or type what to do (⌘K).
+pub const SEARCH: &str = "edit.search";
+/// Find in the open plasmid: the island too.
 pub const FIND: &str = "edit.find";
 /// The project's search box, in the sidebar.
 pub const FIND_PROJECT: &str = "edit.find_project";
@@ -76,6 +78,9 @@ pub const DOCS: &str = "help.docs";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct State {
     pub project: bool,
+    /// Edit, Build and Verify can be gone to: a project is open, or one was opened before, which
+    /// they open from the projects page.
+    pub places: bool,
     pub plasmid: bool,
     /// The open plasmid has a change that can be undone.
     pub undo: bool,
@@ -106,8 +111,9 @@ pub struct State {
 impl State {
     fn allows(self, command: &str) -> bool {
         match command {
-            IMPORT | FIND_PROJECT | NEW_FOLDER | QUICK_OPEN => self.project,
-            DUPLICATE | DELETE | RENAME | MOVE | EXPORT | FIND => self.plasmid,
+            // The island (Search, Find, Go to Plasmid) is everywhere, the projects page too.
+            IMPORT | NEW_FOLDER => self.project,
+            DUPLICATE | DELETE | RENAME | MOVE | EXPORT => self.plasmid,
             UNDO => self.undo,
             REDO => self.redo,
             SAVE | REVERT => self.unsaved,
@@ -115,7 +121,8 @@ impl State {
             SHARE | JOIN => self.project && self.server && !self.shared,
             SYNC => self.shared && self.server,
             KEEP_MINE | TAKE_THEIRS => self.conflict,
-            PLACE_EDIT | PLACE_BUILD | PLACE_VERIFY | TOGGLE_PANEL | TOGGLE_CHANGES | TOGGLE_WORK => self.project,
+            PLACE_EDIT | PLACE_BUILD | PLACE_VERIFY => self.places,
+            TOGGLE_PANEL | TOGGLE_CHANGES | TOGGLE_WORK => self.project,
             CLOSE_TAB | TO_SIDE => self.plasmid,
             NEW_WINDOW => self.project,
             INTRO => !self.project || self.place != 0,
@@ -176,6 +183,7 @@ pub(crate) const ITEMS: &[(&str, &str, &str, Option<Chord>)] = &[
     ("Edit", "", "---", None),
     ("Edit", COPY_REVERSE, "Copy Reverse Complement", Some(Chord::new(SHIFT_CMD, Key::C))),
     ("Edit", "", "---", None),
+    ("Edit", SEARCH, "Search…", Some(Chord::new(Mods::CMD, Key::K))),
     ("Edit", FIND, "Find…", Some(Chord::new(Mods::CMD, Key::F))),
     ("Edit", FIND_PROJECT, "Find in Project", None),
     ("Edit", "", "---", None),

@@ -92,7 +92,7 @@ fn what_is_asked_goes_to_the_side_being_worked_on_and_leaving_a_plasmid_saves_it
     assert!(on_disk(&app, &wrap).starts_with("AAAA"));
     assert_eq!(front(&app), Some(gfp.clone()));
     app.command(menus::FIND);
-    assert!(app.ed.find.is_some());
+    assert!(app.isle.island.is_open());
     assert!(app.split.as_ref().is_some_and(|s| s.other.find.is_none()), "Find opened on the left only");
     app.command(menus::NEXT_TAB);
     assert_eq!(front(&app), Some(wrap.clone()), "the left side's tabs step, not the right's");
@@ -145,7 +145,7 @@ fn commands_act_in_the_window_worked_on_and_leaving_one_saves_what_the_other_doe
     assert_eq!(front(&app), Some(gfp.clone()));
     assert_eq!(app.ed.tabs, main_tabs, "the main window kept its own tabs");
     app.command(menus::FIND);
-    assert!(app.ed.find.is_some());
+    assert!(app.isle.island.is_open());
     assert!(app.windows.iter().all(|w| w.shell.ed.find.is_none()), "Find opened in the main window only");
     // Closing the window worked on hands the main one back.
     assert!(app.activate(second));

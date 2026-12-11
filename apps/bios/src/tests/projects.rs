@@ -43,12 +43,11 @@ fn the_page_lists_the_folders_opened_latest_first_with_their_counts_and_places()
     let cards = app.page_cards();
     let names: Vec<&str> = cards.iter().map(|c| c.name.as_str()).collect();
     assert_eq!(names, ["Downloads", "Lab"]);
-    assert!(cards[0].meta.starts_with("2 constructs"), "{}", cards[0].meta);
-    assert!(cards[1].meta.starts_with("1 construct · "), "{}", cards[1].meta);
-    assert!(cards[1].thumb.is_some(), "a project with a plasmid draws its map");
+    assert!(cards[0].meta.starts_with("2 plasmids · "), "{}", cards[0].meta);
+    assert!(cards[1].meta.starts_with("1 plasmid · "), "{}", cards[1].meta);
+    assert!(cards[1].ring.is_some(), "a project with a plasmid draws its ring");
     assert_eq!(cards[1].id, dir.path().canonicalize().unwrap().join("Lab").display().to_string());
-    assert!(!cards[0].place.is_empty());
-    assert_eq!(app.page_counts(), (2, 0));
+    assert!(!cards[0].when.is_empty());
     assert!(!dir.path().join("Downloads/bios.json").exists(), "listing a folder wrote into it");
 }
 
@@ -78,7 +77,7 @@ fn renaming_a_card_renames_its_folder_where_it_is_and_keeps_its_pin() {
     assert!(!base.join("Maps/bios.json").exists());
     assert!(app.page_cards().iter().any(|c| c.name == "Maps"));
     assert_eq!(app.recents.list().pins, [base.join("Maps")]);
-    assert_eq!(app.page_counts(), (2, 1));
+    assert_eq!(app.page_cards().len(), 2);
 }
 
 #[test]

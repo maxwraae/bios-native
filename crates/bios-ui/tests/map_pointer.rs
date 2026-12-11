@@ -357,8 +357,9 @@ fn the_ring_draws_the_selection_as_a_band_on_the_axis_and_the_caret_as_a_mark_ac
     // Over the arcs and under the flags.
     let at = with_caret.iter().position(|s| *s == caret[0]);
     let last_arc = with_caret.iter().rposition(|s| matches!(s, Shape::Path(p) if p.stroke.width == 14.0));
-    let first_flag = with_caret.iter().position(|s| matches!(s, Shape::Rect(_)));
-    assert!(last_arc.is_some() && last_arc < at && at < first_flag, "{last_arc:?} {at:?} {first_flag:?}");
+    // The flags' names are plain words now, the last thing the ring draws.
+    let last_name = with_caret.iter().rposition(|s| matches!(s, Shape::Text(_)));
+    assert!(last_arc.is_some() && last_arc < at && at < last_name, "{last_arc:?} {at:?} {last_name:?}");
     assert_eq!((stroke.width, stroke.color), (2.0, theme::TOKENS.color.ink));
     assert_eq!((dot.center, dot.radius, dot.fill), (ring_at(300.0, AXIS_R + 7.0), 2.4, theme::TOKENS.color.ink));
 

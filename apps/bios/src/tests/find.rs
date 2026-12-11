@@ -41,83 +41,145 @@ fn choosing_a_search_hit_opens_the_plasmid_with_the_hit_selected_and_in_view() {
     assert_eq!((start, end), (1625, 2485), "AmpR is complement(1626..2486)");
 }
 
-#[test]
-fn command_f_finds_in_the_open_plasmid_and_goes_to_the_first_hit() {
+fn project_with(files: &[&str]) -> (tempfile::TempDir, App) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new(None, Duration::ZERO);
     app.answered(Then::NewProject, Answer::Paths(vec![dir.path().join("Lab")]));
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/bios-core/tests/fixtures/wrap_demo.gb");
-    app.answered(Then::Import, Answer::Paths(vec![file]));
-    app.command(crate::menus::FIND);
-    assert!(app.ed.find.is_some());
-    // The web's bar on the same plasmid and query in Exact: "1 / 80", the hit "11 bp".
-    if let Some((bar, ..)) = app.ed.find.as_mut() {
-        bar.mode = bios_ui::find_bar::Mode::Exact;
-    }
-    app.open_find(Some("GACGTACGTAG".into()));
-    let (bar, matches, _) = app.ed.find.clone().unwrap();
-    let none = bios_ui::find_bar::Aligning::default();
-    assert_eq!((bar.count(&matches, &none), matches[0].label.as_str()), ("1 / 80".to_string(), "11 bp"));
-    assert_eq!(app.ed.cursor.selection, Some((matches[0].start, matches[0].end)));
-    // The project's own search is still a menu item away, without the chord.
-    app.command(crate::menus::FIND_PROJECT);
-    assert!(app.focus_search);
+    let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/bios-core/tests/fixtures");
+    app.answered(Then::Import, Answer::Paths(files.iter().map(|f| fixtures.join(f)).collect()));
+    (dir, app)
 }
 
-#[test]
-fn a_query_too_short_to_align_is_found_exactly_in_alignment_mode() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = App::new(None, Duration::ZERO);
-    app.answered(Then::NewProject, Answer::Paths(vec![dir.path().join("Lab")]));
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/bios-core/tests/fixtures/pUC19.gb");
-    app.answered(Then::Import, Answer::Paths(vec![file]));
-    // The aligner takes six bases or more; GCGC is in pUC19 seventeen times, and Alignment said
-    // "No matches".
-    app.open_find(Some("GCGC".into()));
-    let (bar, matches, _) = app.ed.find.clone().unwrap();
-    assert_eq!(bar.mode, bios_ui::find_bar::Mode::Alignment);
-    assert_eq!(matches.len(), 17);
-    assert_eq!(bar.count(&matches, &bios_ui::find_bar::Aligning::default()), "1 / 17 · exact under 6 bases");
-    assert_eq!(app.ed.cursor.selection, Some((matches[0].start, matches[0].end)));
-    assert_eq!(crate::found_of(app.ed.find.as_ref()).len(), 17, "drawn as Exact draws them");
-}
-
-#[test]
-fn alignment_is_worked_out_off_the_window_and_its_first_fit_selected_and_kept_as_a_binder() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = App::new(None, Duration::ZERO);
-    app.answered(Then::NewProject, Answer::Paths(vec![dir.path().join("Lab")]));
-    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/bios-core/tests/fixtures/pUC19.gb");
-    app.answered(Then::Import, Answer::Paths(vec![file]));
-    // 1300..1334 behind a 5' tail, with three extra bases and one changed base (C to A at 1322).
-    let query = "GAATTCAAACTAGAAGAACAGTATCCCTTGGTATATGCGCTCTGCTG";
-    app.open_find(Some(query.into()));
-    assert_eq!(app.ed.find.as_ref().unwrap().0.mode, bios_ui::find_bar::Mode::Alignment, "Alignment is the default");
+/// The island's sections made again until the aligner has answered for what is typed.
+fn settle(app: &mut App) {
     let ctx = egui::Context::default();
     let started = std::time::Instant::now();
     loop {
-        let c = app.opened.as_ref().unwrap().construct.clone();
-        if app.ed.oligos.aligner.want(&ctx, &c, app.revision, Some(query.into())) {
-            break;
+        app.island_live(&ctx);
+        let bases = bios_ui::island::as_bases(&app.isle.island.query).filter(|_| app.isle.island.mode == bios_ui::find_bar::Mode::Close);
+        let answered = bases.as_deref().is_none_or(|b| app.ed.oligos.aligner.hits_for(app.revision, b).is_some());
+        if answered && app.ed.find.as_ref().is_some_and(|(_, m, _)| !m.is_empty()) {
+            app.island_live(&ctx);
+            return;
         }
         assert!(started.elapsed() < Duration::from_secs(20), "the alignment never came back");
         std::thread::sleep(Duration::from_millis(5));
     }
-    app.find_again();
-    let (_, matches, _) = app.ed.find.clone().unwrap();
-    assert_eq!(matches.len(), 1);
-    assert!(matches[0].label.starts_with("36/47 nt aligned"), "{}", matches[0].label);
-    // The tail's last A happens to match base 1299, so the fit starts there.
-    assert_eq!((matches[0].start, matches[0].end), (1299, 1334));
-    assert_eq!(app.ed.cursor.selection, Some((matches[0].start, matches[0].end)));
-    assert_eq!(app.ed.oligos.aligner.hits(app.revision).len(), 1);
-
-    app.ed.oligos.aligner.clear();
-    assert!(app.ed.oligos.aligner.hits(app.revision).is_empty());
 }
 
 #[test]
-fn switching_to_exact_takes_the_alignment_off_the_rows_and_back() {
+fn command_f_opens_the_island_and_exact_bases_go_to_the_first_place() {
+    let (_dir, mut app) = project_with(&["wrap_demo.gb"]);
+    app.command(crate::menus::FIND);
+    assert!(app.isle.island.is_open());
+    app.isle.island.mode = bios_ui::find_bar::Mode::Exact;
+    app.isle.island.query = "GACGTACGTAG".into();
+    settle(&mut app);
+    // The web's bar on the same plasmid and query in Exact: 80 places, each 11 bp.
+    let (_, matches, _) = app.ed.find.clone().unwrap();
+    assert_eq!((matches.len(), matches[0].label.as_str()), (80, "11 bp"));
+    assert_eq!(app.island_sections()[0].title, "In wrap_demo · 80 places");
+    app.island_pick(0);
+    assert!(!app.isle.island.is_open() && app.isle.stepping);
+    assert_eq!(app.ed.cursor.selection, Some((matches[0].start, matches[0].end)));
+    let line = app.island_line();
+    assert_eq!(line.words[1].text, "1 of 80");
+    // ⏎ again goes to the next; Escape ends the search.
+    app.island_did(bios_ui::island::Outcome::Step(1));
+    assert_eq!(app.ed.cursor.selection, Some((matches[1].start, matches[1].end)));
+    app.island_did(bios_ui::island::Outcome::EndSearch);
+    assert!(app.ed.find.is_none() && !app.isle.stepping);
+}
+
+#[test]
+fn close_finds_the_four_places_of_the_redesign_and_steps_to_the_third() {
+    let (_dir, mut app) = project_with(&["pUC19.gb"]);
+    app.island_search("CAGCTGGCGAAAG");
+    assert_eq!(app.isle.island.mode, bios_ui::find_bar::Mode::Close, "Close is the default");
+    settle(&mut app);
+    let places: Vec<(usize, usize, bool, usize)> =
+        app.ed.find.as_ref().unwrap().1.iter().map(|m| (m.start + 1, m.end + 1, m.forward, m.differences)).collect();
+    assert_eq!(places, [(306, 318, true, 0), (299, 311, false, 2), (921, 933, true, 3), (2396, 2408, false, 3)]);
+    // Nothing else in the project has it.
+    let sections = app.island_sections();
+    assert_eq!(
+        sections.last().map(|s| s.items.clone()),
+        Some(vec![bios_ui::island::Item::Says("None of the other plasmids has it exactly.".into())])
+    );
+    app.island_pick(2);
+    assert_eq!(app.ed.cursor.selection, Some((920, 932)));
+    let words: String = app.island_line().words.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(words, "Match 3 of 4 · 921–933 → · 3 differences, in ori");
+    // A primer made on it keeps the bases searched for, the three that differ included.
+    let searched = app.searched_oligo(920, 932).unwrap();
+    assert_eq!((searched.bases.as_str(), searched.forward), ("CAGCTGGCGAAAG", true));
+}
+
+#[test]
+fn an_enzyme_chosen_in_the_island_steps_through_its_sites() {
+    let (_dir, mut app) = project_with(&["pUC19.gb"]);
+    app.island_search("pvuii");
+    app.island_live(&egui::Context::default());
+    let first = bios_ui::island::choosable(app.island_sections()).first().map(|i| (*i).clone());
+    assert_eq!(first, Some(bios_ui::island::Item::Enzyme { name: "PvuII", detail: "cuts twice, at 306 and 628".into() }));
+    app.island_pick(0);
+    let words: String = app.island_line().words.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(words, "PvuII cuts twice · site 1 of 2, at 306");
+}
+
+#[test]
+fn a_change_made_here_says_what_it_did_with_undo_and_undo_takes_it_back() {
+    let (_dir, mut app) = project_with(&["pUC19.gb"]);
+    let id = app.opened.as_ref().unwrap().id.clone();
+    app.run("update_feature", serde_json::json!({ "plasmid": id.as_str(), "feature": "lacZ alpha", "color": "#2a9d8f" }));
+    let Some(bios_ui::island::Message::Undo(said)) = app.isle.island.message().cloned() else { panic!("{:?}", app.isle.island.message()) };
+    assert!(said.contains("lacZ alpha"), "{said}");
+    let coloured = |app: &App| app.opened.as_ref().unwrap().construct.features.iter().find(|f| f.name == "lacZ alpha").unwrap().chosen_colour();
+    assert_eq!(coloured(&app), Some(0x2a9d8f));
+    app.island_press(bios_ui::island::Press::Undo);
+    assert_eq!(coloured(&app), None);
+    assert!(app.isle.island.message().is_none_or(|m| !matches!(m, bios_ui::island::Message::Undo(_))));
+}
+
+#[test]
+fn an_agents_change_is_said_with_show_and_undo() {
+    let (_dir, mut app) = project_with(&["pUC19.gb"]);
+    let (id, token) = app.opened.as_ref().map(|o| (o.id.clone(), o.token.clone())).unwrap();
+    let project = bios_project::Project::open(app.session.as_ref().unwrap().project().root()).unwrap();
+    let agent = bios_engine::Session::new(project, bios_project::Who { actor: bios_project::Actor::Agent, source: "mcp".into(), session: None });
+    agent
+        .execute("insert_sequence", &serde_json::json!({ "plasmid": id.as_str(), "version": token, "position": 401, "sequence": "GGATCCGAATTC" }))
+        .unwrap();
+    app.refresh();
+    let Some(bios_ui::island::Message::Agent(said)) = app.isle.island.message().cloned() else { panic!("{:?}", app.isle.island.message()) };
+    assert!(said.starts_with("inserted 12"), "{said}");
+    assert_eq!(app.opened.as_ref().unwrap().construct.len(), 2698);
+    app.island_press(bios_ui::island::Press::Show);
+    assert_eq!(app.ed.cursor.selection, Some((400, 400)));
+    app.island_press(bios_ui::island::Press::Undo);
+    assert_eq!(app.opened.as_ref().unwrap().construct.len(), 2686, "the agent's insert is taken back");
+    // The window's own undo is not taken for an agent's change.
+    assert!(app.isle.island.message().is_none_or(|m| !matches!(m, bios_ui::island::Message::Agent(_))));
+}
+
+#[test]
+fn a_notice_and_a_problem_are_said_by_the_island() {
+    let (_dir, mut app) = project_with(&["pUC19.gb"]);
+    app.notice = Some("Copied".into());
+    app.problem = Some("Not saved".into());
+    app.island_live(&egui::Context::default());
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+    ctx.run_ui(egui::RawInput { screen_rect: Some(screen), ..egui::RawInput::default() }, |ui| app.island_layer(ui, screen))
+        .drop_without_applying_deltas();
+    assert!(app.notice.is_none());
+    assert_eq!(app.isle.island.message(), Some(&bios_ui::island::Message::Problem("Not saved".into())), "the problem was said last");
+    app.island_press(bios_ui::island::Press::Dismiss);
+    assert!(app.problem.is_none() && app.isle.island.message().is_none());
+}
+
+#[test]
+fn switching_to_exact_takes_the_alignment_off_and_back() {
     let c: Construct = bios_core::genbank::read(
         &std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/bios-core/tests/fixtures/pUC19.gb")).unwrap(),
     )
@@ -131,11 +193,29 @@ fn switching_to_exact_takes_the_alignment_off_the_rows_and_back() {
         std::thread::sleep(Duration::from_millis(5));
     }
     let drawn = aligner.changed;
+    // The fit of a primer behind a cloning tail: Close keeps it for its long, alike core.
+    let hits = aligner.hits_for(0, query).unwrap().to_vec();
+    let close = bios_ui::find_bar::close_matches(&c, query, &hits);
+    assert_eq!(close.len(), 1);
+    assert_eq!((close[0].start, close[0].end), (1299, 1334));
     aligner.want(&ctx, &c, 0, None);
-    assert!(aligner.hits(0).is_empty());
     assert_ne!(aligner.changed, drawn, "the rows redraw without the fit");
-    let hidden = aligner.changed;
     aligner.want(&ctx, &c, 0, Some(query.into()));
-    assert_eq!(aligner.hits(0).len(), 1);
-    assert_ne!(aligner.changed, hidden, "and redraw with it again");
+    assert_eq!(aligner.hits_for(0, query).map(<[_]>::len), Some(1));
+}
+
+#[test]
+fn an_enzyme_pressed_in_contents_is_stepped_through_on_the_island_and_its_row_follows() {
+    let (_dir, mut app) = project_with(&["pUC19.gb"]);
+    app.ed.pane.enzymes_panel.picked = Some(("PvuII", 0));
+    app.island_steps_enzyme("PvuII", 0);
+    let words: String = app.island_line().words.iter().map(|w| w.text.as_str()).collect();
+    assert_eq!(words, "PvuII cuts twice · site 1 of 2, at 306");
+    app.island_did(bios_ui::island::Outcome::Step(1));
+    assert_eq!(app.ed.pane.enzymes_panel.picked, Some(("PvuII", 1)), "the row says the site the island went to");
+    assert_eq!(app.ed.cursor.selection.map(|(s, _)| s + 1), Some(628));
+    // An enzyme that cuts once has nothing to step through.
+    app.island_did(bios_ui::island::Outcome::EndSearch);
+    app.island_steps_enzyme("EcoRI", 0);
+    assert!(!app.isle.stepping);
 }

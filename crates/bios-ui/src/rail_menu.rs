@@ -8,6 +8,7 @@ use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 use crate::primitives::text_width;
 use crate::theme;
+use crate::{icon, lucide};
 
 /// One entry (`RailMenuItem`).
 #[derive(Clone, Debug)]
@@ -19,11 +20,13 @@ pub struct Item<T> {
     pub disabled: Option<String>,
     /// One level of submenu, for Move to.
     pub children: Vec<Item<T>>,
+    /// A check at the right end: the one of several that is chosen now.
+    pub checked: bool,
 }
 
 impl<T> Item<T> {
     pub fn new(text: impl Into<String>, does: T) -> Self {
-        Item { text: text.into(), does: Some(does), danger: false, disabled: None, children: Vec::new() }
+        Item { text: text.into(), does: Some(does), danger: false, disabled: None, children: Vec::new(), checked: false }
     }
 
     /// The destructive entry: red, and last.
@@ -31,13 +34,18 @@ impl<T> Item<T> {
         Item { danger: true, ..self }
     }
 
+    /// The entry with a check at its right end when `checked`.
+    pub fn checked(self, checked: bool) -> Self {
+        Item { checked, ..self }
+    }
+
     /// An entry that cannot run, saying why.
     pub fn disabled(text: impl Into<String>, why: impl Into<String>) -> Self {
-        Item { text: text.into(), does: None, danger: false, disabled: Some(why.into()), children: Vec::new() }
+        Item { text: text.into(), does: None, danger: false, disabled: Some(why.into()), children: Vec::new(), checked: false }
     }
 
     pub fn submenu(text: impl Into<String>, children: Vec<Item<T>>) -> Self {
-        Item { text: text.into(), does: None, danger: false, disabled: None, children }
+        Item { text: text.into(), does: None, danger: false, disabled: None, children, checked: false }
     }
 }
 
@@ -68,12 +76,25 @@ impl<T: Clone> Menu<T> {
         Menu { at, groups: groups.into_iter().filter(|g| !g.is_empty()).collect(), sub: None, fresh: true }
     }
 
+    /// A menu whose foot stands at `foot`'s height, its left edge at `foot`'s: one that opens
+    /// upwards from a row at the foot of a column.
+    pub fn above(foot: Pos2, groups: Vec<Vec<Item<T>>>) -> Self {
+        let mut menu = Menu::new(foot, groups);
+        menu.at.y = foot.y - menu.height();
+        menu
+    }
+
+    /// How tall the menu is drawn.
+    fn height(&self) -> f32 {
+        let count: usize = self.groups.iter().map(Vec::len).sum();
+        count as f32 * (ITEM_H + 2.0) + self.groups.len() as f32 * RULE_H + 16.0
+    }
+
     /// Draws the menu and says what was picked.
     pub fn show(&mut self, ui: &mut Ui) -> Shown<T> {
         let screen = ui.ctx().content_rect();
-        let count: usize = self.groups.iter().map(Vec::len).sum();
         // Kept on screen, as RailMenu.tsx keeps it inside the window.
-        let height = count as f32 * (ITEM_H + 2.0) + self.groups.len() as f32 * RULE_H + 16.0;
+        let height = self.height();
         let at = pos2(self.at.x.min(screen.right() - 240.0), self.at.y.min(screen.bottom() - height));
         let mut picked = None;
         let mut hovering_sub = None;
@@ -138,7 +159,9 @@ fn panel<T: Clone>(
                     .iter()
                     .flatten()
                     .map(|item| {
-                        text_width(ui, &item.text, theme::sans(theme::TOKENS.text.body)) + 20.0 + if item.children.is_empty() { 0.0 } else { 24.0 }
+                        text_width(ui, &item.text, theme::sans(theme::TOKENS.text.body))
+                            + 20.0
+                            + if item.children.is_empty() && !item.checked { 0.0 } else { 24.0 }
                     })
                     .fold(212.0f32, f32::max);
                 for (g, group) in groups.iter().enumerate() {
@@ -171,6 +194,10 @@ fn panel<T: Clone>(
                             theme::sans(theme::TOKENS.text.body),
                             ink,
                         );
+                        if item.checked {
+                            let size = theme::TOKENS.text.body;
+                            icon::paint(ui.painter(), pos2(r.right() - 10.0 - size / 2.0, r.center().y), size, lucide::CHECK, ink);
+                        }
                         if has_sub {
                             ui.painter().text(
                                 pos2(r.right() - 10.0, r.center().y),

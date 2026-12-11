@@ -27,7 +27,7 @@ fn a_new_project_is_made_where_the_person_chose_and_opened_under_the_folders_nam
     assert_eq!(app.problem, None);
     assert_eq!(app.session.as_ref().map(|s| s.project().name().to_string()).as_deref(), Some("My Lab"));
     assert!(dir.path().join("My Lab/bios.json").is_file());
-    assert_eq!(app.menu_state(), menus::State { project: true, ..menus::State::default() });
+    assert_eq!(app.menu_state(), menus::State { project: true, places: true, ..menus::State::default() });
 }
 
 #[test]

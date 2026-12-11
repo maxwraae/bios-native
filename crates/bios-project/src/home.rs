@@ -120,16 +120,25 @@ fn rfc3339(time: std::time::SystemTime) -> String {
 /// The card for one project folder. Reading it can record a change made by another program, as
 /// opening the project would.
 pub fn card(project: &Project) -> Card {
+    card_led_by(project, None)
+}
+
+/// [`card`], led by the construct with id `lead` when the project still holds it (the one the
+/// person had in front last), else by its first.
+pub fn card_led_by(project: &Project, lead: Option<&str>) -> Card {
     let folder = project.root().file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let listing = project.list_with_constructs().unwrap_or_default();
     // The oldest construct leads. One never written down was found just now, so it sorts as now.
     let now = crate::project::now();
     let first_at = |id: &crate::ConstructId| project.first_written(id).ok().flatten().unwrap_or_else(|| now.clone());
-    let lead = listing
-        .iter()
-        .map(|(l, c)| (first_at(&l.id), l, c))
-        .min_by(|(a, la, _), (b, lb, _)| a.cmp(b).then_with(|| la.name.to_lowercase().cmp(&lb.name.to_lowercase())))
-        .map(|(_, _, c)| c.clone());
+    let chosen = lead.and_then(|id| listing.iter().find(|(l, _)| l.id.as_str() == id)).map(|(_, c)| c.clone());
+    let lead = chosen.or_else(|| {
+        listing
+            .iter()
+            .map(|(l, c)| (first_at(&l.id), l, c))
+            .min_by(|(a, la, _), (b, lb, _)| a.cmp(b).then_with(|| la.name.to_lowercase().cmp(&lb.name.to_lowercase())))
+            .map(|(_, _, c)| c.clone())
+    });
     Card {
         folder,
         root: project.root().to_path_buf(),

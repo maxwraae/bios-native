@@ -12,9 +12,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use bios_core::Construct;
-use bios_core::align::ALIGN_DEFAULTS;
 use bios_core::binders::{Binder, BinderSite, binder_from_bases, binder_from_selection, binders_to_sites};
-use bios_core::find_align::{AlignHit, CELL_BUDGET, FIND_LIVE_NT, FIND_MAX_NT, FIND_MIN_NT, alignment_hits, cells_for, query_limit};
+use bios_core::find_align::{AlignHit, CELL_BUDGET, FIND_LIVE_NT, FIND_MAX_NT, FIND_MIN_NT, alignment_hits, cells_for};
 use bios_project::ConstructId;
 
 use crate::App;
@@ -79,7 +78,7 @@ struct Answer {
     hits: Vec<AlignHit>,
 }
 
-/// Find's aligner. Every query is aligned on a thread of its own, never the window's, so a long
+/// The island's aligner, for Close. Every query is aligned on a thread of its own, never the window's, so a long
 /// paste never freezes it. Once a thread is inside the aligner it cannot be stopped, so, as on the
 /// web, a stale answer is only ever dropped, and the real defence against typing is the wait: a
 /// short query runs on every keystroke, a long one once the typing stops.
@@ -153,22 +152,12 @@ impl Aligner {
         self.answer.as_ref().is_some_and(|a| &a.asked == asked)
     }
 
-    /// The hits to draw and walk. A changed QUERY keeps the last fit drawn while the next is worked
-    /// out, so the rows do not flash empty between keystrokes; a changed CONSTRUCT clears at once,
-    /// because hits against other bases are wrong, not stale.
-    pub(crate) fn hits(&self, revision: u64) -> &[AlignHit] {
-        match (&self.answer, &self.wanted) {
-            (Some(a), Some(w)) if a.asked.0 == revision && w.0 == revision => &a.hits,
-            _ => &[],
-        }
+    /// The fits of exactly `bases` against what is drawn at `revision`, once they have come back.
+    pub(crate) fn hits_for(&self, revision: u64, bases: &str) -> Option<&[AlignHit]> {
+        self.answer.as_ref().filter(|a| a.asked.0 == revision && a.asked.1 == bases).map(|a| a.hits.as_slice())
     }
 
-    /// An alignment is outstanding for what is wanted.
-    pub(crate) fn pending(&self) -> bool {
-        self.wanted.as_ref().is_some_and(|w| !self.answered(w))
-    }
-
-    /// Lets go of everything: the bar closed, and a held oligo that outlives its query is a
+    /// Lets go of everything: the search ended, and a held oligo that outlives its query is a
     /// drawing nobody asked for.
     pub(crate) fn clear(&mut self) {
         if self.wanted.is_some() || self.answer.is_some() {
@@ -178,21 +167,11 @@ impl Aligner {
         self.due = None;
         self.answer = None;
     }
-
-    /// The answer stopped at the most the aligner reports.
-    pub(crate) fn capped(&self, revision: u64) -> bool {
-        self.hits(revision).len() >= ALIGN_DEFAULTS.max_results
-    }
 }
 
 /// Whether `bases` can be aligned against `c`: at least six bases, and within the cell budget.
 pub(crate) fn alignable(c: &Construct, bases: &str) -> bool {
     bases.len() >= FIND_MIN_NT && bases.len() <= FIND_MAX_NT && cells_for(c.len(), bases.len(), c.circular) <= CELL_BUDGET
-}
-
-/// The longest query `c` admits, when `bases` is longer.
-pub(crate) fn too_long(c: &Construct, bases: &str) -> Option<usize> {
-    (bases.len() >= FIND_MIN_NT && !alignable(c, bases)).then(|| query_limit(c.len(), c.circular))
 }
 
 impl Oligos {

@@ -335,6 +335,20 @@ impl App {
         self.verify.error = None;
     }
 
+    /// What the run under way says it is doing, for the island, while one is.
+    pub(crate) fn verify_progress(&self) -> Option<String> {
+        let worker = self.verify.worker.as_ref()?;
+        let said = worker.progress.lock().map(|p| p.clone()).unwrap_or_default();
+        Some(if said.is_empty() { "Aligning…".to_string() } else { said })
+    }
+
+    /// Stop on the island: the run is asked to stop after the sample it is on.
+    pub(crate) fn verify_stop(&mut self) {
+        if let Some(worker) = &self.verify.worker {
+            worker.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+
     /// Picks up a finished run.
     fn verify_poll(&mut self, ctx: &egui::Context) {
         let done = self.verify.worker.as_ref().is_some_and(|w| w.handle.is_finished());
@@ -361,6 +375,15 @@ impl App {
                 if result["cancelled"] == json!(true) {
                     self.verify.busy = Some("Cancelled; the samples not aligned are still on the board.".into());
                 }
+                let aligned = result["aligned"].as_array().map_or(0, Vec::len);
+                let said = match failed.len() {
+                    0 => format!("{aligned} sample{} aligned", if aligned == 1 { "" } else { "s" }),
+                    n => format!("{aligned} aligned · {n} could not be"),
+                };
+                self.island_say(
+                    bios_ui::island::Message::Result { text: said, action: "Open" },
+                    Some(crate::island::Act::OpenVerification(worker.folder.clone())),
+                );
                 if let Some(screen) = worker.reopen {
                     self.verify.loaded = None;
                     self.verify.screen = screen;

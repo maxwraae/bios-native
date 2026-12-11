@@ -167,6 +167,7 @@ impl App {
             return;
         }
         self.remember_tabs();
+        self.remember_modes();
         let saved = self.save();
         let unsaved = !saved
             || self.opened.as_ref().is_some_and(|o| o.editing.dirty_since().is_some())

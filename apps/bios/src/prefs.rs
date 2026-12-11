@@ -66,6 +66,20 @@ pub struct Projects {
     /// The plasmids open as tabs in each project, by the project's folder, and the one in front
     /// (the web's `openTabs` and `activeTab`).
     pub open_tabs: std::collections::BTreeMap<String, OpenTabs>,
+    /// Where each project was left in Build and Verify, and the place it was last in, by the
+    /// project's folder. Edit's own place is its tabs, in `open_tabs`.
+    pub modes: std::collections::BTreeMap<String, Modes>,
+}
+
+/// Where one project was left: the place it was last in, the build open in Build, and the run
+/// open in Verify (a verification's folder, or `folder::sample` for one of its alignments).
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq, Debug)]
+#[serde(default)]
+pub struct Modes {
+    /// `edit`, `build` or `verify`.
+    pub place: String,
+    pub build: Option<String>,
+    pub verify: Option<String>,
 }
 
 /// One project's open tabs, by construct id, in the strip's order.

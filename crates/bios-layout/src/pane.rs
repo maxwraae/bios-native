@@ -39,9 +39,15 @@ impl MapStyle {
 
 /// The map's share of the shared height when a file opens (`useState(0.5)`).
 pub const MAP_FRAC_DEFAULT: f64 = 0.5;
-/// How far the handle may be dragged, as the map's share (`onSplitMove`).
-pub const MAP_FRAC_MIN: f64 = 0.18;
-pub const MAP_FRAC_MAX: f64 = 0.82;
+/// How far the split itself goes, as the map's share. The handle drags on past either end, holds
+/// there, and past [`SNAP_FRAC`] gives the whole pane to the other side.
+pub const MAP_FRAC_MIN: f64 = 0.12;
+pub const MAP_FRAC_MAX: f64 = 0.88;
+/// How near either end the handle must be dragged for that side to shut: under this share the map
+/// shuts (sequence only), over one less this the rows shut (map only). Dragged back past it, the
+/// split opens again (Max, 2026-12-10: "dragging it fully up or down gives one side the whole
+/// window").
+pub const SNAP_FRAC: f64 = 0.06;
 /// `.split-handle`'s height.
 pub const SPLIT_HANDLE_H: f64 = 11.0;
 /// `--navigator-h`: 12 + the 42px track + 12 + two 1px rules.
@@ -151,14 +157,19 @@ pub fn pane_layout(h: f64, focus: Focus, map_frac: f64, seam: bool) -> PaneLayou
     match focus {
         // The map and its seam end above the floating tool row: running on under it, the map's
         // lowest labels slid under the buttons.
+        // The handle stays at the edge the shut side went to, so it can be dragged back out.
         Focus::Map => {
             let map_bottom = (h - seam_h - TOOLS_AIR - TOOLS_H - TOOLS_AIR).max(0.0);
-            PaneLayout { map: Some(Band { top: 0.0, bottom: map_bottom }), handle: None, rows: None, seam: band(map_bottom) }
+            // Under the seam, not at the floor: the floor is under the island and the dock.
+            let handle_top = (map_bottom + seam_h).min((h - SPLIT_HANDLE_H).max(0.0));
+            let handle = Band { top: handle_top, bottom: (handle_top + SPLIT_HANDLE_H).min(h) };
+            PaneLayout { map: Some(Band { top: 0.0, bottom: map_bottom }), handle: Some(handle), rows: None, seam: band(map_bottom) }
         }
         Focus::Sequence => {
             let top = TITLE_BAND.min(h);
             let rows_top = (top + seam_h).min(h);
-            PaneLayout { map: None, handle: None, rows: Some(Band { top: rows_top, bottom: h }), seam: band(top) }
+            let handle = Band { top: 0.0, bottom: SPLIT_HANDLE_H.min(h) };
+            PaneLayout { map: None, handle: Some(handle), rows: Some(Band { top: rows_top, bottom: h }), seam: band(top) }
         }
         Focus::Split => {
             let handle_h = SPLIT_HANDLE_H.min(h);
@@ -176,12 +187,35 @@ fn clamp_frac(f: f64) -> f64 {
     if f.is_nan() { MAP_FRAC_DEFAULT } else { MAP_FRAC_MIN.max(MAP_FRAC_MAX.min(f)) }
 }
 
-/// The map's share for a pointer `y` below the pane's top while the handle is dragged: measured
-/// against the height the map and the rows share, since the seam at the floor is not theirs to
-/// split (`onSplitMove`).
+/// The map's share for a pointer `y` below the pane's top while the handle is dragged, before it
+/// is held in range: measured against the height the map and the rows share, since the seam is
+/// not theirs to split.
+fn pointer_frac(y: f64, h: f64, seam_h: f64) -> f64 {
+    (y - seam_h - SPLIT_HANDLE_H / 2.0) / 1f64.max(h - seam_h - SPLIT_HANDLE_H)
+}
+
+/// The map's share for a pointer `y` below the pane's top while the handle is dragged, held between
+/// [`MAP_FRAC_MIN`] and [`MAP_FRAC_MAX`].
 pub fn drag_map_frac(y: f64, h: f64, seam_h: f64) -> f64 {
-    let f = (y - seam_h - SPLIT_HANDLE_H / 2.0) / 1f64.max(h - seam_h - SPLIT_HANDLE_H);
-    clamp_frac(f)
+    clamp_frac(pointer_frac(y, h, seam_h))
+}
+
+/// What a drag of the handle to `y` asks for: the focus, and the map's share for the split. Past
+/// [`SNAP_FRAC`] from the top the map shuts, past it from the floor the rows shut, and in between
+/// it is the split at the share held in range. The share is the one to keep while a side is shut,
+/// so the split opens again where it was let go.
+pub fn drag_split(y: f64, h: f64, seam_h: f64) -> (Focus, f64) {
+    let f = pointer_frac(y, h, seam_h);
+    let frac = clamp_frac(f);
+    if f.is_nan() {
+        (Focus::Split, MAP_FRAC_DEFAULT)
+    } else if f < SNAP_FRAC {
+        (Focus::Sequence, frac)
+    } else if f > 1.0 - SNAP_FRAC {
+        (Focus::Map, frac)
+    } else {
+        (Focus::Split, frac)
+    }
 }
 
 /// The bottom of the floating tool row, as y from the pane's top: the floor less `--tools-air`.
@@ -253,10 +287,12 @@ mod tests {
         let map_bottom = 800.0 - 68.0 - TOOLS_AIR - TOOLS_H - TOOLS_AIR;
         assert_eq!(p.map, Some(Band { top: 0.0, bottom: map_bottom }));
         assert_eq!(p.seam, Some(Band { top: map_bottom, bottom: map_bottom + 68.0 }));
-        assert!(p.handle.is_none() && p.rows.is_none());
+        assert!(p.rows.is_none());
+        assert_eq!(p.handle, Some(Band { top: map_bottom + 68.0, bottom: map_bottom + 68.0 + SPLIT_HANDLE_H }), "the handle waits under the seam");
         let p = pane_layout(800.0, Focus::Sequence, 0.3, true);
         assert_eq!(p.seam, Some(Band { top: TITLE_BAND, bottom: TITLE_BAND + 68.0 }));
         assert_eq!(p.rows, Some(Band { top: TITLE_BAND + 68.0, bottom: 800.0 }));
+        assert_eq!(p.handle, Some(Band { top: 0.0, bottom: SPLIT_HANDLE_H }), "the handle waits at the top");
         let p = pane_layout(800.0, Focus::Sequence, 0.3, false);
         assert_eq!(p.rows, Some(Band { top: TITLE_BAND, bottom: 800.0 }));
         assert!(p.map.is_none() && p.seam.is_none());
@@ -272,6 +308,41 @@ mod tests {
         assert_eq!(drag_map_frac(790.0, 800.0, 68.0), MAP_FRAC_MAX);
         // A pane no taller than its seam divides by 1, never by zero.
         assert_eq!(drag_map_frac(74.0, 10.0, 68.0), 0.5);
+    }
+
+    #[test]
+    fn dragged_to_either_end_one_side_takes_the_pane_and_dragged_back_the_split_returns() {
+        let (h, seam) = (800.0, 68.0);
+        let shared = h - seam - SPLIT_HANDLE_H;
+        let y_at = |f: f64| seam + SPLIT_HANDLE_H / 2.0 + f * shared;
+        assert_eq!(drag_split(y_at(0.5), h, seam), (Focus::Split, 0.5));
+        // Between the split's end and the snap the handle holds at the end.
+        let (focus, frac) = drag_split(y_at(0.08), h, seam);
+        assert_eq!(focus, Focus::Split);
+        assert!((frac - MAP_FRAC_MIN).abs() < 1e-12);
+        let (focus, frac) = drag_split(y_at(0.92), h, seam);
+        assert_eq!(focus, Focus::Split);
+        assert!((frac - MAP_FRAC_MAX).abs() < 1e-12);
+        // Past the snap that side shuts, and the split keeps the share at its end.
+        assert_eq!(drag_split(y_at(0.05), h, seam), (Focus::Sequence, MAP_FRAC_MIN));
+        assert_eq!(drag_split(0.0, h, seam), (Focus::Sequence, MAP_FRAC_MIN), "the pointer at the very top");
+        assert_eq!(drag_split(y_at(0.95), h, seam), (Focus::Map, MAP_FRAC_MAX));
+        assert_eq!(drag_split(h, h, seam), (Focus::Map, MAP_FRAC_MAX), "the pointer on the floor");
+        // Dragged back from a shut side, the split opens at once past the snap.
+        assert_eq!(drag_split(y_at(0.07), h, seam).0, Focus::Split);
+        assert_eq!(drag_split(y_at(0.93), h, seam).0, Focus::Split);
+        // Not a number never shuts a side.
+        assert_eq!(drag_split(f64::NAN, h, seam), (Focus::Split, MAP_FRAC_DEFAULT));
+    }
+
+    #[test]
+    fn a_shut_side_leaves_its_handle_where_the_drag_ended() {
+        // The rows' handle, dragged where it stands, keeps the pane as it is. The map's waits under
+        // its seam, above the island, so the window ignores a press on it until it moves.
+        let (h, seam) = (800.0, 68.0);
+        let p = pane_layout(h, Focus::Sequence, 0.5, true);
+        let handle = p.handle.unwrap_or(Band { top: -1.0, bottom: -1.0 });
+        assert_eq!(drag_split((handle.top + handle.bottom) / 2.0, h, seam).0, Focus::Sequence);
     }
 
     #[test]

@@ -88,6 +88,8 @@ pub struct Model<'a> {
     /// lists the builds and nothing else, and what a build makes — its order's plasmids — stays
     /// in Build, where it was made.
     pub building: bool,
+    /// Each plasmid's ring of features, drawn before its name; `None` draws plain rings.
+    pub rings: Option<&'a crate::ring::Rings>,
 }
 
 impl Model<'_> {
@@ -427,10 +429,11 @@ impl Nav {
         self.naming = Some((String::new(), Typing { text: String::new(), focused: false }));
     }
 
-    /// Opens the ways to add something, under the head's New row `row`: a plasmid, a folder,
-    /// files from disk.
+    /// Opens the ways to add something over the New row `row` at the sidebar's foot: a plasmid, a
+    /// folder, files from disk.
     pub fn open_new_menu(&mut self, row: Rect) {
-        self.open_menu(Some(pos2(row.left() + theme::TOKENS.space.md, row.bottom() + theme::TOKENS.space.xxs)), Nav::blank_menu());
+        let foot = pos2(row.left() + theme::TOKENS.space.md, row.top() - theme::TOKENS.space.xxs);
+        self.menu = Some(rail_menu::Menu::above(foot, Nav::blank_menu()));
     }
 
     /// Recently deleted, the head's action: the list shows what was deleted instead of the
@@ -752,7 +755,7 @@ impl Nav {
             // Where the folder's plasmids would be, so it reads as what the folder holds and not as
             // one more header.
             let (slot, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-            let x = slot.left() + theme::TOKENS.space.xs + depth as f32 * INDENT + theme::TOKENS.sidebar.glyph_x;
+            let x = slot.left() + theme::TOKENS.space.xs + depth as f32 * INDENT + theme::TOKENS.sidebar.words_x;
             ui.painter().text(pos2(x, slot.center().y), Align2::LEFT_CENTER, "Empty", theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
         }
     }
@@ -877,10 +880,10 @@ impl Nav {
         let confirming = self.confirming.as_ref() == Some(&listed.id);
         let name_right = if confirming { row.center().x } else { row.right() - 10.0 };
         let p = ui.painter().with_clip_rect(row);
-        // THE NAME ALONE (Max, 2026-12-02, after the Claude app's list): no glyph before it, so
-        // the names start where the folders' do and a long one has the room to show whole. A
-        // linear sequence says so at the row's end, in words, as the one fact a ring would have
-        // told; hovering puts the row's own menu there instead.
+        // ITS OWN RING BEFORE THE NAME (the v1 redesign): the plasmid's features in their colours,
+        // a short bar when it is linear, so plasmids tell themselves apart at a glance. A linear
+        // sequence also says so at the row's end, in words; hovering puts the row's own menu there
+        // instead.
         let more = Rect::from_center_size(pos2(row.right() - theme::TOKENS.space.xs - 12.0, row.center().y), vec2(24.0, 24.0));
         let tag_font = theme::sans(theme::TOKENS.text.small);
         let tail = if hovered && !confirming {
@@ -891,7 +894,21 @@ impl Nav {
             name_right
         };
         let font = theme::sans_weight(theme::TOKENS.sidebar.text, if open { Weight::Book } else { Weight::Regular });
-        let x = left + theme::TOKENS.sidebar.glyph_x;
+        let size = theme::TOKENS.ring.row;
+        let ring_at = pos2(left + theme::TOKENS.sidebar.glyph_x + size / 2.0, row.center().y);
+        let faded;
+        let ring_painter = if dragged {
+            faded = {
+                let mut q = p.clone();
+                q.set_opacity(0.4);
+                q
+            };
+            &faded
+        } else {
+            &p
+        };
+        crate::ring::paint(ring_painter, ring_at, size, ctx.model.rings.and_then(|r| r.get(&listed.id)));
+        let x = left + theme::TOKENS.sidebar.words_x;
         let shown = fit_name(ui, &listed.name, &font, (tail - x).max(0.0));
         p.text(pos2(x, row.center().y), Align2::LEFT_CENTER, shown, font, fade(theme::TOKENS.color.ink));
         if !listed.circular && !hovered && !confirming {
@@ -1167,7 +1184,18 @@ mod tests {
     /// A model showing `listing` and `folders`, in Build when `building`, with `kinds` the typed
     /// folders by path.
     fn model<'a>(listing: &'a [Listed], folders: &'a [PathBuf], kinds: &'a [(String, String)], building: bool) -> Model<'a> {
-        Model { folders, listing, open: None, found: None, focus_search: false, deleted: &[], folder_kinds: kinds, build_into: None, building }
+        Model {
+            folders,
+            listing,
+            open: None,
+            found: None,
+            focus_search: false,
+            deleted: &[],
+            folder_kinds: kinds,
+            build_into: None,
+            building,
+            rings: None,
+        }
     }
 
     /// The names of the rows at the top of the tree, a folder's with a slash.

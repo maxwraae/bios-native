@@ -16,6 +16,7 @@ pub const GROUPS: [&str; 5] = ["Editor", "Constructs", "Layout", "Modes", "App"]
 /// whether it only acts with something selected (`needsSelection`). The web's commands carry the
 /// web's labels; the menu commands the web has no shortcut row for follow in the same voice.
 pub const ROWS: &[(&str, &str, &str, bool)] = &[
+    (menus::SEARCH, "Search, or type what to do", "Editor", false),
     (menus::FIND, "Find in this construct", "Editor", false),
     (menus::NEW_PRIMER, "Make a primer from the selection", "Editor", true),
     (menus::NEW_FEATURE, "Make a feature from the selection", "Editor", true),

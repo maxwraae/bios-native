@@ -1,10 +1,9 @@
-//! What you are looking at: the open plasmid's name in the top-left corner of the work, its
-//! length and shape under it, and the file's own sentence about itself under that. Ported from
-//! the web's `editor/PlasmidTitle.tsx` (whole file) and `styles.css` 7019-7128 (`.plasmid-title`
-//! and its parts).
+//! What you are looking at: the open plasmid's name in the top-left corner of the work, and one
+//! grey line under it, "2,686 bp · circular · Cloning vector pUC19": its length, its shape and the
+//! file's own sentence about itself.
 //!
-//! The name is the display face at 15/1.15, wrapping anywhere for up to two lines and showing the
-//! rest under the pointer; the length is the mono face at 11 (`small`); the description is one muted line
+//! The name is the page title, Bold at `title` (30), wrapping anywhere for up to two lines and
+//! showing the rest under the pointer. The line under it is the sans at `body`, muted: one line
 //! that unrolls under the pointer or on a click, which keeps it open.
 
 use bios_core::Construct;
@@ -18,8 +17,10 @@ use crate::theme;
 const TOP: f32 = theme::TOKENS.space.md;
 const LEFT: f32 = theme::TOKENS.space.xl;
 const MAX_W: f32 = 420.0;
-/// `.plasmid-title-desc`'s `max-width`, the same open and shut.
-const DESC_W: f32 = 200.0;
+/// The line under the name, open and shut: at most this wide and this share of the work, so a long
+/// sentence stops short of the map's labels on its left, which come nearer as the work narrows.
+const LINE_W: f32 = 320.0;
+const LINE_SHARE: f32 = 0.24;
 
 /// The sentence a file carries about itself: GenBank's DEFINITION, joined across its lines.
 pub fn definition(construct: &Construct) -> String {
@@ -88,19 +89,38 @@ struct Face {
     anywhere: bool,
 }
 
-/// `.plasmid-title-name`: the display face at 15/1.15, in ink.
+/// The name: the page title, Bold at `title`, in ink.
 fn name_face() -> Face {
     Face {
-        font: theme::serif(theme::TOKENS.text.large),
-        line_height: theme::TOKENS.text.large * 1.15,
+        font: theme::sans_weight(theme::TOKENS.text.title, theme::Weight::Bold),
+        line_height: theme::TOKENS.text.title * 1.15,
         color: theme::TOKENS.color.ink,
         anywhere: true,
     }
 }
 
-/// `.plasmid-title-desc`: the interface face at 12/1.35, muted.
-fn desc_face() -> Face {
-    Face { font: theme::sans(theme::TOKENS.text.ui), line_height: theme::TOKENS.text.ui * 1.35, color: theme::TOKENS.color.muted, anywhere: false }
+/// The line under the name: the sans at `body`, muted.
+fn line_face() -> Face {
+    Face {
+        font: theme::sans(theme::TOKENS.text.body),
+        line_height: theme::TOKENS.text.body * 1.35,
+        color: theme::TOKENS.color.muted,
+        anywhere: false,
+    }
+}
+
+/// The line under the name: the length and shape, then the file's sentence when it has one.
+pub fn subtitle(construct: &Construct) -> String {
+    let mut parts = Vec::new();
+    if !construct.is_empty() {
+        parts.push(format!("{} bp", grouped(construct.len())));
+        parts.push((if construct.circular { "circular" } else { "linear" }).to_string());
+    }
+    let description = own_description(construct);
+    if !description.is_empty() {
+        parts.push(description);
+    }
+    parts.join(" · ")
 }
 
 fn wrapped(ui: &Ui, text: &str, face: Face, width: f32, rows: usize) -> Arc<Galley> {
@@ -113,13 +133,13 @@ fn wrapped(ui: &Ui, text: &str, face: Face, width: f32, rows: usize) -> Arc<Gall
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-/// The hover ground: the map's own canvas behind the unrolled lines, padding cancelled by a
+/// The hover ground: the work's own ground behind the unrolled lines, padding cancelled by a
 /// negative margin so the words do not move under the pointer.
 fn ground(painter: &Painter, rect: Rect) {
     painter.rect_filled(
         rect.expand2(vec2(theme::TOKENS.space.sm, theme::TOKENS.space.xxs)),
         CornerRadius::same(theme::TOKENS.radius.sm as u8),
-        theme::TOKENS.color.canvas,
+        theme::TOKENS.color.cell,
     );
 }
 
@@ -151,36 +171,27 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
         y = shut_rect.bottom();
     }
 
-    if !construct.is_empty() {
-        let shape = if construct.circular { "circular" } else { "linear" };
-        let line = format!("{} bp · {shape}", grouped(construct.len()));
-        // At `small`, the interface's smallest size, as every other number in it is set.
-        let galley = painter.layout_no_wrap(line, theme::mono(theme::TOKENS.text.small), theme::TOKENS.color.muted);
-        painter.galley(pos2(left, y + theme::TOKENS.space.xxs), galley.clone(), theme::TOKENS.color.muted);
-        y += theme::TOKENS.space.xxs + galley.size().y;
-    }
-
-    let description = own_description(construct);
-    if description.is_empty() {
+    let line = subtitle(construct);
+    if line.is_empty() {
         return;
     }
-    let desc_w = DESC_W.min(width);
+    let line_w = LINE_W.min(rect.width() * LINE_SHARE).max(0.0);
     let at = pos2(left, y + theme::TOKENS.space.xxs);
-    let shut = wrapped(ui, &description, desc_face(), desc_w, 1);
+    let shut = wrapped(ui, &line, line_face(), line_w, 1);
     let shut_rect = Rect::from_min_size(at, shut.size());
     let response = ui.interact(shut_rect, ui.scope_id().with("plasmid-title-desc"), Sense::click());
-    let pinned = ui.data(|d| d.get_temp::<String>(pinned_id)).is_some_and(|p| p == description);
+    let pinned = ui.data(|d| d.get_temp::<String>(pinned_id)).is_some_and(|p| p == line);
     if response.clicked() {
         ui.data_mut(|d| {
             if pinned {
                 d.remove::<String>(pinned_id);
             } else {
-                d.insert_temp(pinned_id, description.clone());
+                d.insert_temp(pinned_id, line.clone());
             }
         });
     }
     if response.hovered() || pinned {
-        let open = wrapped(ui, &description, desc_face(), desc_w, 12);
+        let open = wrapped(ui, &line, line_face(), line_w, 12);
         let open_rect = Rect::from_min_size(at, open.size());
         let top = ui.painter().clone().with_layer_id(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("plasmid-title-desc-open")));
         ground(&top, open_rect);
@@ -194,7 +205,7 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
 mod tests {
     use bios_core::Construct;
 
-    use super::{grouped, own_description};
+    use super::{grouped, own_description, subtitle};
 
     fn with(name: &str, header: &[&str]) -> Construct {
         Construct { name: name.into(), header: header.iter().map(|l| (*l).to_string()).collect(), ..Construct::default() }
@@ -211,6 +222,17 @@ mod tests {
             assert_eq!(own_description(&with("pX", &[filler])), "", "{filler}");
         }
         assert_eq!(own_description(&with("pX", &["ACCESSION   pX"])), "");
+    }
+
+    #[test]
+    fn the_line_under_the_name_is_length_shape_and_sentence() {
+        let mut c = with("pX", &["DEFINITION  Cloning vector pX."]);
+        c.sequence = "ACGT".repeat(700);
+        c.circular = true;
+        assert_eq!(subtitle(&c), "2,800 bp · circular · Cloning vector pX.");
+        c.circular = false;
+        c.header.clear();
+        assert_eq!(subtitle(&c), "2,800 bp · linear");
     }
 
     #[test]

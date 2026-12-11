@@ -17,7 +17,7 @@ use bios_ui::row_menu::RowMenu;
 use bios_ui::sidebar::Place;
 use bios_ui::tab_strip::TabStrip;
 use bios_ui::{app_layout, pane, rows, tab_strip, theme};
-use egui::{Rect, UiBuilder};
+use egui::{Rect, UiBuilder, pos2};
 
 use crate::editing::Spot;
 use crate::{App, oligos};
@@ -42,10 +42,8 @@ pub(crate) struct Editor {
     pub(crate) strip_plan: Option<rows::Plan>,
     /// The sheet naming a new feature or primer on the selection, while it is open.
     pub(crate) ask: Option<Ask>,
-    /// Last frame's widths of the tool row (or the Find bar) and of the selection's pill, which the
-    /// row steps aside for (`selection_readout::bar_shift`).
-    pub(crate) bar_widths: (f32, f32),
-    /// ⌘F's bar while it is open, what it found, and in which revision of what is drawn.
+    /// The island's live search: what was looked for, what it found, and in which revision of what
+    /// is drawn (island.rs).
     pub(crate) find: Option<(FindBar, Vec<FindMatch>, u64)>,
     /// The menu on a selection or on what is drawn over the bases, while it is open.
     pub(crate) row_menu: Option<RowMenu>,
@@ -73,7 +71,6 @@ impl Editor {
             plan: None,
             strip_plan: None,
             ask: None,
-            bar_widths: (0.0, 0.0),
             find: None,
             row_menu: None,
             card: None,
@@ -397,9 +394,18 @@ impl App {
                 ui.set_clip_rect(area);
             }
             self.work(ui, cell, focused);
+            // Contents and "•••" stand at the strip's right end, so the tabs stop short of them.
+            let room = bios_ui::editor_top::width(ui) + 2.0 * theme::TOKENS.contents.inset;
             if let Some(tabs) = tabs {
-                self.tab_row(ui, tabs, lead, focused);
+                let split = (tabs.right() - room).max(tabs.left());
+                self.tab_row(ui, Rect::from_min_max(tabs.min, pos2(split, tabs.bottom())), lead, focused);
+                // The strip's ground and foot line go on under the buttons, as the strip's own do.
+                let rest = Rect::from_min_max(pos2(split, tabs.top()), tabs.max);
+                let painter = ui.painter().with_clip_rect(rest);
+                painter.rect_filled(rest, 0.0, theme::TOKENS.color.canvas);
+                painter.hline(rest.x_range(), rest.bottom() - 0.5, egui::Stroke::new(1.0, theme::TOKENS.color.hairline_strong));
             }
+            self.editor_top(ui, tabs.unwrap_or_else(|| crate::top_band(cell)));
         });
     }
 
@@ -416,6 +422,7 @@ impl App {
                 tab_strip::Tab {
                     name: listed.map_or("", |l| l.name.as_str()),
                     circular: listed.is_some_and(|l| l.circular),
+                    ring: self.rings.get(id),
                     dirty: dirty.as_ref() == Some(id),
                 }
             })

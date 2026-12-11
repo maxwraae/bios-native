@@ -290,7 +290,7 @@ impl Docs {
                 pos2(head.left() + 54.0, head.center().y - 1.0),
                 Align2::LEFT_CENTER,
                 "Bios",
-                theme::serif(theme::TOKENS.text.title_md),
+                theme::sans_weight(theme::TOKENS.text.title_md, theme::Weight::Bold),
                 theme::TOKENS.color.ink,
             );
             let docs_link = Rect::from_min_size(pos2(head.left() + 90.0, head.center().y - 10.0), vec2(34.0, 20.0));
@@ -306,7 +306,7 @@ impl Docs {
             painter.rect_filled(
                 back,
                 r(theme::TOKENS.radius.pill),
-                if response.hovered() { theme::TOKENS.color.cell } else { theme::TOKENS.color.float },
+                if response.hovered() { theme::TOKENS.color.row_hover } else { theme::TOKENS.color.float },
             );
             painter.rect_stroke(back, r(theme::TOKENS.radius.pill), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), egui::StrokeKind::Inside);
             painter.text(back.center(), Align2::CENTER_CENTER, back_text, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.ink);
@@ -377,7 +377,13 @@ impl Docs {
                     let mut y = origin + 36.0;
                     let title = page.map_or("Bios documentation", |p| p.title);
                     let lede = page.map_or("What the words mean, and how to work with them. Start at the top if you are new.", |p| p.blurb);
-                    ui.painter().text(pos2(x, y), Align2::LEFT_TOP, title, theme::serif(theme::TOKENS.text.display_lg), theme::TOKENS.color.ink);
+                    ui.painter().text(
+                        pos2(x, y),
+                        Align2::LEFT_TOP,
+                        title,
+                        theme::sans_weight(theme::TOKENS.text.display_lg, theme::Weight::Bold),
+                        theme::TOKENS.color.ink,
+                    );
                     y += 44.0 + 10.0;
                     let g = ui.fonts_mut(|f| f.layout(lede.to_string(), theme::sans(theme::TOKENS.text.lede), theme::TOKENS.color.muted, article_w));
                     let h = g.size().y;
@@ -396,7 +402,7 @@ impl Docs {
                                     pos2(x, y),
                                     Align2::LEFT_TOP,
                                     *title,
-                                    theme::serif(theme::TOKENS.text.display_sm),
+                                    theme::sans_weight(theme::TOKENS.text.display_sm, theme::Weight::Bold),
                                     theme::TOKENS.color.ink,
                                 );
                                 y += 32.0 + 12.0;
@@ -492,7 +498,7 @@ impl Docs {
                     if *level == 2 { (theme::TOKENS.text.display_sm, 44.0, 12.0) } else { (theme::TOKENS.text.title_md, 28.0, 8.0) };
                 let top = y + above - 16.0;
                 headings.push((*level, text.clone(), top));
-                ui.painter().text(pos2(x, top), Align2::LEFT_TOP, text, theme::serif(size), theme::TOKENS.color.ink);
+                ui.painter().text(pos2(x, top), Align2::LEFT_TOP, text, theme::sans_weight(size, theme::Weight::Bold), theme::TOKENS.color.ink);
                 top + size * 1.2 + below
             }
             Block::Para(runs) => self.paragraph(ui, runs, pos2(x, y), width, theme::TOKENS.color.ink, go) + 16.0 + y,

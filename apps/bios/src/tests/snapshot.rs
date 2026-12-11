@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use bios_layout::pane::Focus;
 use bios_ui::sidebar::Place;
 
 use crate::snapshot::{self, Screen};
@@ -25,10 +26,17 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
         names,
         [
             "projects",
+            "projects-empty",
             "edit",
             "edit-feature",
+            "contents",
+            "contents-enzymes",
+            "dots-menu",
+            "edit-map-only",
+            "edit-rows-only",
             "changes",
             "build",
+            "build-front",
             "verify",
             "settings",
             "sidebar",
@@ -39,7 +47,16 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
             "sidebar-away",
             "search",
             "hover",
-            "new-menu"
+            "new-menu",
+            "dock-build",
+            "dock-verify",
+            "project-menu",
+            "island-rest",
+            "island-typing",
+            "island-sequence",
+            "island-match",
+            "island-selection",
+            "island-agent"
         ]
     );
     for screen in &screens {
@@ -47,9 +64,12 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
         let open = app.opened.as_ref().map(|o| o.construct.name.as_str());
         match screen.name {
             "projects" => assert!(app.session.is_none() && app.recents.folders().len() == 1, "the page, with the sample project on it"),
+            "projects-empty" => assert!(app.session.is_none() && app.recents.folders().is_empty(), "the page, with nothing on it"),
+            "build-front" => assert!(app.place == Place::Build && app.build.job_open().is_none(), "Build with no build open"),
             "edit" => assert_eq!((app.place, open, app.ed.card.is_some()), (Place::Edit, Some("pUC19"), false)),
             // pUC19's first coding feature.
             "edit-feature" => assert_eq!(app.ed.card.as_ref().map(|card| card.was.name.as_str()), Some("lacZ alpha")),
+            "contents" | "contents-enzymes" | "dots-menu" | "edit-map-only" | "edit-rows-only" => editor_state(screen.name, app),
             "changes" => assert!(app.changes_shown),
             "build" => assert!(app.place == Place::Build && app.build.job_open().is_some(), "a build is open, not the empty place"),
             "verify" => assert_eq!(app.place, Place::Verify),
@@ -73,8 +93,34 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
             "search" => assert!(app.quick_open.as_ref().is_some_and(|p| p.query == "lac")),
             "new-menu" => assert_eq!(app.place, Place::Edit),
             "hover" => assert!(app.place == Place::Edit && screen.pointer.is_some()),
+            "dock-build" => assert!(app.place == Place::Build && app.build.job_open().is_none(), "Build with nothing open"),
+            "dock-verify" => assert_eq!(app.place, Place::Verify),
+            "project-menu" => assert!(app.head.menu_open() && app.menu_projects().len() == 2, "the menu open, with two projects"),
+            name if name.starts_with("island-") => island_state(name, app),
             other => panic!("{other} is not checked here"),
         }
+    }
+}
+
+/// The editor's v1 states: Contents, its enzymes, the "•••" menu and the divider shut either way.
+fn editor_state(name: &str, app: &crate::App) {
+    match name {
+        "contents" => {
+            let lacz = app.opened.as_ref().and_then(|o| o.construct.features.iter().find(|f| f.name == "lacZ alpha")).map(|f| (f.start, f.end));
+            assert_eq!(app.ed.pane.side, Some(bios_ui::side_panel::Side::Contents));
+            assert_eq!(app.ed.cursor.selection, lacz, "lacZ alpha's bases chosen");
+        }
+        "contents-enzymes" => {
+            assert_eq!(app.ed.pane.side, Some(bios_ui::side_panel::Side::Enzymes));
+            assert_eq!(app.ed.pane.cut_view.limit, Some(2));
+            assert_eq!(app.ed.pane.enzymes_panel.picked, Some(("PvuII", 0)));
+            // PvuII's first site, CAGCTG at 306.
+            assert_eq!(app.ed.cursor.selection, Some((305, 310)));
+        }
+        "dots-menu" => assert_eq!(app.ed.pane.panel, Some(bios_ui::editor_top::Popover::Menu)),
+        "edit-map-only" => assert_eq!(app.ed.pane.focus, Focus::Map),
+        "edit-rows-only" => assert_eq!(app.ed.pane.focus, Focus::Sequence),
+        other => panic!("{other} is not an editor state"),
     }
 }
 
@@ -98,4 +144,19 @@ fn the_sample_project_is_made_only_in_a_folder_that_does_not_have_one() {
     let (dir, _screens) = screens();
     let again = snapshot::screens(dir.path(), &[fixture("pUC19.gb")]).map(|_| ()).unwrap_err();
     assert!(again.contains("already exists"), "{again}");
+}
+
+/// What each of the island's screens shows.
+fn island_state(name: &str, app: &crate::App) {
+    match name {
+        "island-rest" => assert!(!app.isle.island.is_open() && app.isle.island.message().is_none() && app.ed.cursor.selection.is_none()),
+        "island-typing" => assert!(app.isle.island.is_open() && app.isle.island.query == "eco"),
+        "island-sequence" => assert!(app.isle.island.is_open() && app.isle.island.query == "CAGCTGGCGAAAG"),
+        "island-match" => {
+            assert!(app.isle.stepping && app.ed.cursor.selection == Some((920, 932)), "the third place, 921–933, selected")
+        }
+        "island-selection" => assert_eq!(app.ed.cursor.selection, Some((145, 468))),
+        "island-agent" => assert!(matches!(app.isle.island.message(), Some(bios_ui::island::Message::Agent(_)))),
+        other => panic!("{other} is not checked here"),
+    }
 }

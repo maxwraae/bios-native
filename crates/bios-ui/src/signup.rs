@@ -171,7 +171,7 @@ fn welcome_panel(ui: &egui::Ui, painter: &egui::Painter, panel: Rect, turn: f64)
     let t = theme::TOKENS.first_run;
     painter.rect_filled(panel, r(theme::TOKENS.radius.card), theme::TOKENS.color.welcome);
     let width = (panel.width() - 2.0 * t.group_gap).max(0.0);
-    let title = text(ui, WELCOME, theme::serif(theme::TOKENS.text.display_lg), theme::TOKENS.color.ink, width);
+    let title = text(ui, WELCOME, theme::sans_weight(theme::TOKENS.text.display_lg, theme::Weight::Bold), theme::TOKENS.color.ink, width);
     let about = text(ui, ABOUT, theme::sans(theme::TOKENS.text.lede), theme::TOKENS.color.muted, width);
     let words = title.size().y + theme::TOKENS.space.md + about.size().y;
     // The map is the panel's middle: as large as the panel allows beside the words under it.
@@ -203,7 +203,7 @@ fn form(ui: &mut egui::Ui, painter: &egui::Painter, column: Rect, sheet: &mut Si
     let t = theme::TOKENS.first_run;
     let (x, w) = (column.left(), column.width());
     let mut chosen = None;
-    let title = text(ui, TITLE, theme::serif(theme::TOKENS.text.display), theme::TOKENS.color.ink, w);
+    let title = text(ui, TITLE, theme::sans_weight(theme::TOKENS.text.display, theme::Weight::Bold), theme::TOKENS.color.ink, w);
     let lede = text(ui, LEDE, theme::sans(theme::TOKENS.text.lead), theme::TOKENS.color.muted, w);
     let problem = sheet.problem.as_deref().map(|p| text(ui, p, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.danger_text, w));
     let label_h = theme::TOKENS.text.ui + 2.0;
@@ -291,7 +291,7 @@ fn told(
 ) -> Option<SignedUp> {
     let t = theme::TOKENS.first_run;
     let (x, w) = (column.left(), column.width());
-    let title = text(ui, title, theme::serif(theme::TOKENS.text.display), theme::TOKENS.color.ink, w);
+    let title = text(ui, title, theme::sans_weight(theme::TOKENS.text.display, theme::Weight::Bold), theme::TOKENS.color.ink, w);
     let says = text(ui, says, theme::sans(theme::TOKENS.text.lead), theme::TOKENS.color.muted, w);
     let height = title.size().y + theme::TOKENS.space.md + says.size().y + t.group_gap + t.control_h;
     let mut y = column.center().y - height / 2.0;
@@ -399,7 +399,7 @@ fn button(ui: &egui::Ui, painter: &egui::Painter, at: Rect, words: &str, look: L
             theme::TOKENS.color.on_accent
         }
         Look::Ghost => {
-            painter.rect_filled(at, radius, if hovered { theme::TOKENS.color.cell } else { theme::TOKENS.color.float });
+            painter.rect_filled(at, radius, if hovered { theme::TOKENS.color.row_hover } else { theme::TOKENS.color.float });
             painter.rect_stroke(at, radius, Stroke::new(1.0, theme::TOKENS.color.hairline_strong), StrokeKind::Inside);
             if enabled { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted }
         }

@@ -108,7 +108,13 @@ pub fn show(ui: &mut Ui, rect: Rect, model: &Model) -> Option<Action> {
 fn about(ui: &mut Ui, rect: Rect, model: &Model, action: &mut Option<Action>, top: f32) -> f32 {
     let painter = ui.painter().with_clip_rect(rect);
     let mut y = top;
-    painter.text(pos2(rect.left() + PAD, y), Align2::LEFT_TOP, model.folder, theme::serif(theme::TOKENS.text.title), theme::TOKENS.color.ink);
+    painter.text(
+        pos2(rect.left() + PAD, y),
+        Align2::LEFT_TOP,
+        model.folder,
+        theme::sans_weight(theme::TOKENS.text.title, theme::Weight::Bold),
+        theme::TOKENS.color.ink,
+    );
     let count = format!("{} {}", model.designs.len(), if model.designs.len() == 1 { "design" } else { "designs" });
     painter.text(pos2(rect.right() - PAD, y + 4.0), Align2::RIGHT_TOP, count, theme::sans(theme::TOKENS.text.ui), theme::TOKENS.color.muted);
     y += 30.0;
