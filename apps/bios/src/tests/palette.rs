@@ -56,15 +56,20 @@ fn go_to_plasmid_opens_the_one_typed_in_edit() {
     app.answered(Then::NewProject, Answer::Paths(vec![dir.path().join("Lab")]));
     app.answered(Then::Import, Answer::Paths(vec![fixture("wrap_demo.gb"), fixture("pUC19.gb")]));
     app.command(menus::PLACE_BUILD);
+    // ⌘P is the island: the plasmids are listed to open, and typing narrows them.
     app.command(menus::QUICK_OPEN);
-    assert!(app.quick_open.is_some());
-    let entries = app.palette_entries();
-    let hit = rank(&entries, "puc")[0];
-    app.quick_open = None;
-    app.palette_pick(bios_ui::quick_open::Purpose::Open, hit);
+    assert!(app.isle.island.is_open() && app.quick_open.is_none());
+    let ctx = egui::Context::default();
+    app.island_live(&ctx);
+    let listed = app.island_sections()[0].items.len();
+    assert!(listed >= 1, "{:?}", app.island_sections());
+    app.isle.island.query = "puc".into();
+    app.island_live(&ctx);
+    let items = bios_ui::island::choosable(app.island_sections()).into_iter().cloned().collect::<Vec<_>>();
+    let at = items.iter().position(|i| matches!(i, bios_ui::island::Item::Other { name, .. } if name.starts_with("pUC"))).expect("pUC19 is listed");
+    app.island_pick(at);
     assert_eq!(app.place, Place::Edit);
-    assert!(entries[hit].name.starts_with("pUC"));
-    assert_eq!(app.opened.as_ref().map(|o| o.construct.name.clone()), Some(entries[hit].name.clone()));
+    assert!(app.opened.as_ref().is_some_and(|o| o.construct.name.starts_with("pUC")));
 }
 
 /// A project that has run a build lists the same few children once per order, and the build-into

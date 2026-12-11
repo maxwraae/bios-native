@@ -132,6 +132,8 @@ pub const KEYBOARD: &[Node] = &[
 ];
 /// Lucide `Link2`.
 pub const LINK_2: &[Node] = &[Path("M9 17H7A5 5 0 0 1 7 7h2"), Path("M15 7h2a5 5 0 1 1 0 10h-2"), Line { x1: 8.0, y1: 12.0, x2: 16.0, y2: 12.0 }];
+/// Lucide `List`.
+pub const LIST: &[Node] = &[Path("M3 5h.01"), Path("M3 12h.01"), Path("M3 19h.01"), Path("M8 5h13"), Path("M8 12h13"), Path("M8 19h13")];
 /// Lucide `Loader2`.
 pub const LOADER_2: &[Node] = &[Path("M21 12a9 9 0 1 1-6.219-8.56")];
 /// Lucide `Lock`.
@@ -310,6 +312,7 @@ pub const ALL: &[(&str, &[Node])] = &[
     ("Info", INFO),
     ("Keyboard", KEYBOARD),
     ("Link2", LINK_2),
+    ("List", LIST),
     ("Loader2", LOADER_2),
     ("Lock", LOCK),
     ("LogOut", LOG_OUT),

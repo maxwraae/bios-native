@@ -158,7 +158,7 @@ impl Settings {
                     pos2(nav.left() + 23.0, head_mid),
                     Align2::LEFT_CENTER,
                     "Settings",
-                    theme::serif(theme::TOKENS.text.title_xs),
+                    theme::sans_weight(theme::TOKENS.text.title_xs, theme::Weight::Bold),
                     theme::TOKENS.color.ink,
                 );
                 let mut y = nav.top() + head;
@@ -202,7 +202,7 @@ impl Settings {
                     pos2(body.left(), head_mid),
                     Align2::LEFT_CENTER,
                     self.title(),
-                    theme::serif(theme::TOKENS.text.title),
+                    theme::sans_weight(theme::TOKENS.text.title, theme::Weight::Bold),
                     theme::TOKENS.color.ink,
                 );
                 let content = body;
@@ -279,7 +279,8 @@ impl Settings {
                     let listening = self.recording == Some(row.command);
                     let response =
                         ui.interact(chip, ui.scope_id().with(("keymap-row", row.command)), if row.fixed { Sense::hover() } else { Sense::click() });
-                    let fill = if listening || (response.hovered() && !row.fixed) { theme::TOKENS.color.cell } else { theme::TOKENS.color.float };
+                    let fill =
+                        if listening || (response.hovered() && !row.fixed) { theme::TOKENS.color.row_hover } else { theme::TOKENS.color.float };
                     painter.rect_filled(chip, r(theme::TOKENS.radius.sm), fill);
                     let edge = if listening { theme::TOKENS.color.ink } else { theme::TOKENS.color.hairline_strong };
                     painter.rect_stroke(chip, r(theme::TOKENS.radius.sm), Stroke::new(1.0, edge), StrokeKind::Inside);

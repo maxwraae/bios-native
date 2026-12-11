@@ -15,8 +15,10 @@ mod editing;
 mod editor;
 mod floating;
 mod intro_sheet;
+mod island;
 mod keys;
 mod menus;
+mod modes;
 mod oligos;
 mod palette;
 mod prefs;
@@ -28,6 +30,7 @@ mod settings_window;
 mod side;
 mod signup;
 pub mod snapshot;
+mod top_right;
 mod updates;
 mod verify;
 mod windows;
@@ -54,7 +57,7 @@ use bios_ui::changes::{self, Action, Lineage};
 use bios_ui::feature_card::FeatureCard;
 use bios_ui::session_nav::{self, Nav};
 use bios_ui::sidebar::{self, Place};
-use bios_ui::{app_layout, canvas_tools, enzymes_menu, map, map_tools, navigator, pane, plasmid_title, rows, theme, view_tab};
+use bios_ui::{app_layout, map, navigator, pane, plasmid_title, rows, theme};
 use craft_dialogs::{Answer, Dialogs, FileDialog, Message, MessageButtons, MessageLevel, MessageResult};
 use craft_menu::{Gate, LayoutOptions, MenuBarUi, NativeMenu, Target};
 use craft_settings::{Location, SettingsStore};
@@ -232,6 +235,8 @@ struct App {
     /// The tabs last written down, with the project they were in, so they are written down only
     /// when they change.
     tabs_seen: Option<(PathBuf, prefs::OpenTabs)>,
+    /// Where the project was in each place as last written down, the same way.
+    modes_seen: Option<(PathBuf, prefs::Modes)>,
     /// What is in front as last written down for an agent (`what_is_open`).
     front_seen: Option<bios_project::window::Front>,
     /// The Build place: what is being built, and the folder's page once something has been.
@@ -252,6 +257,8 @@ struct App {
     connecting: connecting::Connecting,
     /// The projects page, shown when no project is open.
     page: projects_page::Page,
+    /// Each listed plasmid's ring of features, for the sidebar's rows and the tabs.
+    rings: bios_ui::ring::Rings,
     /// The folders opened lately: the projects page and File > Open Recent, shared with
     /// `bios-cli` and every agent. In memory in a test and for a picture.
     recents: Recents,
@@ -260,8 +267,10 @@ struct App {
     new_place: Option<PathBuf>,
     /// The Settings window, while it is open.
     settings: Option<bios_ui::settings::Settings>,
-    /// ⌘P's palette, while it is open.
+    /// The palette, while it asks which plasmid a build opens or takes in (⌘P itself is the island's).
     quick_open: Option<bios_ui::quick_open::QuickOpen>,
+    /// The island at the foot: search, the selection, what is going on (island.rs).
+    isle: island::Isle,
     /// What the Search palette's query found inside plasmids, and the query it was for.
     palette_found: Vec<session_nav::Found>,
     palette_searched: String,
@@ -338,6 +347,7 @@ impl App {
             nav: Nav::default(),
             head: sidebar::HeadState::default(),
             tabs_seen: None,
+            modes_seen: None,
             front_seen: None,
             build: build::Build::default(),
             build_nav: bios_ui::build_nav::BuildNav::default(),
@@ -348,10 +358,12 @@ impl App {
             signups: signup::SignUps::default(),
             connecting: connecting::Connecting::default(),
             page: projects_page::Page::default(),
+            rings: bios_ui::ring::Rings::default(),
             recents: Recents::in_memory(),
             new_place: None,
             settings: None,
             quick_open: None,
+            isle: island::Isle::default(),
             palette_found: Vec::new(),
             palette_searched: String::new(),
             intro: None,
@@ -461,12 +473,17 @@ impl App {
         if !self.save() {
             return;
         }
+        self.remember_tabs();
+        self.remember_modes();
+        let old_key = root.canonicalize().unwrap_or_else(|_| root.clone());
         match bios_project::home::rename_folder(&root, name) {
             Ok(now) => {
                 if let Err(e) = self.recents.moved(&root, &now) {
                     self.notice = Some(format!("Bios could not update its list of projects: {e}"));
                 }
-                self.open_project(&now);
+                self.carry_memory(&old_key, &now);
+                let place = self.place;
+                self.open_project_in(&now, place);
             }
             Err(e) => self.problem = Some(e.to_string()),
         }
@@ -476,9 +493,17 @@ impl App {
         if !self.save() {
             return;
         }
+        // Where the project was in every place, for coming back to it.
+        self.remember_tabs();
+        self.remember_modes();
         self.one_window();
+        if let (Some(session), Some(open)) = (&self.session, &self.opened) {
+            let root = session.project().root();
+            self.page.fronts.insert(root.canonicalize().unwrap_or_else(|_| root.to_path_buf()), open.id.as_str().to_string());
+        }
         self.session = None;
         self.listing.clear();
+        self.rings.clear();
         self.folders.clear();
         self.deleted.clear();
         self.shared_on = None;
@@ -534,6 +559,7 @@ impl App {
     fn menu_state(&self) -> menus::State {
         menus::State {
             project: self.session.is_some(),
+            places: self.session.is_some() || self.last_project().is_some(),
             plasmid: self.opened.is_some(),
             undo: self.opened.as_ref().is_some_and(|o| o.editing.can_undo() || o.history.len() > 1),
             redo: self.opened.as_ref().is_some_and(|o| o.editing.can_redo()),
@@ -658,12 +684,11 @@ impl App {
                 self.ask(dialog, Then::OpenFolder)
             }
             (menus::IMPORT, _) => self.ask(FileDialog::open_many().title("Import Files"), Then::Import),
-            (menus::FIND_PROJECT, _) => self.focus_search = true,
+            // ⌘K, ⌘F and ⌘P are one place to type: the island.
+            (menus::SEARCH | menus::FIND | menus::FIND_PROJECT | menus::QUICK_OPEN, _) => self.island_focus(),
             (menus::INTRO, _) => self.intro_toggle(),
             (menus::WELCOME, _) => self.welcome_toggle(),
             (menus::DOCS, _) => self.docs = Some(bios_ui::docs::Docs::open(None)),
-            (menus::QUICK_OPEN, _) => self.quick_open = Some(bios_ui::quick_open::QuickOpen::default()),
-            (menus::FIND, Some(_)) => self.open_find(None),
             // A file for someone else. The name the person gives decides the format: .fasta or
             // .fa is FASTA, anything else GenBank.
             (menus::EXPORT, Some((id, name))) => self.ask(FileDialog::save().title("Export").file_name(format!("{name}.gb")), Then::Export(id)),
@@ -730,9 +755,10 @@ impl App {
                     dialogs.ask_message(message, Then::Delete(id));
                 }
             }
-            (menus::PLACE_EDIT, _) => self.go_to_place(Place::Edit),
-            (menus::PLACE_BUILD, _) => self.go_to_place(Place::Build),
-            (menus::PLACE_VERIFY, _) => self.go_to_place(Place::Verify),
+            // As the dock's places: from the projects page, into the project opened last.
+            (menus::PLACE_EDIT, _) => self.dock_pressed(bios_ui::dock::Item::Place(Place::Edit)),
+            (menus::PLACE_BUILD, _) => self.dock_pressed(bios_ui::dock::Item::Place(Place::Build)),
+            (menus::PLACE_VERIFY, _) => self.dock_pressed(bios_ui::dock::Item::Place(Place::Verify)),
             (menus::TOGGLE_PANEL, _) => {
                 self.panel_hidden = !self.panel_hidden;
                 self.remember_arrangement();
@@ -857,13 +883,25 @@ impl App {
         }
     }
 
+    /// Opens the project at `root` in Edit, every place where it was left there.
     fn open_project(&mut self, root: &Path) {
         if !self.save() {
             return;
         }
+        // The project being left is remembered as it is, as leaving it for Projects does.
+        self.remember_tabs();
+        self.remember_modes();
         self.one_window();
         match Project::open(root) {
             Ok(project) => {
+                // Every place starts again from this project's own memory: the editors Build
+                // and Verify kept, the build open and the run open were the last project's.
+                self.place = Place::Edit;
+                self.shelves.clear();
+                self.build.backbone_changed();
+                self.verify.screen = verify::Screen::Front;
+                self.ed.ask = None;
+                self.ed.card = None;
                 self.session = Some(Session::open(project, Who { actor: Actor::Human, source: "window".into(), session: None }));
                 let root = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
                 let shut_folders = self.prefs.as_ref().map(|store| store.get().projects.shut_folders_of(&root)).unwrap_or_default();
@@ -880,6 +918,7 @@ impl App {
                 self.problem = None;
                 self.refresh();
                 self.restore_tabs(&root);
+                self.restore_modes(&root);
             }
             Err(e) => self.problem = Some(e.to_string()),
         }
@@ -892,9 +931,16 @@ impl App {
         };
         let project = session.project();
         self.stamp = project.stamp();
-        match (project.list(), project.folders()) {
+        // What each plasmid's version was, to tell what an agent changed since; nothing when this is
+        // another project than the one last read.
+        let root = Some(project.root().to_path_buf());
+        let before: std::collections::HashMap<ConstructId, u64> =
+            if self.isle.root == root { self.listing.iter().map(|l| (l.id.clone(), l.version)).collect() } else { Default::default() };
+        self.isle.root = root;
+        match (project.list_with_constructs(), project.folders()) {
             (Ok(listing), Ok(folders)) => {
-                self.listing = listing;
+                self.rings.update(&listing);
+                self.listing = listing.into_iter().map(|(listed, _)| listed).collect();
                 self.folders = folders;
                 self.deleted = project.deleted().unwrap_or_default();
                 self.folder_kinds =
@@ -951,6 +997,7 @@ impl App {
             self.stamp = session.project().stamp();
         }
         self.searched.clear();
+        self.island_agent_changes(&before);
     }
 
     fn open_construct(&mut self, id: &ConstructId) {
@@ -1237,30 +1284,27 @@ impl App {
         }
     }
 
-    /// The sidebar: its head (the toggle, the project, the places), then the place's own list, then
-    /// its divider and drag edge.
+    /// The sidebar: its head (the toggle and the project's name), the place's own list, its foot
+    /// (the place's own actions), then its divider and drag edge.
     fn sidebar(&mut self, ui: &mut egui::Ui, rect: Rect) {
         sidebar::ground(ui, rect);
         let project = self.session.as_ref().map(|s| s.project().name().to_string()).unwrap_or_default();
-        // Each place's own actions, for its own column: Edit makes plasmids and folders, Build
+        // Each place's own actions, at the sidebar's foot: Edit makes plasmids and folders, Build
         // makes builds, Verify makes runs. A new plasmid in the Build place would land in a list
-        // that holds no plasmids of its own. Every place starts with the way out to all projects,
-        // right under the project's name (Max, 2026-12-04: All projects, Search, New, Recently
-        // deleted, in that order).
+        // that holds no plasmids of its own. The way out to all projects is the dock's, and
+        // Search is the island's (the v1 redesign, 2026-12-10).
         use bios_ui::lucide;
         let act = |glyph, label| sidebar::Act { glyph, label, active: false };
-        let acts: Vec<sidebar::Act<'_>> = match self.place {
-            Place::Verify => vec![act(lucide::ARROW_LEFT, "All projects"), act(lucide::PLUS, "Verify a new run")],
-            Place::Build => vec![act(lucide::ARROW_LEFT, "All projects"), act(lucide::BLOCKS, "New build")],
-            Place::Edit => vec![
-                act(lucide::ARROW_LEFT, "All projects"),
-                act(lucide::SEARCH, "Search"),
-                act(lucide::PLUS, "New"),
-                sidebar::Act { glyph: lucide::TRASH_2, label: "Recently deleted", active: self.nav.showing_deleted() },
-            ],
+        let foot: Vec<sidebar::Act<'_>> = match self.place {
+            Place::Verify => vec![act(lucide::PLUS, "Verify a new run")],
+            Place::Build => vec![act(lucide::PLUS, "New build")],
+            Place::Edit => {
+                vec![act(lucide::PLUS, "New"), sidebar::Act { glyph: lucide::TRASH_2, label: "Recently deleted", active: self.nav.showing_deleted() }]
+            }
         };
-        let (body_top, pressed) = sidebar::head(ui, rect, &sidebar::Head { project: &project, place: self.place, acts: &acts }, &mut self.head);
-        let body = Rect::from_min_max(egui::pos2(rect.left(), body_top), rect.max);
+        let projects = self.menu_projects();
+        let recents: Vec<sidebar::Recent<'_>> = projects.iter().map(|(_, name, current)| sidebar::Recent { name, current: *current }).collect();
+        let (body, pressed) = sidebar::head(ui, rect, &sidebar::Head { project: &project, recents: &recents, foot: &foot }, &mut self.head);
         let mut chosen = Vec::new();
         if self.place == Place::Verify {
             self.verify_panel(ui, body);
@@ -1278,6 +1322,7 @@ impl App {
                 folder_kinds: &self.folder_kinds,
                 build_into: build_into.as_deref(),
                 building: self.place == Place::Build,
+                rings: Some(&self.rings),
             };
             chosen = self.nav.show(ui, body, &model, &mut self.query);
         }
@@ -1289,19 +1334,13 @@ impl App {
         }
         match pressed {
             Some(sidebar::Pressed::TogglePanel) => self.command(menus::TOGGLE_PANEL),
-            Some(sidebar::Pressed::Go(place)) => self.go_to_place(place),
-            Some(sidebar::Pressed::Rename(name)) => self.rename_open_project(&name),
             Some(sidebar::Pressed::Act(i, row)) => match (self.place, i) {
-                (Place::Verify, 1) => self.verify.screen = verify::Screen::Front,
-                (Place::Build, 1) => self.nav_chose(session_nav::Chosen::NewBuild),
-                (Place::Edit, 2) => self.nav.open_new_menu(row),
-                (Place::Edit, 1) => {
-                    self.palette_searched = "\u{0}".into();
-                    self.quick_open = Some(bios_ui::quick_open::QuickOpen::asking(bios_ui::quick_open::Purpose::Search));
-                }
-                (Place::Edit, 3) => self.nav.toggle_deleted(),
-                _ => self.leave_project(),
+                (Place::Verify, _) => self.verify.screen = verify::Screen::Front,
+                (Place::Build, _) => self.nav_chose(session_nav::Chosen::NewBuild),
+                (Place::Edit, 0) => self.nav.open_new_menu(row),
+                (Place::Edit, _) => self.nav.toggle_deleted(),
             },
+            Some(pressed) => self.name_pressed(pressed, &projects),
             None => {}
         }
     }
@@ -1567,25 +1606,15 @@ impl App {
         }
     }
 
-    /// The oligo Find is aligning, when `start..=end` is one of its fits and every base of it
-    /// stands on a column: where it sits, whole, which way it reads, and its bases 5' to 3'.
+    /// What was searched for, when `start..=end` is one of the live search's close places: where it
+    /// sits, which way it reads, and its bases 5' to 3' as typed, so a primer made there keeps
+    /// them, the bases that differ included.
     fn searched_oligo(&self, start: usize, end: usize) -> Option<Searched> {
-        let (bar, ..) = self.ed.find.as_ref()?;
-        if !bar.aligns() {
-            return None;
-        }
-        let c = &self.opened.as_ref()?.construct;
-        let n = c.len().max(1);
-        self.ed.oligos.aligner.hits(self.revision).iter().find_map(|h| {
-            let whole = h.gapless_footprint(c.len(), c.circular)?;
-            let fit = (h.alignment.start % n, h.alignment.end % n);
-            (fit == (start, end) || whole == (start, end)).then(|| Searched {
-                start: whole.0,
-                end: whole.1,
-                forward: h.alignment.forward,
-                bases: h.oligo.clone(),
-            })
-        })
+        let (bar, matches, _) = self.ed.find.as_ref()?;
+        let bases = bios_ui::island::as_bases(&bar.query)?;
+        let m = matches.iter().find(|m| (m.start, m.end) == (start, end) && m.differences > 0)?;
+        let n = self.opened.as_ref()?.construct.len().max(1);
+        (((end + n - start) % n) + 1 == bases.len()).then_some(Searched { start, end, forward: m.forward, bases })
     }
 
     /// Puts the caret in a gap, or selects the bases between two gaps.
@@ -1730,11 +1759,14 @@ impl App {
         if !self.save() {
             return None;
         }
+        let named =
+            params["plasmid"].as_str().and_then(ConstructId::parse).and_then(|id| self.listing.iter().find(|l| l.id == id)).map(|l| l.name.clone());
         let result = self.session.as_ref()?.execute(command, &params);
         match result {
             Ok(value) => {
                 self.problem = None;
                 self.refresh();
+                self.island_after(command, &params, named);
                 Some(value)
             }
             Err(failure) => {
@@ -1843,7 +1875,16 @@ impl App {
         let rows_key = self.ed.rows_key(&key);
         let length = i64::try_from(c.len()).unwrap_or(i64::MAX);
         self.ed.pane.keep_strip();
-        let layout = bios_layout::pane::pane_layout(f64::from(rect.height()), self.ed.pane.focus, self.ed.pane.map_frac, length > 0);
+        let mut layout = bios_layout::pane::pane_layout(f64::from(rect.height()), self.ed.pane.focus, self.ed.pane.map_frac, length > 0);
+        // With the map alone, it and the navigator end above the island and the dock, not only
+        // above the room the old tool row kept: the island stood over the navigator.
+        if self.ed.pane.focus == bios_layout::pane::Focus::Map {
+            let lift = (f64::from(island_clearance()) - bios_layout::pane::tools_shadow()).max(0.0);
+            let lifted = bios_layout::pane::pane_layout(f64::from(rect.height()) - lift, self.ed.pane.focus, self.ed.pane.map_frac, length > 0);
+            layout.map = lifted.map;
+            layout.seam = lifted.seam;
+            layout.handle = lifted.handle;
+        }
         let sites = self.ed.pane.sites(self.revision, c).to_vec();
         let mut view = *self.ed.pane.view(&key, c);
         let map_band = layout.map.map(|b| pane::band_rect(rect, b));
@@ -1871,7 +1912,17 @@ impl App {
         self.ed.oligos.refresh(self.opened.as_ref().map(|o| &o.id), c, revision);
         let lit = rows::lit_feature(ui.ctx());
         // The map's pane: the map, or past the letters in the split, the strip.
-        let found = found_of(self.ed.find.as_ref());
+        // The island's live search is marked on the map and the navigator in the selection's blue;
+        // the rows show only the place selected, so nothing is laid over their letters.
+        let found: Vec<rows::Found> = Vec::new();
+        // An enzyme's sites stepped through are its cuts, which the enzyme list lights itself.
+        let marks: Vec<(usize, usize)> = self
+            .ed
+            .find
+            .as_ref()
+            .filter(|(bar, ..)| !bios_ui::find_bar::is_enzyme(&bar.query))
+            .map(|(_, m, _)| m.iter().map(|m| (m.start, m.end)).collect())
+            .unwrap_or_default();
         // A BUILD'S OVERLAY BELONGS TO THE BUILD PLACE. The same plasmid opened in Edit is just
         // itself: carrying the wash, the band and the junctions across would be telling someone
         // editing a plasmid that a stretch of it is leaving, which is true of a job they are not
@@ -1892,7 +1943,7 @@ impl App {
         let mut strip_out = rows::StripOut::default();
         let map_gesture = match (map_band, strip.as_mut()) {
             (Some(band), Some(strip)) => {
-                let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, revision, lit, None);
+                let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, lit, None);
                 strip_out = rows::show_strip(ui, band, c, revision, strip, &mut self.ed.strip_plan, &cursor, options);
                 None
             }
@@ -1903,21 +1954,24 @@ impl App {
                 // piece, each junction carrying the temperature it was solved to. It is the same
                 // overlay the Build console puts on its own map, from the job's plan instead of
                 // the console's.
-                let overlay = map::Overlay { bands: self.build.bands_on(built_on), dim: self.build.opening_on(built_on) };
+                let lit_cuts =
+                    if self.ed.pane.side == Some(bios_ui::side_panel::Side::Enzymes) { self.ed.pane.enzymes_panel.lit_cuts() } else { Vec::new() };
+                let overlay =
+                    map::Overlay { bands: self.build.bands_on(built_on), dim: self.build.opening_on(built_on), lit_cuts: &lit_cuts, marks: &marks };
                 band.and_then(|band| {
                     map::show_moving(ui, band, c, &on_map, &mut view.map, &mut self.ed.pane.motion, &sites, self.ed.pane.layers, overlay)
                 })
             }
         };
         if let Some(handle) = layout.handle.map(|b| pane::band_rect(rect, b))
-            && let Some(frac) = pane::split_handle(ui, handle, rect, layout.seam.map_or(0.0, |s| s.height() as f32))
+            && let Some((focus, frac)) = pane::split_handle(ui, handle, rect, layout.seam.map_or(0.0, |s| s.height() as f32), self.ed.pane.focus)
         {
-            self.ed.pane.map_frac = frac;
+            self.ed.pane.set_split(focus, frac);
         }
-        // The seam, between the map and the rows, keeps their width. With no handle under it (the
+        // The seam, between the map and the rows, keeps their width. With no map over it (the
         // sequence alone), a hairline of its own says where the rows begin.
         if let Some(seam) = layout.seam.map(|b| pane::band_rect(rect, b)) {
-            if layout.handle.is_none() && layout.rows.is_some() {
+            if layout.map.is_none() && layout.rows.is_some() {
                 ui.painter().hline(seam.x_range(), seam.bottom() - 0.5, egui::Stroke::new(1.0, theme::TOKENS.color.hairline));
             }
             let scene = map::scene_with(c, self.ed.pane.layers.splice_scan);
@@ -1934,7 +1988,7 @@ impl App {
             // The rail marks the primers too (native only; see `navigator`), and the Binders layer
             // takes them off it as it does their lane in the rows.
             let primers = if self.ed.pane.layers.binders { navigator::primers_of(c) } else { Vec::new() };
-            let rail = navigator::Rail { features: &features, primers: &primers, cuts: &cuts };
+            let rail = navigator::Rail { features: &features, primers: &primers, cuts: &cuts, found: &marks };
             // The seam draws the strip's window while the strip is up, and moves it (`seamWindow`).
             match strip.as_mut() {
                 Some(strip) => {
@@ -1958,7 +2012,7 @@ impl App {
         plasmid_title::show(ui, map_rect, c);
 
         let plan = &mut self.ed.plan;
-        let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, revision, lit, center_on);
+        let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, lit, center_on);
         let gesture = layout.rows.and_then(|_| {
             ui.scope_builder(UiBuilder::new().max_rect(rows_rect), |ui| {
                 ui.set_clip_rect(rows_rect);
@@ -1966,73 +2020,6 @@ impl App {
             })
             .inner
         });
-        // The floating tool row, standing on the seam.
-        let selection = self.ed.cursor.selection.and_then(|(a, b)| Some((i64::try_from(a).ok()?, i64::try_from(b).ok()?)));
-        let fold = bios_layout::fold_target::fold_target(length, c.circular, selection);
-        let state = self.menu_state();
-        let tools = canvas_tools::Tools {
-            can_undo: state.undo,
-            can_redo: state.redo,
-            focus: self.ed.pane.focus,
-            open: self.ed.pane.panel,
-            side: self.ed.pane.side,
-        };
-        let tools_bottom = rect.top() + bios_layout::pane::tools_bottom(f64::from(rect.height())) as f32;
-        // The Find bar steps left when the selection's pill would not fit beside it.
-        let (bar_w, pill_w) = self.ed.bar_widths;
-        let bar_area = rect.translate(vec2(-bios_ui::selection_readout::bar_shift(bar_w, pill_w, rect), 0.0));
-        // What you SEE is set in the map's own corner; it is there only while a map is.
-        let mut corner = None;
-        let mut map_corner = Rect::NOTHING;
-        let view_at = match map_band {
-            Some(band) => {
-                let tools = map_tools::MapTools {
-                    style: view.map_style,
-                    // Folding is not in Bios native, so Fold stays grey even where the web could fold.
-                    fold_reason: Some(fold.reason.unwrap_or_else(|| "Fold — secondary structure, not in this version of Bios yet.".to_string())),
-                    view_open: self.ed.pane.panel == Some(canvas_tools::Panel::Layers),
-                };
-                let (action, placed) = map_tools::show(ui, band, &tools);
-                corner = action;
-                map_corner = placed.row;
-                placed.view
-            }
-            None => map_tools::view_anchor_without_map(rect),
-        };
-        // The tool row stands in the top right corner of the sequence, always (Max, 2026-12-05);
-        // with no sequence shown, on the map's top line beside what is set there.
-        let tools_at = match (layout.rows, map_band) {
-            (Some(_), _) | (None, None) => pos2(rows_rect.right() - rows::TOOLS_INSET, rows_rect.top() + rows::TOOLS_INSET),
-            (None, Some(_)) => pos2(map_corner.left() - bios_ui::theme::TOKENS.space.tool_group_gap, map_corner.top()),
-        };
-        let (tool, placed) = canvas_tools::show(ui, tools_at, &tools);
-        match corner {
-            Some(map_tools::Action::Style(style)) => self.ed.pane.set_style(&key, style),
-            Some(map_tools::Action::View) => {
-                self.ed.pane.panel = if self.ed.pane.panel == Some(canvas_tools::Panel::Layers) { None } else { Some(canvas_tools::Panel::Layers) };
-            }
-            None => {}
-        }
-        if self.ed.pane.panel == Some(canvas_tools::Panel::Layers) {
-            let splice_hits = c.features.iter().filter(|f| bios_layout::overview::display::is_splice_scan(&f.name)).count();
-            match view_tab::show_under(ui, view_at, self.ed.pane.layers, splice_hits) {
-                Some(view_tab::Outcome::Changed(layers)) => self.set_layers(layers),
-                Some(view_tab::Outcome::Close) => self.ed.pane.panel = None,
-                None => {}
-            }
-        }
-        if self.ed.pane.panel == Some(canvas_tools::Panel::Enzymes) {
-            match enzymes_menu::show(ui, placed.row, placed.enzymes, self.ed.pane.cut_view, &sites, self.ed.pane.layers.cut_names) {
-                Some(enzymes_menu::Outcome::Changed(view)) => self.ed.pane.cut_view = view,
-                Some(enzymes_menu::Outcome::Close) => self.ed.pane.panel = None,
-                Some(enzymes_menu::Outcome::OpenList) => {
-                    self.ed.pane.panel = None;
-                    self.ed.pane.side = Some(bios_ui::side_panel::Side::Enzymes);
-                }
-                Some(enzymes_menu::Outcome::NamesOn) => self.set_layers(view_tab::Layers { cut_names: true, ..self.ed.pane.layers }),
-                None => {}
-            }
-        }
         // Zoomed out past the letters, the rows hand back to the map.
         if let Some(rows::Gesture::ZoomedOut { base }) = gesture {
             self.ed.pane.rows_handed_back(&key, base, f64::from(rect.width()), length, now);
@@ -2051,18 +2038,10 @@ impl App {
             let now = ui.input(|i| i.time);
             self.map_gesture(gesture, now);
         }
-        match tool {
-            Some(canvas_tools::Action::Back) => self.command(menus::UNDO),
-            Some(canvas_tools::Action::Forward) => self.command(menus::REDO),
-            Some(canvas_tools::Action::Focus(focus)) => self.ed.pane.focus = focus,
-            Some(canvas_tools::Action::Panel(canvas_tools::Panel::Contents)) => self.ed.pane.toggle_side(bios_ui::side_panel::Side::Contents),
-            Some(canvas_tools::Action::Panel(which)) => self.ed.pane.panel = if self.ed.pane.panel == Some(which) { None } else { Some(which) },
-            None => {}
-        }
-        self.side_panels(ui, pane_rect, tools_bottom);
+        self.side_panels(ui, pane_rect);
         // The selection's read-out, the feature panel, the menu and Find (floating.rs).
         if focused {
-            self.floating(ui, pane_rect, rows_rect, tools_bottom, bar_area);
+            self.floating(ui, pane_rect, rows_rect);
         }
     }
 
@@ -2252,6 +2231,7 @@ impl App {
         self.autosave(ui.ctx());
         self.guard_quit(ui.ctx());
         self.remember_tabs();
+        self.remember_modes();
         self.publish_front();
         if let Some(store) = &mut self.prefs {
             // Settings are written a moment after they change; an idle window has to be woken for it.
@@ -2366,7 +2346,8 @@ impl App {
 
         let has_project = self.session.is_some();
         let on_page = !has_project && self.loose.is_none();
-        let nav = ((has_project || on_page) && !self.panel_hidden).then_some(self.panel_width);
+        // The projects page has no sidebar: it is one list down the middle of the window.
+        let nav = (has_project && !self.panel_hidden).then_some(self.panel_width);
         let changes = (self.opened.is_some() && self.changes_shown).then_some(changes::WIDTH);
         // Build always keeps the band, open tabs or not: its panel stands under it, and a strip
         // appearing when the first plasmid opens would drop the panel 38 points under the pointer
@@ -2383,13 +2364,9 @@ impl App {
             frame.set_traffic_lights_position(ui.ctx(), egui::Rangef::new(full.top(), full.top() + theme::TOKENS.size.head_h), 19.0);
         }
         // The tabs start clear of the window's own switches at the band's left end: the traffic
-        // lights and the toggle, and the places as well while the sidebar is away and they stand
-        // in the band beside it. With the sidebar shown they are a line lower, in its head, and
-        // the band's left end ends with the toggle — which is the whole width of the group given
-        // back to the tabs. They only reach that far with the sidebar away, or dragged narrower
-        // than the switches standing in its head.
-        let switches = if columns.nav.is_some() { sidebar::TOGGLE_END } else { sidebar::places_end(ui) };
-        let lead = columns.tabs.filter(|_| has_project).map_or(0.0, |t| (full.left() + switches + 8.0 - t.left()).max(0.0));
+        // lights and the toggle. They only reach that far with the sidebar away, or dragged
+        // narrower than the switches standing in its head. The places are the dock's now.
+        let lead = columns.tabs.filter(|_| has_project).map_or(0.0, |t| (full.left() + sidebar::TOGGLE_END + 8.0 - t.left()).max(0.0));
 
         match (has_project, self.place) {
             (true, _) if self.work_hidden => {
@@ -2402,7 +2379,12 @@ impl App {
             }
             (true, place) if place != Place::Edit => empty_place(ui, work_rect, place),
             (true, _) => self.editors(ui, work_rect, columns.tabs, lead),
-            _ => self.work(ui, work_rect, true),
+            _ => {
+                self.work(ui, work_rect, true);
+                if self.loose.is_some() {
+                    self.editor_top(ui, top_band(work_rect));
+                }
+            }
         }
 
         // Elsewhere than Edit the strip still shows the tabs of the editor being worked on. Build
@@ -2418,39 +2400,19 @@ impl App {
             // Put away, the sidebar's toggle stays where it was, at the tab strip's left end.
             self.command(menus::TOGGLE_PANEL);
         }
-        // With the sidebar away the places have no line of their own to stand on, so they keep
-        // their old spot in the band beside the toggle. Drawn after the sidebar, whose head they
-        // would stand in, so a press lands on them and not on whatever was drawn underneath.
-        if has_project
-            && columns.nav.is_none()
-            && let Some(place) = sidebar::places(ui, full.left(), full.top(), None, self.place)
-        {
-            self.go_to_place(place);
-        }
-        // The sidebar runs from the window's left edge now, so the projects rail starts under the
-        // head band and its traffic lights.
-        if let (true, Some(rail_rect)) = (on_page, columns.nav)
-            && let Some(filter) = {
-                sidebar::ground(ui, rail_rect);
-                let below = Rect::from_min_max(egui::pos2(rail_rect.left(), rail_rect.top() + theme::TOKENS.size.head_h), rail_rect.max);
-                bios_ui::projects_home::rail(ui, below, self.page.filter, self.page_counts())
-            }
-        {
-            self.page.filter = filter;
-        }
         self.changes_column(ui, columns.changes);
 
-        if let Some(problem) = self.problem.as_ref().or(self.notice.as_ref()) {
-            let bar = Rect::from_min_max(pos2(work_rect.left(), work_rect.bottom() - 30.0), work_rect.max);
-            ui.painter().rect_filled(bar, 0.0, theme::TOKENS.color.canvas);
-            ui.painter().line_segment([bar.left_top(), bar.right_top()], Stroke::new(1.0, theme::TOKENS.color.hairline));
-            ui.painter().with_clip_rect(bar).text(
-                bar.left_center() + vec2(16.0, 0.0),
-                Align2::LEFT_CENTER,
-                problem,
-                theme::sans(theme::TOKENS.text.ui),
-                if self.problem.is_some() { theme::TOKENS.color.danger_text } else { theme::TOKENS.color.muted },
-            );
+        // The dock at the foot of the work column, wherever you are: the editor, Build, Verify and
+        // the projects page alike.
+        let docked = has_project || on_page;
+        if docked {
+            self.dock(ui, work_rect);
+        }
+        // What used to be said along the foot is said by the island, in the room over the dock. Its
+        // layer paints over every window-wide sheet, so it waits while one is up (Settings stood
+        // under it).
+        if !self.menu_gate(ui.ctx()).modal {
+            self.island_layer(ui, work_rect);
         }
         (full, work_rect)
     }
@@ -2516,9 +2478,9 @@ impl App {
         // that the plasmid shifts across when you come here from Edit.
         let (panel, work) = app_layout::sides(column, self.build.divider);
         let top = self.build_top(rect);
-        // The band's own ground over both sides, the tab strip's elsewhere: what shows of it while
-        // the sidebar is away and both stand under it reads as one band across the window.
-        ui.painter().rect_filled(column, 0.0, theme::TOKENS.color.canvas);
+        // The page's white over both sides, as in Edit and Verify: what shows of it while the
+        // sidebar is away and both stand under it reads as one page across the window.
+        ui.painter().rect_filled(column, 0.0, theme::TOKENS.color.cell);
         // The tabs belong over the plasmid they open, so the strip starts where the panel ends. The
         // air above the panel is the head band: the traffic lights sit there when the sidebar is
         // away, which is why the editor's own lead is not wanted on this side.
@@ -2774,13 +2736,13 @@ impl App {
     /// under the head band (see `window_ui`).
     ///
     /// UP THROUGH THE BAND while the sidebar is shown: nothing else stands in it over the work
-    /// column then — the traffic lights, the toggle and the places are all in the sidebar's head —
+    /// column then — the traffic lights and the toggle are both in the sidebar's head —
     /// so the panel's head and the stage's are the band, one row across the window, as a Mac
     /// window's columns carry their titles in the toolbar. An empty strip over both, the panel's a
     /// shade apart from it, read as a gap between the window's top and its content.
     ///
-    /// UNDER IT while the sidebar is away, when the traffic lights, the toggle and the places stand
-    /// at the band's left end, over the panel's name.
+    /// UNDER IT while the sidebar is away, when the traffic lights and the toggle stand at the
+    /// band's left end, over the panel's name.
     fn build_top(&self, rect: Rect) -> f32 {
         if self.panel_hidden { rect.top() } else { rect.top() - theme::TOKENS.size.head_h }
     }
@@ -2836,6 +2798,7 @@ impl App {
                 build::Request::AskForFiles => self.ask(FileDialog::open_many().title("Sequences to put in"), Then::BuildFiles),
                 // The palette, not Build's own column: what goes into a build is a
                 // plasmid of the project, and the Build place lists builds.
+                build::Request::NewBuild => self.nav_chose(session_nav::Chosen::NewBuild),
                 build::Request::AskWhatGoesIn => {
                     self.quick_open = Some(bios_ui::quick_open::QuickOpen::asking(bios_ui::quick_open::Purpose::PutIn));
                 }
@@ -2980,7 +2943,7 @@ fn system_menus(_: &egui::Context, _: menus::State, _: &[String], _: &keys::Keys
 
 const USAGE: &str = "\
 bios [<project folder or sequence file>] [--open <plasmid>] [--select <from>..<to> [--ask feature|primer] [--menu] | --caret <after base>] [--feature <name> [--acts]] [--layer <label>] [--find <text>] [--search <text>]
-     [--panel contents|enzymes|layers|dial [--enzyme-search <text>]] [--window-menu] [--hide-panel] [--zoom <width>[@<centre>]] [--flywheel <stage>[:<n>]] [--focus map|split|sequence]
+     [--panel contents|enzymes|layers|menu [--enzyme-search <text>]] [--window-menu] [--hide-panel] [--zoom <width>[@<centre>]] [--flywheel <stage>[:<n>]] [--focus map|split|sequence]
      [--shot <file.png> [--after <seconds>]]
 
   --open     open this plasmid of the project (its path, name or id)
@@ -3017,7 +2980,7 @@ bios [<project folder or sequence file>] [--open <plasmid>] [--select <from>..<t
   --translate  with --select, float the selection's amino acids in this frame: +1, +2, +3, -1, -2 or -3
   --drop     drop these files on the window, comma-separated, as a drag from the Finder does
   --dropping draw the drop overlay, as while files are held over the window
-  --panel    start with a panel open: contents, enzymes, layers or dial (with --enzyme-search, a query in it)
+  --panel    start with a panel open: contents, enzymes, layers or menu (with --enzyme-search, a query in it)
   --hide-panel   start with the sidebar put away
   --window-menu  draw the menus in the window, also where the system has a menu bar
   --zoom     start the map this wide, a fraction of the plasmid (0.45), or wide@centre (0.45@0.2), the rows following it
@@ -3116,12 +3079,10 @@ fn start_build(app: &mut App, start: BuildStart) {
     }
 }
 
-/// Where an Exact Find landed, to draw as ribbons while the bar is open. Alignment draws its own
-/// fits, so it gives none.
-fn found_of(find: Option<&(bios_ui::find_bar::FindBar, Vec<bios_ui::find_bar::FindMatch>, u64)>) -> Vec<rows::Found> {
-    find.filter(|(bar, ..)| !bar.aligns())
-        .map(|(_, matches, _)| matches.iter().map(|m| rows::Found { start: m.start, end: m.end, forward: m.forward }).collect())
-        .unwrap_or_default()
+/// How much of the work column's foot the dock, the island over it and the air over that take.
+fn island_clearance() -> f32 {
+    let foot = Rect::from_min_max(pos2(0.0, 0.0), pos2(0.0, 0.0));
+    -bios_ui::dock::island_top(foot) + theme::TOKENS.space.lg
 }
 
 /// What the editor pane asks of the rows and of the strip beyond the construct itself.
@@ -3134,19 +3095,20 @@ fn row_options<'a>(
     found: &'a [rows::Found],
     joins: &'a [rows::Join],
     leaving: Option<(usize, usize)>,
-    revision: u64,
     lit: Option<usize>,
     center_on: Option<usize>,
 ) -> rows::Options<'a> {
     rows::Options {
         key: rows_key,
         run_off: bios_layout::pane::rows_run_off() as f32,
-        foot: bios_layout::pane::tools_shadow() as f32,
+        // The island stands over the rows' foot: a row brought into view (a match stepped to) is
+        // kept clear above it, and the last rows can scroll up past it.
+        foot: (bios_layout::pane::tools_shadow() as f32).max(island_clearance()),
         sites: Some(sites),
         layers: pane.layers,
         lit,
         binders: oligos.sites(),
-        hits: oligos.aligner.hits(revision),
+        hits: &[],
         found,
         joins,
         leaving,
@@ -3469,7 +3431,7 @@ pub fn run() -> eframe::Result {
     app.flags(side::Flags { dropping, drop_files, panel, translate, enzyme_search });
     start_windows(&mut app, new_window, draw_window);
     if let Some(query) = find.filter(|_| app.opened.is_some()) {
-        app.open_find(Some(query));
+        app.island_search(&query);
     }
     match asking.as_deref() {
         Some("feature") => app.command(menus::NEW_FEATURE),
@@ -3506,6 +3468,12 @@ pub fn run() -> eframe::Result {
 
 /// What the map and the rows of an editor pane lay out in: the pane less the side panel's strip
 /// on the right when one is open. Find takes the tool row's place at the foot, so it takes nothing.
+/// Where the editor's top right stands when there is no tab strip over it: a band as tall as the
+/// strip along the top of `cell`.
+pub(crate) fn top_band(cell: Rect) -> Rect {
+    Rect::from_min_size(cell.min, vec2(cell.width(), theme::TOKENS.size.head_h + 2.0 * theme::TOKENS.contents.inset))
+}
+
 fn content_rect(pane: Rect, side: bool) -> Rect {
     let right = if side { pane.right() - bios_ui::side_panel::WIDTH - 24.0 } else { pane.right() };
     Rect::from_min_max(pane.min, pos2(right.max(pane.left()), pane.bottom()))

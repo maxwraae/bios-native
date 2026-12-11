@@ -1,10 +1,8 @@
-//! The side panel the Contents and Enzymes lists stand in (`.inspector`), and the two shapes every
-//! list in it is made of: a collapsible section with a count and an optional show-on-map switch,
-//! and a row whose name has the width. Ported from Bios `editor/Inspector.tsx`,
-//! `leftpanel/propParts.tsx` and `styles.css` (`.inspector*`, lines 6944-6995; `.prop-*`,
+//! The Contents panel's card on the editor's right (one panel, staying open until it is closed,
+//! the v1 redesign), and the two shapes the Build panel's lists are still made of: a collapsible
+//! section with a count and an optional show-on-map switch, and a row whose name has the width.
+//! The sections' look was ported from Bios `leftpanel/propParts.tsx` and `styles.css` (`.prop-*`,
 //! 3110-3300).
-//!
-//! Only one side panel is on screen at a time: they take the same 290px on the pane's right.
 
 use egui::{Align2, Area, Color32, CornerRadius, CursorIcon, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, pos2, vec2};
 
@@ -12,17 +10,16 @@ use crate::primitives::{shadow, text_width};
 use crate::theme::{self, Weight};
 use crate::{icon, lucide};
 
-/// Which side panel is open.
+/// What the panel shows: the contents, or the enzymes drilled into from them. Either way it is
+/// the one panel, opened and closed by the Contents button.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Side {
     Contents,
     Enzymes,
 }
 
-/// `.inspector`'s width.
-pub const WIDTH: f32 = 290.0;
-/// `.inspector-head`: 10px padding round a 23px close button, and its rule.
-const HEAD_H: f32 = 10.0 + 23.0 + 10.0 + 1.0;
+/// The panel's width.
+pub const WIDTH: f32 = theme::TOKENS.contents.width;
 /// `.prop-section-header`: 9px padding round a 12px label.
 pub const SECTION_H: f32 = 9.0 + 15.0 + 9.0;
 /// `.prop-row`: 5px padding round a 12.5px name.
@@ -30,58 +27,82 @@ pub const ROW_H: f32 = 5.0 + 15.0 + 5.0;
 /// `.prop-section-body`'s ceiling: a long list scrolls inside its own section.
 const SECTION_BODY_MAX: f32 = 320.0;
 
-/// Where the panel stands in the editor pane: 8 under its top (the pane already starts under the
-/// tabs), 12 from the right, down to the tool row's foot.
-pub fn place(pane: Rect, tools_bottom: f32) -> Rect {
-    let top = pane.top() + 8.0;
-    let bottom = tools_bottom.max(top + 120.0);
-    Rect::from_min_max(pos2(pane.right() - 12.0 - WIDTH, top), pos2(pane.right() - 12.0, bottom))
+/// Where the panel stands in the editor pane (which starts under the tabs): inset from its top,
+/// right and foot.
+pub fn place(pane: Rect) -> Rect {
+    let t = &theme::TOKENS.contents;
+    let top = pane.top() + t.inset;
+    let bottom = (pane.bottom() - t.inset).max(top + 120.0);
+    Rect::from_min_max(pos2(pane.right() - t.inset - WIDTH, top), pos2(pane.right() - t.inset, bottom))
 }
 
-/// Draws the panel's card and head in `rect`, then its body through `body`, given the body's own
-/// rectangle. Returns true when its close button was pressed.
-pub fn show(ui: &mut Ui, rect: Rect, id: &str, title: &str, body: impl FnOnce(&mut Ui, Rect)) -> bool {
-    let mut closed = false;
+/// What was pressed in the card's head.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Head {
+    pub closed: bool,
+    /// The back link over the title ("‹ Contents").
+    pub back: bool,
+}
+
+/// Draws the card in `rect`: white, round, on a soft shadow; its title (with `back` as a link
+/// above it), the round close button, then its body through `body`, given the body's rectangle.
+pub fn show(ui: &mut Ui, rect: Rect, id: &str, title: &str, back: Option<&str>, body: impl FnOnce(&mut Ui, Rect)) -> Head {
+    let t = &theme::TOKENS.contents;
+    let mut head = Head::default();
     Area::new(Id::unique(("side-panel", id))).order(Order::Middle).fixed_pos(rect.min).fade_in(false).show(ui.ctx(), |ui| {
         ui.set_min_size(rect.size());
         let painter = ui.painter().clone();
-        let r = CornerRadius::same(theme::TOKENS.radius.card as u8);
-        shadow(&painter, rect, theme::TOKENS.radius.card, theme::TOKENS.shadow.cell);
-        painter.rect_filled(rect, r, theme::TOKENS.color.cell);
-        painter.rect_stroke(rect, r, Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Outside);
+        let r = CornerRadius::same(t.radius as u8);
+        shadow(&painter, rect, t.radius, t.shadow);
+        painter.rect_filled(rect, r, theme::TOKENS.color.float);
+        painter.rect_stroke(rect, r, Stroke::new(1.0, theme::alpha(theme::TOKENS.color.hairline, 0.6)), StrokeKind::Outside);
         // Presses on the card's own ground stay on the card.
         ui.allocate_rect(rect, Sense::click());
-        let head = Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H));
+        let head_h = t.head_h + if back.is_some() { t.back_h } else { 0.0 };
+        let band = Rect::from_min_size(rect.min, vec2(rect.width(), head_h));
+        let title_mid = band.bottom() - t.head_h / 2.0;
+        if let Some(back) = back {
+            let font = theme::sans(t.heading);
+            let w = theme::TOKENS.space.lg + theme::TOKENS.space.xs + text_width(ui, back, font.clone());
+            let link = Rect::from_min_size(pos2(rect.left() + t.pad, title_mid - t.head_h / 2.0 - t.back_h / 2.0), vec2(w, t.back_h));
+            let response = ui.interact(link, ui.scope_id().with(("side-panel-back", id)), Sense::click());
+            let ink = if response.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted };
+            if response.hovered() {
+                ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+            }
+            icon::paint(&painter, pos2(link.left() + theme::TOKENS.space.lg / 2.0, link.center().y), theme::TOKENS.space.lg, lucide::ARROW_LEFT, ink);
+            painter.text(pos2(link.left() + theme::TOKENS.space.lg + theme::TOKENS.space.xs, link.center().y), Align2::LEFT_CENTER, back, font, ink);
+            head.back = response.clicked();
+        }
         painter.text(
-            pos2(head.left() + 14.0, head.center().y - 0.5),
+            pos2(rect.left() + t.pad, title_mid),
             Align2::LEFT_CENTER,
             title,
-            theme::sans_weight(theme::TOKENS.text.body, Weight::Semibold),
+            theme::sans_weight(t.title, Weight::Bold),
             theme::TOKENS.color.ink,
         );
-        let close = Rect::from_center_size(pos2(head.right() - 10.0 - 11.5, head.center().y - 0.5), vec2(23.0, 23.0));
+        let close = Rect::from_center_size(pos2(rect.right() - t.pad - t.close / 2.0, title_mid), vec2(t.close, t.close));
         let response = ui.allocate_rect(close, Sense::click()).on_hover_text("Close");
         let hovered = response.hovered();
         if hovered {
-            painter.rect_filled(close, CornerRadius::from(theme::TOKENS.radius.close), theme::TOKENS.color.cell_hover);
             ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
+        painter.circle_filled(close.center(), t.close / 2.0, if hovered { theme::TOKENS.color.row_active } else { theme::TOKENS.color.row_hover });
         icon::paint(
             &painter,
             close.center(),
-            15.0,
-            lucide::PANEL_RIGHT_CLOSE,
+            theme::TOKENS.space.lg,
+            lucide::X,
             if hovered { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted },
         );
-        closed = response.clicked();
-        painter.hline(rect.left()..=rect.right(), head.bottom() - 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
-        let inner = Rect::from_min_max(pos2(rect.left(), head.bottom()), rect.max);
+        head.closed = response.clicked();
+        let inner = Rect::from_min_max(pos2(rect.left(), band.bottom()), rect.max);
         ui.scope_builder(UiBuilder::new().max_rect(inner), |ui| {
-            ui.set_clip_rect(inner.shrink2(vec2(0.0, 0.0)).intersect(rect.shrink(1.0)));
+            ui.set_clip_rect(inner.intersect(rect.shrink(1.0)));
             body(ui, inner);
         });
     });
-    closed
+    head
 }
 
 /// What a section's header was pressed for.

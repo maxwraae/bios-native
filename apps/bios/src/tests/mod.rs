@@ -12,6 +12,7 @@ mod intro;
 mod key;
 mod map;
 mod menu;
+mod modes;
 mod oligos;
 mod palette;
 mod projects;

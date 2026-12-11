@@ -109,7 +109,7 @@ impl AlignView {
         }
 
         let painter = ui.painter().with_clip_rect(work);
-        painter.rect_filled(work, 0.0, theme::TOKENS.color.canvas);
+        painter.rect_filled(work, 0.0, theme::TOKENS.color.cell);
         crate::verify_board::band(ui, work, "");
         let left = work.left() + 24.0;
         let right = work.right() - 24.0;

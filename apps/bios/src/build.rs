@@ -27,7 +27,7 @@ use bios_ui::build_folder::{self as folder_page, DesignRow, PieceRow};
 use bios_ui::job_panel;
 use bios_ui::rail_menu::{Item, Menu, Shown};
 use bios_ui::{map, theme, view_tab};
-use egui::{Align2, Rect, Ui, pos2, vec2};
+use egui::{Rect, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 /// What the window must do after the place has drawn: everything that is not Build's own business.
@@ -70,6 +70,8 @@ pub enum Request {
     /// fragment goes through the same map, the same rows and the same annotation drawing as
     /// every other sequence in Bios.
     ShowBases(String),
+    /// Start a new build: ask which plasmid it opens.
+    NewBuild,
     /// Ask which plasmid to put into the build whose page is open. The window owns the palette,
     /// and the palette is the project's plasmids — which the Build place's own column is not.
     AskWhatGoesIn,
@@ -2175,6 +2177,18 @@ impl Build {
         });
     }
 
+    /// How far the designs being worked out have got, done and in all, while they are: what the
+    /// island says with Stop.
+    pub(crate) fn progress(&self) -> Option<(usize, usize)> {
+        self.computing.as_ref().map(|c| (c.done, c.total))
+    }
+
+    /// Stop on the island: the designs still to come are let go of, and the thread working them
+    /// out stops at the next, finding no one to send it to.
+    pub(crate) fn stop(&mut self) {
+        self.computing = None;
+    }
+
     /// The designs that have landed since the last frame.
     fn take_results(&mut self) {
         let Some(running) = &mut self.computing else {
@@ -2368,10 +2382,7 @@ impl Build {
         // "open a plasmid to build from", which was advice you could not take: the Build place's
         // column lists builds, so there was no plasmid in it to open.
         let Some(backbone) = ctx.backbone.filter(|_| self.console) else {
-            ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.cell);
-            let said = "No build open. Pick one on the left, or press New build to start one.";
-            ui.painter().text(rect.center(), Align2::CENTER_CENTER, said, theme::sans(theme::TOKENS.text.body), theme::TOKENS.color.muted);
-            return Vec::new();
+            return nothing_open(ui, rect);
         };
         let key = ctx.plasmid.clone().unwrap_or_default();
         self.refresh_options(backbone, &key);
@@ -2403,7 +2414,7 @@ impl Build {
                 .filter(|o| o.removed_len > 0)
                 .map(|o| (o.up, o.down))
         });
-        let overlay = map::Overlay { bands: &bands, dim };
+        let overlay = map::Overlay { bands: &bands, dim, marks: &[], lit_cuts: &[] };
         let gesture = map::show_overlay(ui, map_rect, drawn, &map::MapCursor::default(), &mut view, &sites, view_tab::Layers::default(), overlay);
         // A press by a site on the map is that site being picked: the one screen for deciding
         // where to cut must let you point at it.
@@ -3558,4 +3569,12 @@ fn read_product(value: &Value, name: &str) -> Option<Construct> {
         })
         .collect();
     Some(Construct { name: name.to_string(), circular: value["circular"].as_bool().unwrap_or(true), sequence, features, ..Construct::default() })
+}
+
+/// Build's page with no build open, and the one a project with no builds lands on: what a build
+/// is, in a sentence, and one button to start (the v1 redesign's "Build with nothing in it yet").
+/// It used to be one muted line in the middle of an empty cell, which told you to press a button
+/// somewhere else.
+fn nothing_open(ui: &mut Ui, rect: Rect) -> Vec<Request> {
+    if bios_ui::build_front::show(ui, rect) { vec![Request::NewBuild] } else { Vec::new() }
 }

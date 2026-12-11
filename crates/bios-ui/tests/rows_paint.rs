@@ -65,7 +65,7 @@ fn the_bases_print_in_the_case_the_construct_holds_them() {
 #[test]
 fn every_other_row_sits_on_a_faint_band_margin_to_margin() {
     let p = paint(&construct(&"ACGT".repeat(150)), rows::Options::default());
-    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
+    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.rows.ink, 0.035);
     let bands: Vec<Rect> = p.rects.iter().filter(|(_, fill)| *fill == band).map(|(r, _)| *r).collect();
     assert!(bands.len() >= 2, "{bands:?}");
     assert!(bands.iter().all(|r| r.width() >= SIZE.x - 20.0), "margin to margin: {bands:?}");
@@ -73,17 +73,16 @@ fn every_other_row_sits_on_a_faint_band_margin_to_margin() {
 }
 
 #[test]
-fn the_first_row_stands_under_the_tool_row_with_a_whole_gap_so_the_caret_s_number_shows_whole() {
+fn the_first_row_stands_under_the_page_s_air_with_a_whole_gap_so_the_caret_s_number_shows_whole() {
     let c = construct(&"ACGT".repeat(150));
     let p = paint(&c, rows::Options::default());
-    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
+    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.rows.ink, 0.035);
     let second_row_band = p.rects.iter().find(|(_, fill)| *fill == band).map(|(r, _)| *r).expect("no band");
     // A bare row is its fixed tracks and its gap; the second row's band starts half a gap above it.
-    // The whole sheet starts under the tool row in the top right corner (Max, 2026-12-05) and a
-    // whole gap more: half for the first row's numbers, half so the caret's tag over them is not
-    // cut off (Max, 2026-12-04).
+    // The whole sheet starts under the page's air and a whole gap more: half for the first row's
+    // numbers, half so the caret's tag over them is not cut off (Max, 2026-12-04).
     let bare = layout::row_height(layout::Lanes::default(), layout::Tracks::default());
-    let air = f64::from(rows::TOOLS_INSET) + bios_layout::pane::TOOLS_H + layout::track::ROW_GAP;
+    let air = f64::from(bios_ui::theme::TOKENS.space.lg) + layout::track::ROW_GAP;
     assert_eq!(second_row_band.top(), (air + bare - layout::track::ROW_GAP / 2.0) as f32);
 }
 
@@ -98,15 +97,12 @@ fn the_base_colour_follows_the_style_chosen_and_calm_greys_every_letter() {
     let c = construct(&"ACGTN".repeat(12));
     let style = |base_style| paint(&c, rows::Options { layers: Layers { base_style, ..Layers::default() }, ..rows::Options::default() });
     let calm = paint(&c, rows::Options::default());
-    assert!(["A", "C", "G", "T", "N"].iter().all(|b| color_of(&calm, b) == TOKENS.color.muted), "calm is the default");
+    assert!(["A", "C", "G", "T", "N"].iter().all(|b| color_of(&calm, b) == TOKENS.rows.muted), "calm is the default");
     let vivid = style(BaseStyle::Vivid);
-    assert_eq!(
-        ["A", "T", "C", "G", "N"].map(|b| color_of(&vivid, b)),
-        [hex(0xe07a00), hex(0xda1f22), hex(0x045afa), hex(0x00934e), TOKENS.color.ink]
-    );
+    assert_eq!(["A", "T", "C", "G", "N"].map(|b| color_of(&vivid, b)), [hex(0xe07a00), hex(0xda1f22), hex(0x045afa), hex(0x00934e), TOKENS.rows.ink]);
     let gc = style(BaseStyle::GcAt);
     assert_eq!(["A", "T", "C", "G"].map(|b| color_of(&gc, b)), [hex(0xb3a795), hex(0xb3a795), hex(0x0e7c86), hex(0x0e7c86)]);
-    assert_eq!(color_of(&style(BaseStyle::Black), "A"), TOKENS.color.ink);
+    assert_eq!(color_of(&style(BaseStyle::Black), "A"), TOKENS.rows.ink);
     assert_eq!(color_of(&style(BaseStyle::Muted), "G"), hex(0x3f8158));
 }
 
@@ -115,7 +111,7 @@ fn switching_the_enzyme_names_off_hides_them_and_gives_their_lane_back() {
     use bios_ui::view_tab::Layers;
     let c = construct(&format!("{}GAATTC{}", "ACGT".repeat(5), "ACGT".repeat(40)));
     let band_top = |p: &Painted| {
-        let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
+        let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.rows.ink, 0.035);
         p.rects.iter().find(|(_, fill)| *fill == band).map(|(r, _)| r.top()).expect("no band")
     };
     let on = paint(&c, rows::Options::default());
@@ -135,7 +131,7 @@ fn the_reverse_strand_and_the_ruler_switch_off_from_the_layers() {
     assert!(both.texts.iter().any(|(t, _, _)| t == "100"), "a fiftieth carries its number");
     let single = with(Layers { reverse_strand: false, ..Layers::default() });
     assert!(!letters(&single).contains(&"T"));
-    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.color.ink, 0.035);
+    let band = bios_ui::theme::alpha(bios_ui::theme::TOKENS.rows.ink, 0.035);
     let top = |p: &Painted| p.rects.iter().find(|(_, fill)| *fill == band).map(|(r, _)| r.top()).expect("no band");
     let weld_and_strand = (layout::track::RUNGS + layout::track::REVERSE_SEQUENCE) as f32;
     assert_eq!(top(&both) - top(&single), weld_and_strand, "the weld closes with the strand");

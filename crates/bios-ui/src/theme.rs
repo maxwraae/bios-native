@@ -27,6 +27,12 @@ pub struct Tokens {
     pub ribbon: Ribbons,
     pub tint: Tints,
     pub first_run: FirstRun,
+    pub island: IslandStyle,
+    pub ring: RingSizes,
+    pub page: Page,
+    pub dock: Dock,
+    pub contents: Contents,
+    pub rows: Rows,
 }
 
 /// The interface's colours. Emphasis is weight, not colour: the accent is ink.
@@ -52,6 +58,8 @@ pub struct Colors {
     pub row_hover: Color32,
     pub row_active: Color32,
     pub cell_sunken: Color32,
+    /// A soft box with no outline: a drop area, an empty list, a field on a card or a page.
+    pub soft: Color32,
     pub rail_ground: Color32,
     pub float: Color32,
     /// The ground of the navigator's band, under its features.
@@ -107,6 +115,9 @@ pub struct Colors {
     /// The welcome panel on the first screen: a soft step down from `canvas`, so the panel reads as
     /// a place of its own without a line around it.
     pub welcome: Color32,
+    /// The app icon's tile: the warm paper the icon files were drawn on, kept when the interface
+    /// went white so the icon stays what is in the Dock and on disk.
+    pub icon_paper: Color32,
 
     // A feature's colour, by the role its key plays in the construct, and the darker twin its
     // name and leader line are written in.
@@ -178,15 +189,15 @@ pub struct Colors {
 }
 
 /// Every type size, in points. The interface is set in three of them (DESIGN.md): `small`, `ui` and
-/// `body`. The rest are older sizes measured against the web app, kept where they are; new work
-/// does not add to them.
+/// `body`, with `title` for a page's title. The rest are older sizes, each named for where it is
+/// used; new work does not add to them. The sequence rows have sizes of their own, [`Rows`].
 #[derive(Clone, Copy, Debug)]
 pub struct TextSizes {
-    /// 11: labels, captions, numbers.
+    /// 12: labels, captions, numbers.
     pub small: f32,
-    /// 12: controls and secondary text.
+    /// 13: controls and secondary text.
     pub ui: f32,
-    /// 13: lists, fields and body text.
+    /// 15: names, lists, fields and body text.
     pub body: f32,
 
     // Off the scale.
@@ -202,21 +213,21 @@ pub struct TextSizes {
     pub item: f32,
     /// A field you type into, a lede.
     pub lead: f32,
-    /// 15: the project's name at the top of the sidebar, a plasmid's title, a document's paragraphs.
+    /// A document's paragraphs, a step's name in the build panel.
     pub large: f32,
     /// A feature card's name.
     pub card_title: f32,
     /// A document's lede.
     pub lede: f32,
 
-    // Titles, in the serif.
+    // Titles, in the sans at Bold.
     /// Settings, over its list of sections.
     pub title_xs: f32,
     /// Changes, over its column.
     pub title_sm: f32,
     /// "Bios" at the top of the projects page and of a document; a document's subheading.
     pub title_md: f32,
-    /// A page's title: Projects, a build's folder, a settings section.
+    /// 30: a page's title: Projects, a plasmid's name, a build's folder, a settings section.
     pub title: f32,
     /// A document's section heading.
     pub display_sm: f32,
@@ -347,10 +358,12 @@ pub struct Sizes {
     /// Where in that head the heading's line starts, and where the line under it starts.
     pub stage_heading_y: f32,
     pub stage_says_y: f32,
+    /// The column a place's page with nothing open reads in: its title, its sentence, its button.
+    pub empty_page: f32,
 }
 
 /// The sidebar, read at a glance as the Claude and Finder sidebars are (Max, 2026-11-23): the words
-/// in full ink at 14, the glyphs at 16 in near-ink beside them, a 34-point slot.
+/// in full ink at 15, the glyphs at 16 in near-ink beside them, a 34-point slot.
 #[derive(Clone, Copy, Debug)]
 pub struct Sidebar {
     /// Its width when it opens, before it is dragged.
@@ -406,6 +419,8 @@ pub struct Shadows {
     pub menu: egui::Shadow,
     /// A feature's card.
     pub card: egui::Shadow,
+    /// A soft white card floating on the page, with no outline: the feature card.
+    pub soft_card: egui::Shadow,
     /// A primer's card: tinted with the primer's violet.
     pub primer_card: egui::Shadow,
     /// A held binder's card.
@@ -446,6 +461,67 @@ pub struct Ribbons {
     pub join: RibbonInk,
 }
 
+/// The island: the one black pill at the foot of every screen, which is search at rest and grows
+/// into what is going on (the selection, a match, a notice, an agent's change, a build's progress).
+/// The one dark thing on the white page, so the eye always knows where to look.
+#[derive(Clone, Copy, Debug)]
+pub struct IslandStyle {
+    /// Its ground, and the panel's it grows into.
+    pub ground: Color32,
+    /// The ground when what it says is a problem.
+    pub danger_ground: Color32,
+    /// Words on it, and the white pills' ground.
+    pub ink: Color32,
+    /// What is secondary on it: details, the hint, the shortcut.
+    pub muted: Color32,
+    /// A section's title in the panel.
+    pub faint: Color32,
+    /// The row the arrow keys are on, and a round button's ground.
+    pub row_active: Color32,
+    /// The line over the panel's input, and a switch's ground.
+    pub hairline: Color32,
+    /// A place that fits exactly.
+    pub exact: Color32,
+    /// An enzyme's glyph in the panel, and the tick on its line.
+    pub enzyme: Color32,
+    /// The letters of what was searched that differ from the plasmid's, over the rows.
+    pub differs: Color32,
+    /// Its height at rest, and as any one line. It stands at the top of the room the dock keeps
+    /// for it (`dock.island_room`), so the rest of that room is the air between the two.
+    pub height: f32,
+    /// Its width at rest.
+    pub width: f32,
+    /// The width of the panel it grows into while typing.
+    pub panel_width: f32,
+    /// The panel's corner radius.
+    pub panel_radius: f32,
+    /// Inside the pill and the panel, either side.
+    pub pad: f32,
+    /// One row of the panel.
+    pub row: f32,
+    /// A row's corner radius.
+    pub row_radius: f32,
+    /// A section's title band.
+    pub title_h: f32,
+    /// The panel's input line.
+    pub input_h: f32,
+    /// The most rows the panel shows.
+    pub rows_max: usize,
+    /// A white pill's height on it (+ Primer, Undo), and a round button's.
+    pub button_h: f32,
+    /// The words on it: names, the selection, a notice.
+    pub text: f32,
+    /// A section's title and the hint.
+    pub small: f32,
+    /// The position line at a place's end.
+    pub line_w: f32,
+    /// How long it takes to change size, in seconds.
+    pub morph_s: f32,
+    /// How long a notice stays, and a change that can be undone.
+    pub notice_s: f64,
+    pub undo_s: f64,
+}
+
 /// The first screen: the sign-up in a column on the left, the welcome on a panel on the right
 /// (Max, 2026-12-07). One focus, one column width, one rhythm of gaps.
 #[derive(Clone, Copy, Debug)]
@@ -468,6 +544,165 @@ pub struct FirstRun {
     pub map: f32,
     /// Narrower than this, the window keeps the form and leaves the welcome panel out.
     pub split_min: f32,
+}
+
+/// A plasmid's small ring of its features (`ring::paint`), drawn beside its name in a list.
+#[derive(Clone, Copy, Debug)]
+pub struct RingSizes {
+    /// The coloured track's width, as a share of the ring's size: wide enough that the colours
+    /// still read at 16 points.
+    pub track: f32,
+    /// The ring's radius to the middle of its track, and a bar's half length, as a share of its size.
+    pub radius: f32,
+    /// The faint backbone circle under the features, as a share of the size.
+    pub backbone: f32,
+    /// In a sidebar row, in a tab, and in a row of the projects page.
+    pub row: f32,
+    pub tab: f32,
+    pub project: f32,
+}
+
+/// A page of its own (Projects, Build's and Verify's front pages): a big bold title, a sentence
+/// under it, soft boxes and one black pill to press.
+#[derive(Clone, Copy, Debug)]
+pub struct Page {
+    /// The page's title, Bold.
+    pub title: f32,
+    /// The sentence under the title.
+    pub lead: f32,
+    /// A section's grey label ("Pinned", "All").
+    pub section: f32,
+    /// The projects list: its column's width, a row's slot and the row inside it, a name and the
+    /// grey line under it, when it changed at the right.
+    pub column: f32,
+    pub row_slot: f32,
+    pub row_h: f32,
+    pub row_name: f32,
+    pub row_meta: f32,
+    pub row_when: f32,
+    /// The black pill (New project, Choose files) and the round button beside it.
+    pub pill_h: f32,
+    pub pill_text: f32,
+    pub pill_x: f32,
+    /// The band at the page's foot kept clear for the dock and the island.
+    pub foot: f32,
+    /// A soft box (a drop area, an empty list), and a field on a card or a page.
+    pub soft_radius: f32,
+    pub field_radius: f32,
+    /// The feature card's corners.
+    pub card_radius: f32,
+    /// The glyph over a drop box's title, and the box's height.
+    pub drop_glyph: f32,
+    pub drop_h: f32,
+}
+
+/// The editor's top right (Contents and "•••"), the Contents panel on the right and its enzyme
+/// view, and the "•••" menu (the v1 redesign, Max 2026-12-10): white, soft and round.
+#[derive(Clone, Copy, Debug)]
+pub struct Contents {
+    /// The panel's width, and its distance from the editor's edges.
+    pub width: f32,
+    pub inset: f32,
+    /// The panel's corners, and the "•••" menu's.
+    pub radius: f32,
+    pub menu_radius: f32,
+    /// The soft shadow the panel and the menu float on.
+    pub shadow: &'static [Shadow],
+    /// The panel's side padding, which the titles, sections and rows' words share.
+    pub pad: f32,
+    /// The head: the title's band, the back link's line above it in the enzyme view.
+    pub head_h: f32,
+    pub back_h: f32,
+    /// The round close button.
+    pub close: f32,
+    /// A section's heading line, and the air above it.
+    pub section_h: f32,
+    pub section_gap: f32,
+    /// A row: its height, its inset in the panel, its rounded ground.
+    pub row_h: f32,
+    pub row_inset: f32,
+    pub row_radius: f32,
+    /// An enzyme's row in the enzyme view: two lines, the name over its site.
+    pub enzyme_row_h: f32,
+    /// The words: titles, names, figures, and the small mono under an enzyme's name.
+    pub title: f32,
+    pub name: f32,
+    pub figure: f32,
+    pub heading: f32,
+    pub site: f32,
+    /// A feature's colour square.
+    pub swatch: f32,
+    /// The mini plasmid line in an enzyme's row, and how tall its cut ticks stand.
+    pub mini_w: f32,
+    pub mini_tick: f32,
+    /// The dot that says an enzyme is on the map.
+    pub dot: f32,
+    /// The search field and the segmented control: their height.
+    pub field_h: f32,
+    /// A chip (Common, All, Type IIS, Blunt).
+    pub chip_h: f32,
+    /// How many of the enzymes that cut once Contents lists before "N more", and how many rows a
+    /// group in the enzyme view shows before its own "N more".
+    pub once_rows: usize,
+    pub group_rows: usize,
+    /// The top right: the Contents pill and the round "•••", their height, and the gap between.
+    pub button_h: f32,
+    pub button_gap: f32,
+    pub button_text: f32,
+    /// The "•••" menu: width, an item's height, its words.
+    pub menu_w: f32,
+    pub menu_item_h: f32,
+    pub menu_text: f32,
+    /// A cut the pointer is on in the enzyme view, drawn on the map dark and thicker.
+    pub lit_cut: f32,
+}
+
+/// The dock at the foot of the work column: Projects, Edit, Build and Verify (`dock.rs`).
+#[derive(Clone, Copy, Debug)]
+pub struct Dock {
+    /// An item's height, and the pill's.
+    pub h: f32,
+    /// From the dock's foot to the window's.
+    pub bottom: f32,
+    /// The slot an item that shows only its icon takes.
+    pub item: f32,
+    /// Between one item and the next.
+    pub gap: f32,
+    /// The pill's padding either side of its icon and name.
+    pub pill_x: f32,
+    /// From the pill's icon to its name.
+    pub label_gap: f32,
+    pub icon: f32,
+    pub text: f32,
+    /// The ground fading in over what scrolls under the dock, above its band.
+    pub fade: f32,
+    /// Kept clear above the dock for the island.
+    pub island_room: f32,
+}
+
+/// The sequence rows' own type and inks (`rows.rs`). The rows are kept exactly as they were drawn
+/// before the interface grew and whitened (Max, 2026-12-10: "today's sequence, untouched"), so they
+/// read from here and never from the interface's scale: `text` and `color.ink` may move without a
+/// letter in the rows moving. Only the ground under them is the interface's (`color.cell`).
+#[derive(Clone, Copy, Debug)]
+pub struct Rows {
+    /// The bases' letters, and the ink of the rules, ticks and stripes between them.
+    pub ink: Color32,
+    /// Ruler numbers, Calm letters, a cut's name at rest.
+    pub muted: Color32,
+    /// What a feature's colour is thinned towards for its bar (`tint.row_bar`): the old cell, so
+    /// a bar is the same colour on the white ground as it was before.
+    pub bar_ground: Color32,
+    /// A base's letter.
+    pub bases: f32,
+    /// An amino acid, a primer's letters, a cut's name.
+    pub small: f32,
+    /// A feature's name on its bar.
+    pub label: f32,
+    /// An arrow's verb between two features.
+    pub caption: f32,
+    /// The ruler's numbers, a type IIS tag.
+    pub ruler: f32,
 }
 
 /// How much of a feature's colour shows over the cell ground, by where it is drawn.
@@ -496,27 +731,28 @@ const COLORS: Colors = Colors {
     sana_scarlet: hex(0xda1f22),
     sana_magenta: hex(0xc8268c),
 
-    canvas: hex(0xf9f7f3),
-    cell: hex(0xf4f3f0),
-    cell_hover: hex(0xe6e6e9),
-    cell_active: hex(0xdcdce0),
-    row_hover: hex(0xf4f4f6),
-    row_active: hex(0xebebee),
-    cell_sunken: hex(0xecebe7),
-    rail_ground: hex(0xf4f1ea),
+    canvas: hex(0xf8f8f7),
+    cell: hex(0xffffff),
+    cell_hover: hex(0xececea),
+    cell_active: hex(0xe3e3e1),
+    row_hover: hex(0xf0f0ee),
+    row_active: hex(0xeaeae8),
+    cell_sunken: hex(0xf4f4f2),
+    soft: hex(0xf1f1ef),
+    rail_ground: hex(0xf8f8f7),
     float: hex(0xffffff),
     track: Color32::from_rgba_unmultiplied_const(14, 14, 16, 18),
 
-    ink: hex(0x1d1d1f),
-    muted: hex(0x6e6e73),
-    glyph: hex(0x3a3a3c),
-    hairline: hex(0xe3e3e6),
-    hairline_strong: hex(0xd2d2d7),
-    accent: hex(0x1d1d1f),
-    accent_hover: hex(0x37373b),
+    ink: hex(0x2c2c2b),
+    muted: hex(0x6b6a66),
+    glyph: hex(0x41413f),
+    hairline: hex(0xe9e9e7),
+    hairline_strong: hex(0xdad9d6),
+    accent: hex(0x2c2c2b),
+    accent_hover: hex(0x464644),
     on_accent: hex(0xffffff),
     dirty: hex(0xf87628),
-    focus: hex(0x1d1d1f),
+    focus: hex(0x2c2c2b),
 
     danger_bg: hex(0xfdecec),
     danger_border: hex(0xf3b7b9),
@@ -538,7 +774,8 @@ const COLORS: Colors = Colors {
     scrim: Color32::from_black_alpha(80),
     scrim_light: Color32::from_rgba_unmultiplied_const(20, 24, 28, 31),
     tag_ground: Color32::from_rgba_unmultiplied_const(0, 0, 0, 10),
-    welcome: hex(0xf0ede6),
+    welcome: hex(0xf4f4f2),
+    icon_paper: hex(0xf9f7f3),
 
     coding: hex(0x00a35b),
     coding_label: hex(0x00874c),
@@ -584,25 +821,25 @@ const COLORS: Colors = Colors {
 pub const TOKENS: Tokens = Tokens {
     color: COLORS,
     text: TextSizes {
-        small: 11.0,
-        ui: 12.0,
-        body: 13.0,
-        micro: 9.0,
+        small: 12.0,
+        ui: 13.0,
+        body: 15.0,
+        micro: 10.0,
         ruler: 9.5,
-        tiny: 10.0,
-        caption: 10.5,
-        label: 11.5,
-        item: 12.5,
-        lead: 14.0,
-        large: 15.0,
-        card_title: 15.5,
-        lede: 16.0,
-        title_xs: 17.0,
-        title_sm: 18.0,
-        title_md: 19.0,
-        title: 20.0,
+        tiny: 11.0,
+        caption: 11.5,
+        label: 12.5,
+        item: 14.0,
+        lead: 15.0,
+        large: 16.0,
+        card_title: 17.0,
+        lede: 18.0,
+        title_xs: 20.0,
+        title_sm: 22.0,
+        title_md: 22.0,
+        title: 30.0,
         display_sm: 26.0,
-        display: 30.0,
+        display: 34.0,
         display_lg: 40.0,
         dial: 44.0,
     },
@@ -659,19 +896,19 @@ pub const TOKENS: Tokens = Tokens {
         find: 22.0,
         pill: 999.0,
     },
-    size: Sizes { head_h: 38.0, navigator_h: 68.0, sheet_head: 48.0, stage_head: 72.0, stage_heading_y: 14.0, stage_says_y: 36.0 },
+    size: Sizes { head_h: 46.0, navigator_h: 68.0, sheet_head: 48.0, stage_head: 72.0, stage_heading_y: 14.0, stage_says_y: 36.0, empty_page: 520.0 },
     sidebar: Sidebar {
         width: 232.0,
         min_width: 212.0,
         max_width: 420.0,
         row: 34.0,
-        text: 14.0,
+        text: 15.0,
         icon: 16.0,
         glyph_x: 10.0,
         words_x: 36.0,
         chevron: 12.0,
         disclosure: 11.0,
-        title: 17.0,
+        title: 22.0,
     },
     shadow: Shadows {
         one: &[Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: shadow_ink(15) }],
@@ -687,6 +924,7 @@ pub const TOKENS: Tokens = Tokens {
         hover_card: &[Shadow { y: 12.0, blur: 28.0, spread: -10.0, color: shadow_ink(82) }],
         menu: egui::Shadow { offset: [0, 2], blur: 10, spread: 0, color: shadow_ink(20) },
         card: egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_rgba_unmultiplied_const(0, 0, 0, 36) },
+        soft_card: egui::Shadow { offset: [0, 14], blur: 44, spread: 0, color: shadow_ink(30) },
         primer_card: egui::Shadow { offset: [0, 14], blur: 32, spread: 0, color: Color32::from_rgba_unmultiplied_const(45, 30, 80, 60) },
         binder_card: egui::Shadow { offset: [0, 6], blur: 20, spread: 0, color: Color32::from_black_alpha(41) },
         palette: egui::Shadow { offset: [0, 24], blur: 60, spread: 0, color: shadow_ink(70) },
@@ -713,6 +951,107 @@ pub const TOKENS: Tokens = Tokens {
         mark: 112.0,
         map: 640.0,
         split_min: 1100.0,
+    },
+    island: IslandStyle {
+        ground: hex(0x151514),
+        danger_ground: hex(0x4a1a17),
+        ink: hex(0xffffff),
+        muted: hex(0xa3a39f),
+        faint: hex(0x85857f),
+        row_active: hex(0x2a2a28),
+        hairline: hex(0x2e2e2c),
+        exact: hex(0x6fcf9f),
+        enzyme: hex(0xe8a33d),
+        differs: hex(0xe5484d),
+        height: 52.0,
+        width: 520.0,
+        panel_width: 660.0,
+        panel_radius: 30.0,
+        pad: 20.0,
+        row: 40.0,
+        row_radius: 12.0,
+        title_h: 26.0,
+        input_h: 52.0,
+        rows_max: 9,
+        button_h: 34.0,
+        text: 15.0,
+        small: 12.0,
+        line_w: 70.0,
+        morph_s: 0.18,
+        notice_s: 4.0,
+        undo_s: 5.0,
+    },
+    ring: RingSizes { track: 0.16, radius: 0.40, backbone: 0.035, row: 17.0, tab: 17.0, project: 34.0 },
+    page: Page {
+        title: 30.0,
+        lead: 17.0,
+        section: 15.0,
+        column: 704.0,
+        row_slot: 62.0,
+        row_h: 56.0,
+        row_name: 17.0,
+        row_meta: 14.0,
+        row_when: 15.0,
+        pill_h: 38.0,
+        pill_text: 15.0,
+        pill_x: 16.0,
+        foot: 120.0,
+        soft_radius: 24.0,
+        field_radius: 14.0,
+        card_radius: 22.0,
+        drop_glyph: 24.0,
+        drop_h: 250.0,
+    },
+    contents: Contents {
+        width: 320.0,
+        inset: 12.0,
+        radius: 22.0,
+        menu_radius: 16.0,
+        shadow: &[
+            Shadow { y: 1.0, blur: 3.0, spread: 0.0, color: shadow_ink(12) },
+            Shadow { y: 12.0, blur: 36.0, spread: -8.0, color: shadow_ink(40) },
+        ],
+        pad: 18.0,
+        head_h: 62.0,
+        back_h: 22.0,
+        close: 30.0,
+        section_h: 30.0,
+        section_gap: 8.0,
+        row_h: 32.0,
+        row_inset: 10.0,
+        row_radius: 10.0,
+        enzyme_row_h: 40.0,
+        title: 19.0,
+        name: 15.0,
+        figure: 13.0,
+        heading: 13.0,
+        site: 9.5,
+        swatch: 9.0,
+        mini_w: 64.0,
+        mini_tick: 9.0,
+        dot: 9.0,
+        field_h: 36.0,
+        chip_h: 24.0,
+        once_rows: 7,
+        group_rows: 4,
+        button_h: 36.0,
+        button_gap: 12.0,
+        button_text: 15.0,
+        menu_w: 252.0,
+        menu_item_h: 34.0,
+        menu_text: 15.0,
+        lit_cut: 2.5,
+    },
+    dock: Dock { h: 40.0, bottom: 10.0, item: 44.0, gap: 40.0, pill_x: 18.0, label_gap: 8.0, icon: 18.0, text: 15.0, fade: 16.0, island_room: 64.0 },
+    rows: Rows {
+        ink: hex(0x1d1d1f),
+        muted: hex(0x6e6e73),
+        bar_ground: hex(0xf4f3f0),
+        bases: 13.0,
+        small: 11.0,
+        label: 10.0,
+        caption: 10.5,
+        ruler: 9.5,
     },
 };
 
@@ -917,7 +1256,6 @@ pub fn role_label_color(role: bios_layout::overview::display::FeatureRole) -> Co
 /// (`dominant-baseline: middle`) has its baseline this far below that line.
 pub const SANS_MIDDLE: f32 = 0.255;
 
-const SERIF: &str = "serif";
 const SANS_FACE: &str = "sans";
 const MONO_FACE: &str = "mono";
 
@@ -1002,25 +1340,17 @@ pub fn sans(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
 
-pub fn serif(size: f32) -> FontId {
-    FontId::new(size, FontFamily::Name(SERIF.into()))
-}
-
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
 
-/// Instrument Sans for the interface, Instrument Serif for display, and the system's SF Mono for
-/// sequence when it is installed.
+/// Instrument Sans for the interface, titles at Bold, and the system's SF Mono for sequence when it
+/// is installed.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
     let sans = FontData::from_static(include_bytes!("../assets/fonts/InstrumentSans.ttf"));
     fonts.font_data.insert("InstrumentSans".into(), Arc::new(sans.clone()));
-    fonts.font_data.insert("InstrumentSerif".into(), Arc::new(FontData::from_static(include_bytes!("../assets/fonts/InstrumentSerif-Regular.ttf"))));
     fonts.families.entry(FontFamily::Proportional).or_default().insert(0, "InstrumentSans".into());
-    let mut serif = vec!["InstrumentSerif".to_string()];
-    serif.extend(fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default());
-    fonts.families.insert(FontFamily::Name(SERIF.into()), serif);
     let sf_mono = std::fs::read("/System/Library/Fonts/SFNSMono.ttf").ok().map(FontData::from_owned);
     if let Some(data) = &sf_mono {
         fonts.font_data.insert("SFMono".into(), Arc::new(data.clone()));

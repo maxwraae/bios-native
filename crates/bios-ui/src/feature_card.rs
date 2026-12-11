@@ -191,6 +191,22 @@ pub fn placement(anchor: Pos2, size: egui::Vec2, screen: Rect) -> Pos2 {
     }
 }
 
+/// A field on the card: a soft grey shape with no outline, drawn under what is typed in it, and
+/// a ring of ink while it has the keys.
+pub(crate) fn soft_field(painter: &egui::Painter, rect: Rect, focused: bool) {
+    let r = CornerRadius::same(theme::TOKENS.radius.close as u8);
+    painter.rect_filled(rect, r, theme::TOKENS.color.soft);
+    if focused {
+        painter.rect_stroke(rect, r, Stroke::new(1.5, theme::TOKENS.color.accent), StrokeKind::Middle);
+    }
+}
+
+/// The ring of ink round a soft field while it has the keys, drawn over it.
+fn focus_edge(painter: &egui::Painter, rect: Rect) {
+    let r = CornerRadius::same(theme::TOKENS.radius.close as u8);
+    painter.rect_stroke(rect, r, Stroke::new(1.5, theme::TOKENS.color.accent), StrokeKind::Middle);
+}
+
 /// `.panel-input`: a hairline box at `--radius-sm`, 2px of ink round it while it has the keys.
 pub(crate) fn input_frame(painter: &egui::Painter, rect: Rect, focused: bool) {
     let r = CornerRadius::same(theme::TOKENS.radius.sm as u8);
@@ -219,8 +235,11 @@ pub(crate) fn line_input(ui: &mut Ui, rect: Rect, text: &mut String, id: Id, pla
         .text_color(theme::TOKENS.color.ink)
         .hint_text(hint(placeholder, &font))
         .align(Align2::LEFT_CENTER);
+    soft_field(ui.painter(), rect, false);
     let response = ui.put(rect, edit);
-    input_frame(ui.painter(), rect, response.has_focus());
+    if response.has_focus() {
+        focus_edge(ui.painter(), rect);
+    }
     response
 }
 
@@ -250,8 +269,14 @@ fn area_input(ui: &mut Ui, text: &mut String, id: Id, placeholder: &str) -> egui
         .desired_rows(2)
         .min_size(vec2(0.0, 2.0 * INPUT_FONT * 1.45 + 12.0))
         .desired_width(width);
+    // The soft ground goes under the words, though its size is known only once they are laid out.
+    let ground = ui.painter().add(egui::Shape::Noop);
     let response = ui.add(edit);
-    input_frame(ui.painter(), response.rect, response.has_focus());
+    let r = CornerRadius::same(theme::TOKENS.radius.close as u8);
+    ui.painter().set(ground, egui::epaint::RectShape::filled(response.rect, r, theme::TOKENS.color.soft));
+    if response.has_focus() {
+        focus_edge(ui.painter(), response.rect);
+    }
     response
 }
 
@@ -270,10 +295,10 @@ pub fn show(ctx: &egui::Context, card: &mut FeatureCard, fallback: Pos2) -> Outc
     let corner = placement(anchor, size, screen);
     let base = Id::unique("feature-card");
     let frame = egui::Frame::new()
-        .fill(theme::TOKENS.color.cell)
-        .corner_radius(theme::TOKENS.radius.card)
+        .fill(theme::TOKENS.color.float)
+        .corner_radius(theme::TOKENS.page.card_radius)
         .inner_margin(PAD)
-        .shadow(theme::TOKENS.shadow.card);
+        .shadow(theme::TOKENS.shadow.soft_card);
     let mut kind_rect = Rect::NOTHING;
     let mut mix_rect = Rect::NOTHING;
     // `animation: feature-card-in 0.12s ease-out both`: opacity only.
@@ -370,7 +395,7 @@ fn head(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: &mut
     let font = theme::sans_weight(theme::TOKENS.text.card_title, Weight::Semibold);
     let height = 15.5 * 1.25 + 2.0;
     let (row, _) = ui.allocate_exact_size(vec2(inner, height), Sense::hover());
-    let close = Rect::from_center_size(pos2(row.right() - 9.0, row.center().y), vec2(18.0, 18.0));
+    let close = Rect::from_center_size(pos2(row.right() - 11.0, row.center().y), vec2(22.0, 22.0));
     let name_rect = Rect::from_min_max(pos2(row.left() - 3.0, row.top()), pos2(close.left() - 7.0, row.bottom()));
     let id = base.with("name");
     let hovered = ui.rect_contains_pointer(name_rect);
@@ -395,7 +420,13 @@ fn head(ui: &mut Ui, card: &mut FeatureCard, base: Id, inner: f32, outcome: &mut
     if x.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    icon::paint(ui.painter(), close.center(), 14.0, lucide::X, if x.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
+    // A small round button, soft until it is pointed at.
+    ui.painter().circle_filled(
+        close.center(),
+        close.width() / 2.0,
+        if x.hovered() { theme::TOKENS.color.cell_active } else { theme::TOKENS.color.soft },
+    );
+    icon::paint(ui.painter(), close.center(), 12.0, lucide::X, if x.hovered() { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
     if x.clicked() {
         outcome.close = true;
     }
@@ -416,7 +447,7 @@ fn kind_row(ui: &mut Ui, card: &mut FeatureCard, inner: f32, outcome: &mut Outco
         card.picking = !card.picking;
     }
     let painter = ui.painter();
-    input_frame(painter, kind, card.picking);
+    soft_field(painter, kind, card.picking);
     let shown = CATEGORIES.iter().find(|(key, _)| *key == card.edit.category).map_or(card.type_word.as_str(), |(_, label)| *label);
     painter.with_clip_rect(kind.shrink(1.0)).text(
         pos2(kind.left() + 8.0, kind.center().y),
@@ -427,7 +458,7 @@ fn kind_row(ui: &mut Ui, card: &mut FeatureCard, inner: f32, outcome: &mut Outco
     );
     icon::paint(painter, pos2(kind.right() - 14.0, kind.center().y), 13.0, lucide::CHEVRON_DOWN, theme::TOKENS.color.ink);
 
-    painter.rect_stroke(seg, CornerRadius::same(theme::TOKENS.radius.sm as u8), Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
+    painter.rect_filled(seg, CornerRadius::same(theme::TOKENS.radius.close as u8), theme::TOKENS.color.soft);
     let half = (seg.width() - 2.0) / 2.0;
     for (i, (forward, arrow)) in [(true, lucide::ARROW_RIGHT), (false, lucide::ARROW_LEFT)].into_iter().enumerate() {
         let r = Rect::from_min_size(pos2(seg.left() + 1.0 + half * i as f32, seg.top() + 1.0), vec2(half, seg.height() - 2.0));
@@ -435,10 +466,10 @@ fn kind_row(ui: &mut Ui, card: &mut FeatureCard, inner: f32, outcome: &mut Outco
         let on = card.edit.forward == forward;
         let painter = ui.painter();
         if on {
-            let round = theme::TOKENS.radius.control as u8;
-            let corners =
-                if i == 0 { CornerRadius { nw: round, sw: round, ne: 0, se: 0 } } else { CornerRadius { nw: 0, sw: 0, ne: round, se: round } };
-            painter.rect_filled(r, corners, theme::TOKENS.color.cell_active);
+            // The way it reads: a white chip on the soft ground, lifted.
+            let chip = r.shrink(1.0);
+            crate::primitives::shadow(painter, chip, theme::TOKENS.radius.switch, theme::TOKENS.shadow.one);
+            painter.rect_filled(chip, CornerRadius::same(theme::TOKENS.radius.switch as u8), theme::TOKENS.color.float);
         }
         icon::paint(painter, r.center(), 14.0, arrow, if on { theme::TOKENS.color.ink } else { theme::TOKENS.color.muted });
         if press.hovered() {
@@ -537,7 +568,7 @@ fn auto_chip(ui: &mut Ui, row: Rect, base: Id, color: Color32, on: bool) -> (Rec
     if on {
         painter.rect_filled(chip, r, theme::TOKENS.color.cell_active);
     } else {
-        painter.rect_stroke(chip, r, Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
+        painter.rect_filled(chip, r, theme::TOKENS.color.soft);
     }
     painter.circle_filled(pos2(chip.left() + 8.0 + 3.0, chip.center().y), 4.0, color);
     painter.text(

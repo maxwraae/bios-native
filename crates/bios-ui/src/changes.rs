@@ -76,7 +76,7 @@ pub fn show(ui: &mut egui::Ui, rect: Rect, history: &[Entry], lineage: &Lineage)
         pos2(rect.left() + theme::TOKENS.space.xl, rect.top() + head / 2.0),
         Align2::LEFT_CENTER,
         "Changes",
-        theme::serif(theme::TOKENS.text.title_sm),
+        theme::sans_weight(theme::TOKENS.text.title_sm, theme::Weight::Bold),
         theme::TOKENS.color.ink,
     );
 

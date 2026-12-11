@@ -141,7 +141,7 @@ impl App {
         }
     }
 
-    /// The ? in the corner of a place that has a sheet, and the sheet when it is open.
+    /// The sheet of a place that has one, when it is open.
     pub(crate) fn intro_layer(&mut self, ui: &mut egui::Ui, work: Rect) {
         self.welcome_layer(ui, work);
         if self.session.is_none() {
@@ -152,18 +152,9 @@ impl App {
         };
         let keys = self.shortcuts();
         let platform = craft_keymap::egui::platform(ui.ctx());
-        let tip = match keys.chord(menus::INTRO) {
-            Some(chord) => format!("How {} works ({})", sheet.title, chord.display(platform)),
-            None => format!("How {} works", sheet.title),
-        };
-        // NO ? OVER A JOB (Max, 2026-12-08: "remove the question mark that is up in the right
-        // corner always"). Everywhere else the ? sits at the foot, out of the way; Build keeps
-        // Compute and Build down there, so its own stood in the top corner of the panel, beside
-        // the word that says how far the job has got and over the page every time it was read.
-        // The sheet is Help > How This Place Works, and ⌘/ from anywhere.
-        if self.place != Place::Build && intro::button(ui, work, false, self.intro.is_some(), &tip) {
-            self.intro_toggle();
-        }
+        // NO FLOATING ? ON ANY SCREEN (the v1 redesign: the foot is the dock's and the island's).
+        // The sheet is Help > How This Place Works, ⌘/ from anywhere, and Help in the "•••";
+        // `intro::button` stays for whatever opens it next.
         if self.intro.is_some() {
             let commands = [menus::PLACE_EDIT, menus::PLACE_BUILD, menus::PLACE_VERIFY, menus::NEXT_TAB, menus::INTRO];
             let rows: Vec<(String, &str)> = commands

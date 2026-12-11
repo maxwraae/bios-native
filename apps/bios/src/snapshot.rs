@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use bios_layout::pane::Focus;
 use bios_ui::settings::Section;
 use bios_ui::sidebar::Place;
 use craft_dialogs::Answer;
@@ -52,15 +53,54 @@ struct Setup {
 }
 
 const SETUPS: &[Setup] = &[
-    Setup { name: "projects", about: "The first screen: the projects opened lately, as cards.", set: |app, _| app.leave_project() },
+    Setup {
+        name: "projects",
+        about: "The first screen: the projects opened lately as a list with their rings, the dock at the foot, Projects lit.",
+        set: |app, _| app.leave_project(),
+    },
+    Setup {
+        name: "projects-empty",
+        about: "The projects page with no project opened yet: the soft box and the pill.",
+        set: |app, _| no_projects(app),
+    },
     Setup { name: "edit", about: "A plasmid open in Edit: the sidebar's list, the tabs, the map and the sequence rows.", set: |_, _| {} },
     Setup {
         name: "edit-feature",
         about: "A feature selected: its card, and its bases picked out on the map and in the rows.",
         set: |app, _| select_feature(app),
     },
+    Setup {
+        name: "contents",
+        about: "The Contents panel open on the right, lacZ alpha chosen in it: features, primers and the enzymes that cut once.",
+        set: contents_open,
+    },
+    Setup {
+        name: "contents-enzymes",
+        about: "Contents turned into the enzymes: the map shows the ones that cut up to twice, PvuII pressed and lit on the map.",
+        set: enzymes_open,
+    },
+    Setup {
+        name: "dots-menu",
+        about: "The editor's \"•••\" pressed: its menu under it.",
+        set: |app, _| app.ed.pane.panel = Some(bios_ui::editor_top::Popover::Menu),
+    },
+    Setup {
+        name: "edit-map-only",
+        about: "The divider dragged to the floor: the map has the pane, and the handle waits at the foot.",
+        set: |app, _| shut_side(app, Focus::Map),
+    },
+    Setup {
+        name: "edit-rows-only",
+        about: "The divider dragged to the top: the rows have the pane, and the handle waits at the top.",
+        set: |app, _| shut_side(app, Focus::Sequence),
+    },
     Setup { name: "changes", about: "Edit with the Changes column open beside it.", set: |app, _| app.command(menus::TOGGLE_CHANGES) },
     Setup { name: "build", about: "Build, with a new build started on the open plasmid.", set: build_on_front },
+    Setup {
+        name: "build-front",
+        about: "Build with no build open: its title, one sentence and New build.",
+        set: |app, _| app.go_to_place(Place::Build),
+    },
     Setup { name: "verify", about: "The Verify place, waiting for sequencing.", set: |app, _| app.go_to_place(Place::Verify) },
     Setup { name: "settings", about: "Settings, open at Appearance.", set: |app, _| app.open_settings(Section::Appearance) },
     // Last: it moves the sample plasmids into folders, and every screen shares the one project.
@@ -88,17 +128,67 @@ const SETUPS: &[Setup] = &[
     Setup { name: "deleted", about: "Recently deleted chosen in Edit's sidebar, with nothing deleted yet.", set: |app, _| app.nav.toggle_deleted() },
     Setup {
         name: "sidebar-away",
-        about: "Edit with the sidebar put away: the places beside the toggle in the head band.",
+        about: "Edit with the sidebar put away: the toggle alone at the head band's left end.",
         set: |app, _| app.command(menus::TOGGLE_PANEL),
     },
-    Setup {
-        name: "search",
-        about: "The sidebar's Search: the palette in its Search mode, \"lac\" typed, plasmids then features found.",
-        set: |app, _| search_for(app, "lac"),
-    },
+    Setup { name: "search", about: "The Search palette (⌘P): \"lac\" typed, plasmids then features found.", set: |app, _| search_for(app, "lac") },
     Setup { name: "hover", about: "Edit's sidebar with the pointer resting on a plasmid's row.", set: |_, _| {} },
     Setup { name: "new-menu", about: "The sidebar's New pressed: its menu of a plasmid, a folder or files.", set: |app, _| new_menu(app) },
+    Setup {
+        name: "dock-build",
+        about: "Build in a project with no builds yet: what a build is and New build, the dock at the foot with Build lit.",
+        set: |app, _| app.go_to_place(Place::Build),
+    },
+    Setup {
+        name: "dock-verify",
+        about: "Verify with nothing run yet, the dock at the foot with Verify lit.",
+        set: |app, _| app.go_to_place(Place::Verify),
+    },
+    Setup {
+        name: "project-menu",
+        about: "The project's name pressed: the projects opened lately, the open one checked, All projects… and Rename.",
+        set: project_menu,
+    },
+    Setup { name: "island-rest", about: "The island at rest at the foot: search pUC19, or type what to do, ⌘K.", set: |_, _| {} },
+    Setup {
+        name: "island-typing",
+        about: "The island grown into its panel with \"eco\" typed: EcoRI and its kin in pUC19, then the other plasmids.",
+        set: |app, _| app.island_search("eco"),
+    },
+    Setup {
+        name: "island-sequence",
+        about: "Bases typed into the island, Close: pUC19's four places for CAGCTGGCGAAAG, marked on the map and the navigator.",
+        set: |app, _| app.island_search(SEARCHED),
+    },
+    Setup {
+        name: "island-match",
+        about: "The third of those places chosen: \"Match 3 of 4\", selected, and the bases searched over the plasmid's, the three that differ in red.",
+        set: |app, _| step_to_match(app, 2),
+    },
+    Setup {
+        name: "island-selection",
+        about: "Bases 146 to 469 selected: the island says where, how long and the GC, with + Primer and + Feature.",
+        set: |app, _| select_bases(app, 145, 468),
+    },
+    Setup {
+        name: "island-agent",
+        about: "An agent inserted 24 bases over MCP while the window was open: the island says so, with Show and Undo.",
+        set: |app, _| agent_inserts(app),
+    },
 ];
+
+/// The bases the island screens search pUC19 for: the redesign's own example.
+const SEARCHED: &str = "CAGCTGGCGAAAG";
+
+/// The open plasmid with one side of the divider shut, as a drag to that end leaves it.
+fn shut_side(app: &mut App, focus: Focus) {
+    let Some(opened) = app.opened.as_ref() else { return };
+    let (key, c) = (opened.id.as_str().to_string(), opened.construct.clone());
+    // Brought to the front first, which would otherwise put it back to split.
+    app.ed.pane.view(&key, &c);
+    let frac = app.ed.pane.map_frac;
+    app.ed.pane.set_split(focus, frac);
+}
 
 /// The folder the sample project is made in, inside `dir`.
 const PROJECT: &str = "Sample Lab";
@@ -128,6 +218,10 @@ pub fn screens(dir: &Path, samples: &[PathBuf]) -> Result<Vec<Screen>, String> {
             let id = app.listing.iter().find(|l| l.name == front).map(|l| l.id.clone()).ok_or_else(|| format!("{front} was not imported"))?;
             app.open_construct(&id);
             (setup.set)(&mut app, samples);
+            // What setting a screen up said (a folder made, a plasmid renamed) is not the screen's.
+            if !setup.name.starts_with("island") {
+                app.isle.island.done();
+            }
             checked(&app, setup.name)?;
             Ok(Screen { name: setup.name, about: setup.about, pointer: pointer(setup.name), app })
         })
@@ -142,6 +236,15 @@ fn checked(app: &App, doing: &str) -> Result<(), String> {
     }
 }
 
+/// The projects page, every folder taken off the list.
+fn no_projects(app: &mut App) {
+    app.leave_project();
+    for root in app.recents.folders() {
+        let _ = app.recents.forget(&root);
+    }
+    app.read_cards(true);
+}
+
 /// The open plasmid's first coding feature selected, as clicking its bar would.
 fn select_feature(app: &mut App) {
     let hit = app
@@ -153,6 +256,41 @@ fn select_feature(app: &mut App) {
         app.ed.cursor.moved = None;
         app.ed.cursor.reveal = Some(start);
     }
+}
+
+/// The Contents panel open with lacZ alpha's bases selected, as a press on its row does (the
+/// feature's card, which the press opens too, is left shut so the panel shows whole).
+fn contents_open(app: &mut App, _: &[PathBuf]) {
+    app.ed.pane.side = Some(bios_ui::side_panel::Side::Contents);
+    let span = app.opened.as_ref().and_then(|o| o.construct.features.iter().find(|f| f.name == "lacZ alpha").map(|f| (f.start, f.end)));
+    if let Some((start, end)) = span {
+        app.select_span(start, end);
+    }
+}
+
+/// Contents turned into the enzymes, the map showing those that cut up to twice, and PvuII pressed:
+/// its first site selected and its cuts lit.
+fn enzymes_open(app: &mut App, _: &[PathBuf]) {
+    app.ed.pane.side = Some(bios_ui::side_panel::Side::Enzymes);
+    app.ed.pane.set_cut_view(bios_ui::cut_view::CutsiteView { limit: Some(2), ..Default::default() });
+    let revision = app.revision;
+    let Some(c) = app.opened.as_ref().map(|o| o.construct.clone()) else {
+        return;
+    };
+    let span = app
+        .ed
+        .pane
+        .enzymes_panel
+        .rows(revision, &c)
+        .iter()
+        .find(|r| r.name == "PvuII")
+        .and_then(|r| r.sites.first().map(|s| bios_ui::enzymes_panel::site_span(r, s)));
+    app.ed.pane.enzymes_panel.picked = Some(("PvuII", 0));
+    if let Some((start, end)) = span {
+        app.select_span(start, end);
+    }
+    // As pressing its row does: the island steps through its two sites.
+    app.island_steps_enzyme("PvuII", 0);
 }
 
 /// The sample plasmids sorted into folders, so the sidebar shows its sections: one folder with a
@@ -280,14 +418,10 @@ fn search_for(app: &mut App, query: &str) {
     app.quick_open = Some(palette);
 }
 
-/// The sidebar's New pressed: its menu hangs under the New row, the first action under the
-/// project's name.
+/// The sidebar's New pressed: its menu opens over the New row, the first of the two at the
+/// sidebar's foot.
 fn new_menu(app: &mut App) {
-    // New is the third action, under All projects and Search.
-    let top = bios_ui::theme::TOKENS.size.head_h
-        + 2.0 * bios_ui::theme::TOKENS.space.xs
-        + bios_ui::sidebar::NAME_H
-        + 2.0 * bios_ui::theme::TOKENS.sidebar.row;
+    let top = bios_ui::sidebar::foot_top(SIZE.y, 2);
     let left = bios_ui::theme::TOKENS.space.xs;
     let row = egui::Rect::from_min_size(
         egui::pos2(left, top),
@@ -298,5 +432,69 @@ fn new_menu(app: &mut App) {
 
 /// Where the pointer rests on a screen that shows a hover: on `hover`, over pMINI's row.
 fn pointer(name: &str) -> Option<egui::Pos2> {
-    (name == "hover").then(|| egui::pos2(120.0, 271.0))
+    (name == "hover").then(|| egui::pos2(120.0, 131.0))
+}
+
+/// The window's size in points, as `examples/snapshot.rs` draws it.
+const SIZE: egui::Vec2 = egui::vec2(1440.0, 900.0);
+
+/// The project's name pressed, with a second project opened before this one so the menu has
+/// another to offer.
+fn project_menu(app: &mut App, _: &[PathBuf]) {
+    let Some(root) = app.session.as_ref().map(|s| s.project().root().to_path_buf()) else {
+        return;
+    };
+    if let Some(other) = root.parent().map(|p| p.join("Golden Gate parts"))
+        && std::fs::create_dir_all(&other).is_ok()
+    {
+        let _ = app.recents.opened(&other);
+        let _ = app.recents.opened(&root);
+    }
+    let projects = app.menu_projects();
+    let recents: Vec<bios_ui::sidebar::Recent<'_>> =
+        projects.iter().map(|(_, name, current)| bios_ui::sidebar::Recent { name, current: *current }).collect();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(app.panel_width, SIZE.y));
+    app.head.open_menu(rect, &recents);
+}
+
+/// The island's search for [`SEARCHED`], its places found as the aligner finds them, and the
+/// `index`th chosen, as ⏎ on its row does.
+fn step_to_match(app: &mut App, index: usize) {
+    let Some(c) = app.opened.as_ref().map(|o| o.construct.clone()) else {
+        return;
+    };
+    let matches = bios_ui::find_bar::matches(&c, SEARCHED, bios_ui::find_bar::Mode::Close);
+    let mut bar = bios_ui::find_bar::FindBar::new(SEARCHED, bios_ui::find_bar::Mode::Close);
+    bar.index = index.min(matches.len().saturating_sub(1));
+    app.ed.find = Some((bar, matches, app.revision));
+    app.isle.island.query = SEARCHED.to_string();
+    app.isle.stepping = true;
+    app.go_to_match();
+    app.ed.cursor.moved = None;
+}
+
+/// Bases `start` to `end` (0-based) of the open plasmid selected, as a drag would.
+fn select_bases(app: &mut App, start: usize, end: usize) {
+    if let Some(opened) = app.opened.as_mut() {
+        opened.editing.select(start, end);
+    }
+    app.show_editing(None, true);
+    app.ed.cursor.moved = None;
+}
+
+/// An agent's edit to the open plasmid, made through a session of its own as MCP's are, and the
+/// window reading the project again as its poll does.
+fn agent_inserts(app: &mut App) {
+    let (Some(session), Some(opened)) = (&app.session, &app.opened) else {
+        return;
+    };
+    let Ok(project) = bios_project::Project::open(session.project().root()) else {
+        return;
+    };
+    let agent = bios_engine::Session::new(project, bios_project::Who { actor: bios_project::Actor::Agent, source: "mcp".into(), session: None });
+    let params =
+        serde_json::json!({ "plasmid": opened.id.as_str(), "version": opened.token, "position": 401, "sequence": "GGATCCGAATTCAAGCTTCTCGAG" });
+    if agent.execute("insert_sequence", &params).is_ok() {
+        app.refresh();
+    }
 }

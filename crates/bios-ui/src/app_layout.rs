@@ -121,8 +121,8 @@ mod tests {
         let full = Rect::from_min_max(pos2(0.0, 0.0), pos2(1440.0, 900.0));
         let c = columns(full, Some(240.0), true, None);
         assert_eq!(c.nav, Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(240.0, 900.0))));
-        assert_eq!(c.tabs, Some(Rect::from_min_max(pos2(240.0, 0.0), pos2(1440.0, 38.0))));
-        assert_eq!(c.cell, Rect::from_min_max(pos2(240.0, 38.0), pos2(1440.0, 900.0)));
+        assert_eq!(c.tabs, Some(Rect::from_min_max(pos2(240.0, 0.0), pos2(1440.0, crate::theme::TOKENS.size.head_h))));
+        assert_eq!(c.cell, Rect::from_min_max(pos2(240.0, crate::theme::TOKENS.size.head_h), pos2(1440.0, 900.0)));
         // The panel put away hands the work its whole width; no tabs, and the cell rises to the top.
         let away = columns(full, None, false, Some(300.0));
         assert_eq!(away.nav, None);

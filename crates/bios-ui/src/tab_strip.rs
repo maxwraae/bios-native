@@ -18,6 +18,8 @@ use crate::{icon, lucide};
 pub struct Tab<'a> {
     pub name: &'a str,
     pub circular: bool,
+    /// The plasmid's own ring of features, drawn before its name; `None` draws a plain ring.
+    pub ring: Option<&'a crate::ring::Ring>,
     /// Something typed in it is not saved yet.
     pub dirty: bool,
 }
@@ -55,25 +57,28 @@ pub struct TabStrip {
     dragging: Option<usize>,
 }
 
-/// `.tab-strip .tab`: 112 to 200 wide, 30 high.
+/// A tab is 112 to 220 wide.
 const MIN_W: f32 = 112.0;
-const MAX_W: f32 = 200.0;
+const MAX_W: f32 = 220.0;
+/// From a tab's left edge to its ring, and from the ring to the name.
+const RING_X: f32 = 16.0;
+const RING_GAP: f32 = 9.0;
 /// Max asked for the tabs to fill the head (2026-11-22): the whole band from the window's top edge
 /// to the foot line, flush with the panel's divider, where the web insets 30px tabs by 8 above and
 /// 10 on the left.
 const PAD_LEFT: f32 = 0.0;
 
 fn font(active: bool) -> egui::FontId {
-    theme::sans_weight(theme::TOKENS.text.item, if active { Weight::Semibold } else { Weight::Book })
+    theme::sans_weight(theme::TOKENS.text.large, if active { Weight::Semibold } else { Weight::Regular })
 }
 
-/// A tab's natural width: padding 10, the 14px mark, a 6 gap, the name, a 6 gap, the 16px slot
-/// for the close button (and another for the dot while it is there), padding 6. Taken as it is
-/// at rest, so a tab never changes width under the pointer.
+/// A tab's natural width: the ring and the air either side of it, the name, a 6 gap, the 16px
+/// slot for the close button (and another for the dot while it is there), padding 10. Taken as
+/// it is at rest, so a tab never changes width under the pointer.
 fn natural(ui: &Ui, tab: &Tab<'_>, active: bool) -> f32 {
     let dot = if tab.dirty { 16.0 + 6.0 } else { 0.0 };
     let name = crate::primitives::text_width(ui, tab.name, font(active));
-    (10.0 + 14.0 + 6.0 + name + 6.0 + dot + 16.0 + 6.0).clamp(MIN_W, MAX_W)
+    (RING_X + theme::TOKENS.ring.tab + RING_GAP + name + 6.0 + dot + 16.0 + 10.0).clamp(MIN_W, MAX_W)
 }
 
 impl TabStrip {
@@ -202,16 +207,15 @@ impl TabStrip {
         }
         painter.line_segment([pos2(rt, t), pos2(rt, b)], edge);
         if active {
-            // `border-top-color` and an inset 1px: the place's colour, two pixels deep.
-            painter.rect_filled(Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + 2.0)), 0.0, place);
+            // The place's colour along the top edge.
+            painter.rect_filled(Rect::from_min_max(r.min, pos2(r.max.x, r.min.y + 3.0)), 0.0, place);
         }
         let mid = r.center().y;
-        let mark_ink = theme::alpha(theme::TOKENS.color.ink, 0.6);
-        let mark_at = pos2(r.left() + 10.0 + 7.0, mid);
-        icon::paint(painter, mark_at, 14.0, if tab.circular { lucide::CIRCLE } else { lucide::MINUS }, mark_ink);
-        let slot = Rect::from_center_size(pos2(r.right() - 6.0 - 8.0, mid), vec2(16.0, 16.0));
+        let size = theme::TOKENS.ring.tab;
+        crate::ring::paint(painter, pos2(r.left() + RING_X + size / 2.0, mid), size, tab.ring);
+        let slot = Rect::from_center_size(pos2(r.right() - 10.0 - 8.0, mid), vec2(16.0, 16.0));
         let dot = tab.dirty && !hovered;
-        let name_left = r.left() + 10.0 + 14.0 + 6.0;
+        let name_left = r.left() + RING_X + size + RING_GAP;
         let name_right = slot.left() - 6.0 - if dot { 16.0 + 6.0 } else { 0.0 };
         let ink = if active || hovered { theme::TOKENS.color.ink } else { theme::alpha(theme::TOKENS.color.ink, 0.72) };
         let shown = clip(ui, tab.name, &font(active), (name_right - name_left).max(0.0));

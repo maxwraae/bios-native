@@ -254,12 +254,11 @@ impl Sheet {
     }
 }
 
-/// The faces a reader should try for one of Bios's, and the weight. Instrument Sans and Instrument
-/// Serif are the app's own; the sequence face is the system's monospace, as it is in the window.
+/// The faces a reader should try for one of Bios's, and the weight. Instrument Sans is the app's
+/// own; the sequence face is the system's monospace, as it is in the window.
 pub fn font_family(family: &FontFamily) -> (&'static str, u16) {
     const SANS: &str = "'Instrument Sans','Helvetica Neue',Helvetica,Arial,sans-serif";
     const MONO: &str = "'SF Mono',Menlo,Consolas,monospace";
-    const SERIF: &str = "'Instrument Serif',Georgia,'Times New Roman',serif";
     let (face, weight) = match family {
         FontFamily::Proportional => ("sans", 400),
         FontFamily::Monospace => ("mono", 400),
@@ -270,7 +269,6 @@ pub fn font_family(family: &FontFamily) -> (&'static str, u16) {
     };
     let faces = match face {
         "mono" => MONO,
-        "serif" => SERIF,
         _ => SANS,
     };
     (faces, weight)

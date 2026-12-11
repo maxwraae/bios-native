@@ -1,16 +1,11 @@
-//! The editor pane's chrome, run without a window: the tool row answers presses where it drew its
-//! buttons, a greyed arrow does nothing, the navigator moves and zooms the map's window, and the
+//! The editor pane's chrome, run without a window: the top right's two buttons and "•••"'s menu
+//! answer presses where they are drawn, the navigator moves and zooms the map's window, and the
 //! wheel pans the map.
-//!
-//! The pane is the whole 800 x 600 screen. The tool row stands 16 above the 68px seam, so its
-//! buttons span y 482..516; it is 397 wide (history 77, three groups of 98, gaps 14, 6 and 6) and
-//! centred, so it starts at x 202.
 
 use bios_core::Construct;
 use bios_layout::overview::navigate;
 use bios_layout::overview::viewport::{Projection, Viewport};
-use bios_layout::pane::{Focus, MapStyle};
-use bios_ui::canvas_tools::{self, Action, Tools};
+use bios_ui::editor_top::{self, Action, Entry, Picked};
 use bios_ui::map::{self, MapCursor, MapView};
 use bios_ui::{navigator, theme};
 use egui::{Event, Modifiers, MouseWheelUnit, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
@@ -29,24 +24,18 @@ fn release(at: Pos2) -> Vec<Event> {
     vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]
 }
 
-/// The row's top right corner: it is 262 wide, so it starts at 269 and stands 482 to 516.
-const CORNER: Pos2 = pos2(531.0, 482.0);
+/// The buttons stand right-aligned to x 780, centred on y 30.
+const RIGHT: f32 = 780.0;
+const MID: f32 = 30.0;
 
-fn tools() -> Tools {
-    Tools { can_undo: false, can_redo: true, focus: Focus::Split, open: None, side: None }
-}
-
-/// Runs frames of the tool row, one per batch of events, and gives back what each asked for.
-fn row(batches: Vec<Vec<Event>>) -> Vec<Option<Action>> {
+/// Runs frames of the top right, one per batch of events, and gives back what each asked for.
+fn top(batches: Vec<Vec<Event>>) -> Vec<Option<Action>> {
     let ctx = egui::Context::default();
     theme::install_fonts(&ctx);
-    let tools = tools();
     let mut asked = Vec::new();
     for events in std::iter::once(Vec::new()).chain(batches) {
         let mut action = None;
-        let out = ctx.run_ui(input(events), |ui| {
-            action = canvas_tools::show(ui, CORNER, &tools).0;
-        });
+        let out = ctx.run_ui(input(events), |ui| action = editor_top::show(ui, RIGHT, MID, false, false).0);
         out.drop_without_applying_deltas();
         asked.push(action);
     }
@@ -54,57 +43,43 @@ fn row(batches: Vec<Vec<Event>>) -> Vec<Option<Action>> {
 }
 
 #[test]
-fn a_press_on_a_segment_asks_for_it() {
-    // The row is 262 wide and starts at 269. "Map only" is the first segment
-    // of the view group, which now follows the history straight away: 269 + 77 + 14 + 3 + 15.
-    let at = pos2(378.0, 499.0);
-    let asked = row(vec![press(at), release(at)]);
-    assert!(asked.contains(&Some(Action::Focus(Focus::Map))), "{asked:?}");
+fn the_top_right_holds_contents_and_the_dots_and_nothing_beside_them() {
+    let t = &theme::TOKENS.contents;
+    let dots = pos2(RIGHT - t.button_h / 2.0, MID);
+    let asked = top(vec![press(dots), release(dots)]);
+    assert!(asked.contains(&Some(Action::Menu)), "{asked:?}");
+    // Contents stands the gap to the left of the dots.
+    let contents = pos2(RIGHT - t.button_h - t.button_gap - 20.0, MID);
+    let asked = top(vec![press(contents), release(contents)]);
+    assert!(asked.contains(&Some(Action::Contents)), "{asked:?}");
+    for miss in [pos2(RIGHT + 10.0, MID), pos2(RIGHT - t.button_h / 2.0, MID + t.button_h), pos2(300.0, MID)] {
+        assert!(top(vec![press(miss), release(miss)]).iter().all(Option::is_none), "a press at {miss:?} asked for something");
+    }
 }
 
-/// The viewing controls in the map's top right corner (`map_tools`), run the same way.
-fn corner(batches: Vec<Vec<Event>>) -> Vec<Option<bios_ui::map_tools::Action>> {
-    use bios_ui::map_tools::{MapTools, show};
+#[test]
+fn the_dots_menu_answers_an_item_and_not_a_greyed_one_and_closes_on_a_press_elsewhere() {
+    let t = &theme::TOKENS.contents;
+    let s = &theme::TOKENS.space;
     let ctx = egui::Context::default();
     theme::install_fonts(&ctx);
-    let tools = MapTools { style: MapStyle::Circular, fold_reason: None, view_open: false };
-    let map = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 400.0));
-    let mut asked = Vec::new();
-    for events in std::iter::once(Vec::new()).chain(batches) {
-        let mut action = None;
-        let out = ctx.run_ui(input(events), |ui| action = show(ui, map, &tools).0);
+    let trigger = Rect::from_center_size(pos2(RIGHT - t.button_h / 2.0, MID), vec2(t.button_h, t.button_h));
+    let entries =
+        [Entry::Item { label: "Show as a line", keys: None, enabled: true }, Entry::Item { label: "Undo", keys: Some("⌘Z"), enabled: false }];
+    let run = |events: Vec<Event>| {
+        let mut picked = None;
+        let out = ctx.run_ui(input(events), |ui| picked = editor_top::menu(ui, trigger, &entries));
         out.drop_without_applying_deltas();
-        asked.push(action);
-    }
-    asked
-}
-
-#[test]
-fn the_maps_corner_sets_the_style_and_opens_what_is_shown() {
-    use bios_ui::map_tools::Action as Corner;
-    // 140 wide, 16 in from the map's right edge, so it starts at 644; the style group is its
-    // first 98 and Linear its second segment: 644 + 3 + 31 + 15, 16 + 2 + 15 down.
-    let linear = pos2(693.0, 33.0);
-    let asked = corner(vec![press(linear), release(linear)]);
-    assert!(asked.contains(&Some(Corner::Style(MapStyle::Linear))), "{asked:?}");
-    // The View button is the group after it: 644 + 98 + 6 + 3 + 15.
-    let view = pos2(766.0, 33.0);
-    let asked = corner(vec![press(view), release(view)]);
-    assert!(asked.contains(&Some(Corner::View)), "{asked:?}");
-    // Nothing in the air the controls stand in from the corner, above them or beside them.
-    for miss in [pos2(790.0, 33.0), pos2(693.0, 8.0), pos2(600.0, 33.0)] {
-        assert!(corner(vec![press(miss), release(miss)]).iter().all(Option::is_none), "a press at {miss:?} asked for something");
-    }
-}
-
-#[test]
-fn forward_works_and_a_greyed_back_does_nothing() {
-    let back = pos2(272.0 + 17.0, 499.0);
-    let asked = row(vec![press(back), release(back)]);
-    assert!(asked.iter().all(Option::is_none), "{asked:?}");
-    let forward = pos2(272.0 + 36.0 + 17.0, 499.0);
-    let asked = row(vec![press(forward), release(forward)]);
-    assert!(asked.contains(&Some(Action::Forward)), "{asked:?}");
+        picked
+    };
+    run(Vec::new());
+    run(Vec::new());
+    let top = trigger.bottom() + s.md + s.sm;
+    let first = pos2(trigger.right() - 60.0, top + t.menu_item_h / 2.0);
+    assert_eq!([run(press(first)), run(release(first))].into_iter().flatten().next(), Some(Picked::Entry(0)));
+    let second = pos2(first.x, first.y + t.menu_item_h);
+    assert!([run(press(second)), run(release(second))].iter().all(Option::is_none));
+    assert_eq!(run(press(pos2(100.0, 500.0))), Some(Picked::Close));
 }
 
 /// The seam over the bottom 68px; its track runs from x 44 to 756 (712 wide), 13px below its top.
@@ -164,24 +139,21 @@ fn the_wheel_slides_a_line_map() {
 }
 
 #[test]
-fn the_dial_narrows_what_is_drawn_and_the_foot_says_so() {
-    use bios_ui::enzymes_menu::{CutsiteView, cut_sites, summary};
+fn the_limit_narrows_what_is_drawn_and_a_name_puts_one_on_or_takes_one_off() {
+    use bios_core::enzyme_list::EnzymeFilter;
+    use bios_ui::cut_view::{CutsiteView, cut_sites, cut_sites_with};
     // EcoRI once, BamHI twice, in a stretch of filler that neither cuts.
     let filler = "ACACACACACACACACACAC";
     let sequence = format!("{filler}GAATTC{filler}GGATCC{filler}GGATCC{filler}");
     let c = Construct { name: "t".into(), circular: false, sequence, ..Construct::default() };
-    let once = cut_sites(&c, CutsiteView { limit: Some(1), all: false });
+    let view = |limit| CutsiteView { limit, set: EnzymeFilter::Common };
+    let once = cut_sites(&c, view(Some(1)));
     assert!(once.iter().all(|s| s.enzyme != "BamHI") && once.iter().any(|s| s.enzyme == "EcoRI"));
-    let twice = cut_sites(&c, CutsiteView { limit: Some(2), all: false });
+    let twice = cut_sites(&c, view(Some(2)));
     assert_eq!(twice.iter().filter(|s| s.enzyme == "BamHI").count(), 2);
-    assert!(cut_sites(&c, CutsiteView { limit: Some(0), all: false }).is_empty());
-    assert_eq!(summary(&[], Some(0)), "No cut sites drawn");
-    assert_eq!(summary(&[], None), "Nothing in this set cuts here");
-    assert_eq!(summary(&[], Some(2)), "Nothing cuts this few times — try All");
-    let eco: Vec<_> = once.iter().filter(|s| s.enzyme == "EcoRI").cloned().collect();
-    assert_eq!(summary(&eco, Some(1)), "1 enzyme cuts once");
-    let bam: Vec<_> = twice.iter().filter(|s| s.enzyme == "BamHI").cloned().collect();
-    assert_eq!(summary(&bam, Some(2)), "1 enzyme · 2 sites");
+    assert!(cut_sites(&c, view(Some(0))).is_empty());
+    let named = cut_sites_with(&c, view(Some(1)), &["BamHI".into()], &["EcoRI".into()]);
+    assert_eq!(named.iter().map(|s| s.enzyme).collect::<Vec<_>>(), ["BamHI", "BamHI"]);
 }
 
 #[test]

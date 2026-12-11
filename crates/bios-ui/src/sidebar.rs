@@ -1,24 +1,24 @@
 //! The sidebar's frame and head: one column from the window's left edge, in the rail's ground, with
-//! the window's traffic lights, the panel toggle and the places in its first row, then the
-//! project's name, then its actions as rows (glyph and words). The place's own list (the
-//! project's folders and plasmids, or Verify's verifications) fills the rest.
+//! the window's traffic lights and the panel toggle in its first row, then the project's name,
+//! then the place's own list (the project's folders and plasmids, Build's builds, Verify's runs),
+//! and at its foot the place's actions as rows (glyph and words).
 //!
-//! The places are not rows here: they are one small group of icons at the first row's right end
-//! ([`head`]) — and, while the sidebar is away, at the head band's left end, right of the toggle
-//! ([`places`]).
+//! Which of Bios you are in is not said here: the dock at the foot of the work column says it
+//! (`dock.rs`, the v1 redesign, 2026-12-10). The sidebar is just the project you are in. Its name
+//! opens a menu of the projects opened lately, so you can switch without going through Projects,
+//! with All projects… and Rename under them.
 //!
 //! A deliberate departure from the web app (Max, 2026-11-22 and 23), modelled on the Claude desktop
-//! app's sidebar: the web's separate places strip (`layout/PlaceStrip.tsx`, `layout/placeStrip.css`)
-//! is gone, and the "‹ All projects" row became a small "← Projects" link. The toggle in the first
-//! row puts the panel away, and stays reachable in the tab strip's left end while it is away.
+//! app's sidebar. The toggle in the first row puts the panel away, and stays in the head band
+//! while it is away.
 
 use egui::{Align2, Color32, CornerRadius, CursorIcon, Pos2, Rect, Sense, Stroke, pos2, vec2};
 
 use crate::icon::{self, Node};
-use crate::primitives::{Face, Material, Segment};
+use crate::rail_menu::{Item, Menu, Shown};
 use crate::session_nav::clip;
 use crate::theme::{self, Weight};
-use crate::{app_layout, lucide, primitives};
+use crate::{app_layout, lucide};
 
 /// The three places (`MODES` in mode.tsx; Run is gated off there and has no counterpart here).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -50,7 +50,7 @@ impl Place {
     }
 
     /// The glyph each place goes by, as the web's strip has them (`layout/PlaceStrip.tsx`).
-    fn icon(self) -> &'static [Node] {
+    pub fn icon(self) -> &'static [Node] {
         match self {
             Place::Edit => lucide::PEN_LINE,
             Place::Build => lucide::BLOCKS,
@@ -59,7 +59,7 @@ impl Place {
     }
 
     /// The tooltip, with its chord as the web's keymap has it (keys/commands.ts: `Mod+Alt+1`…).
-    fn tip(self) -> &'static str {
+    pub fn tip(self) -> &'static str {
         match self {
             Place::Edit => "Edit (⌥⌘1)",
             Place::Build => "Build (⌥⌘2)",
@@ -68,7 +68,7 @@ impl Place {
     }
 }
 
-/// One of the head's actions: a glyph, what it does, and whether it is what the list shows now
+/// One of the foot's actions: a glyph, what it does, and whether it is what the list shows now
 /// (Recently deleted, while the deleted plasmids fill the list).
 #[derive(Clone, Copy, Debug)]
 pub struct Act<'a> {
@@ -77,19 +77,64 @@ pub struct Act<'a> {
     pub active: bool,
 }
 
+/// A project in the name's menu.
+#[derive(Clone, Copy, Debug)]
+pub struct Recent<'a> {
+    pub name: &'a str,
+    /// The project open now, which the menu checks.
+    pub current: bool,
+}
+
 /// What the head shows.
 pub struct Head<'a> {
     pub project: &'a str,
-    /// Which place the window is in, for the group in the first row.
-    pub place: Place,
-    /// The actions under the project's name, top to bottom.
-    pub acts: &'a [Act<'a>],
+    /// The projects opened lately, the latest first, for the name's menu.
+    pub recents: &'a [Recent<'a>],
+    /// The actions at the sidebar's foot, top to bottom.
+    pub foot: &'a [Act<'a>],
 }
 
-/// What the head keeps between frames: the project's name while it is being retyped.
+/// What the head keeps between frames: the project's name while it is being retyped, and the
+/// name's menu while it is open.
 #[derive(Default)]
 pub struct HeadState {
     naming: Option<(String, bool)>,
+    menu: Option<Menu<NamePick>>,
+}
+
+impl HeadState {
+    /// The name's menu is open.
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+
+    /// Opens the name's menu in the sidebar `rect`, as a click on the name does.
+    pub fn open_menu(&mut self, rect: Rect, recents: &[Recent<'_>]) {
+        self.menu = Some(Menu::new(menu_at(rect), name_menu(recents)));
+    }
+}
+
+/// The name's slot in the sidebar `rect`: the line under the head band, inset as a row is.
+fn name_slot(rect: Rect) -> Rect {
+    let top = rect.top() + theme::TOKENS.size.head_h + theme::TOKENS.space.xs;
+    Rect::from_min_max(
+        pos2(rect.left() + theme::TOKENS.space.xs, top + theme::TOKENS.space.xxs),
+        pos2(rect.right() - theme::TOKENS.space.xs, top + NAME_H - theme::TOKENS.space.xxs),
+    )
+}
+
+/// Where the name's menu hangs: just under the name, from its left edge.
+fn menu_at(rect: Rect) -> Pos2 {
+    let slot = name_slot(rect);
+    pos2(slot.left(), slot.bottom() + theme::TOKENS.space.xxs)
+}
+
+/// What the name's menu offers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum NamePick {
+    Project(usize),
+    All,
+    Rename,
 }
 
 /// What was pressed in the head.
@@ -97,13 +142,15 @@ pub struct HeadState {
 pub enum Pressed {
     /// The toggle in the first row: put the panel away (View > Hide Panel).
     TogglePanel,
-    /// One of the places in the first row: go there.
-    Go(Place),
-    /// The action at this index of `Head::acts`, and the row it was pressed in, for a menu to
-    /// open under.
+    /// The action at this index of `Head::foot`, and the row it was pressed in, for a menu to
+    /// open over.
     Act(usize, Rect),
     /// The project's name was retyped to this.
     Rename(String),
+    /// The project at this index of `Head::recents` was picked from the name's menu.
+    Open(usize),
+    /// All projects… in the name's menu.
+    AllProjects,
 }
 
 /// Where the toggle's centre sits from the window's left edge: just after the traffic lights,
@@ -113,9 +160,6 @@ pub enum Pressed {
 /// it, so there is nothing to clear there and the 100pt would be an empty gutter down the left of
 /// every window.
 const TOGGLE_X: f32 = if cfg!(target_os = "macos") { 100.0 } else { 16.0 };
-/// The places' own line, under the first row, for a sidebar dragged too narrow to hold them
-/// beside the toggle.
-const PLACES_H: f32 = 40.0;
 /// The project's name line; the projects page's wordmark stands on the same one.
 pub const NAME_H: f32 = 36.0;
 /// A row's slot, the row and its 1px margin above and below, as a plasmid row.
@@ -126,6 +170,11 @@ pub const TOGGLE_END: f32 = TOGGLE_X + 12.0;
 
 fn radius() -> CornerRadius {
     CornerRadius::same(theme::TOKENS.radius.sm as u8)
+}
+
+/// Where the foot's `count` actions start, in a sidebar whose bottom is `bottom`.
+pub fn foot_top(bottom: f32, count: usize) -> f32 {
+    bottom - theme::TOKENS.space.md - count as f32 * ROW
 }
 
 /// Draws the sidebar's ground in `rect`, before anything else in it.
@@ -150,47 +199,26 @@ pub fn toggle(ui: &mut egui::Ui, left: f32, top: f32, hidden: bool) -> bool {
     response.on_hover_text(tip).clicked()
 }
 
-/// Draws the head in the top of the sidebar `rect` and says where the place's own list starts,
-/// and what was pressed.
+/// Draws the head in the top of the sidebar `rect` and its actions at the foot, and says where
+/// the place's own list goes between them, and what was pressed.
 ///
 /// THE CLAUDE APP'S SIDEBAR, READ FOR BIOS (Max, 2026-12-02: "look how simple this is"): the
-/// first row holds the window's buttons, the toggle and the places; then the project's name, the
-/// one title in the column, which a click retypes; then the actions as plain rows of a glyph and
-/// words (All projects, Search, New, Recently deleted in Edit). "← Projects" was a row of its own
-/// over the name and the places a line of their own; the way out is one of the actions now, and
-/// the places stand in the first row whenever the sidebar is wide enough to hold them there.
-pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>, state: &mut HeadState) -> (f32, Option<Pressed>) {
+/// first row holds the window's buttons and the toggle; then the project's name, the one title in
+/// the column; then the list. The v1 redesign (2026-12-10) took the places to the dock and "All
+/// projects" and "Search" out (the dock and the island do those jobs), and put New and Recently
+/// deleted at the foot.
+pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>, state: &mut HeadState) -> (Rect, Option<Pressed>) {
     let painter = ui.painter().with_clip_rect(rect);
     let mut pressed = None;
     if toggle(ui, rect.left(), rect.top(), false) {
         pressed = Some(Pressed::TogglePanel);
     }
-
-    // The places at the first row's right end, clear of the toggle; on a sidebar dragged too
-    // narrow for that, on a line of their own under it, where they stood before.
-    let segments = place_segments(head.place);
-    let width = primitives::group_small_square_width(ui, &segments);
-    let band = theme::TOKENS.size.head_h;
-    let in_band = rect.right() - theme::TOKENS.space.md - width >= rect.left() + TOGGLE_END + theme::TOKENS.space.md;
-    let (pill_at, mut top) = if in_band {
-        (pos2(rect.right() - theme::TOKENS.space.md - width, rect.top() + (band - SMALL_GROUP_H) / 2.0), rect.top() + band)
-    } else {
-        (pos2(rect.left() + theme::TOKENS.space.md, rect.top() + band + (PLACES_H - SMALL_GROUP_H) / 2.0), rect.top() + band + PLACES_H)
-    };
-    if let Some(place) = pill(ui, pill_at, head.place) {
-        pressed = Some(Pressed::Go(place));
-    }
-
-    // The project's name, in the place's words' column. A click retypes it, as a plasmid's name
-    // is retyped in its row; Enter or clicking away keeps it, Escape lets it go.
-    let name_row = Rect::from_min_size(pos2(rect.left(), top + theme::TOKENS.space.xs), vec2(rect.width(), NAME_H));
-    top = name_row.bottom();
-    let slot = Rect::from_min_max(
-        pos2(rect.left() + theme::TOKENS.space.xs, name_row.top() + theme::TOKENS.space.xxs),
-        pos2(rect.right() - theme::TOKENS.space.xs, name_row.bottom() - theme::TOKENS.space.xxs),
-    );
+    // The project's name, in the place's words' column. A click opens its menu: the projects
+    // opened lately, All projects…, and Rename, which retypes it in place.
+    let slot = name_slot(rect);
+    let top = slot.bottom() + theme::TOKENS.space.xxs;
     let name_left = slot.left() + theme::TOKENS.sidebar.glyph_x;
-    let name_font = theme::sans_weight(theme::TOKENS.sidebar.title, Weight::Semibold);
+    let name_font = theme::sans_weight(theme::TOKENS.sidebar.title, Weight::Bold);
     if let Some((text, focused)) = state.naming.as_mut() {
         painter.rect_filled(slot, radius(), theme::TOKENS.color.cell);
         painter.rect_stroke(slot, radius(), Stroke::new(1.0, theme::TOKENS.color.hairline_strong), egui::StrokeKind::Inside);
@@ -219,9 +247,11 @@ pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>, state: &mut HeadStat
     } else {
         let response = ui.interact(slot, ui.scope_id().with("sidebar-name"), Sense::click());
         let named = !head.project.is_empty();
-        if response.hovered() && named {
-            ui.ctx().set_cursor_icon(CursorIcon::Text);
+        if (response.hovered() || state.menu.is_some()) && named {
             painter.rect_filled(slot, radius(), theme::TOKENS.color.row_hover);
+        }
+        if response.hovered() && named {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         }
         let room = (slot.right() - theme::TOKENS.space.md - name_left).max(0.0);
         let (shown, font, ink) = if named {
@@ -230,16 +260,33 @@ pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>, state: &mut HeadStat
             ("Untitled project".to_string(), theme::sans(theme::TOKENS.sidebar.title), theme::TOKENS.color.muted)
         };
         painter.text(pos2(name_left, slot.center().y), Align2::LEFT_CENTER, shown, font, ink);
-        if named && response.on_hover_text(format!("{} · click to rename", head.project)).clicked() {
-            state.naming = Some((head.project.to_string(), false));
+        if named && response.on_hover_text("Switch project or rename").clicked() && state.menu.is_none() {
+            state.open_menu(rect, head.recents);
+        }
+    }
+    if let Some(menu) = state.menu.as_mut() {
+        match menu.show(ui) {
+            Shown::StillOpen => {}
+            Shown::Closed => state.menu = None,
+            Shown::Picked(pick) => {
+                state.menu = None;
+                match pick {
+                    NamePick::Project(i) => {
+                        if head.recents.get(i).is_some_and(|r| !r.current) {
+                            pressed = Some(Pressed::Open(i));
+                        }
+                    }
+                    NamePick::All => pressed = Some(Pressed::AllProjects),
+                    NamePick::Rename => state.naming = Some((head.project.to_string(), false)),
+                }
+            }
         }
     }
 
-    // The actions, a row each: the glyph and what it does.
-    top += theme::TOKENS.space.xs;
-    for (i, act) in head.acts.iter().enumerate() {
-        let row = Rect::from_min_size(pos2(rect.left() + theme::TOKENS.space.xs, top + 1.0), vec2(rect.width() - 8.0, ROW - 2.0));
-        top += ROW;
+    // The actions at the foot, a row each: the glyph and what it does.
+    let foot = foot_top(rect.bottom(), head.foot.len());
+    for (i, act) in head.foot.iter().enumerate() {
+        let row = Rect::from_min_size(pos2(rect.left() + theme::TOKENS.space.xs, foot + i as f32 * ROW + 1.0), vec2(rect.width() - 8.0, ROW - 2.0));
         let response = ui.interact(row, ui.scope_id().with(("sidebar-act", i)), Sense::click());
         let hovered = response.hovered();
         if act.active {
@@ -269,70 +316,18 @@ pub fn head(ui: &mut egui::Ui, rect: Rect, head: &Head<'_>, state: &mut HeadStat
         }
     }
 
-    (top + theme::TOKENS.space.md, pressed)
+    let list = Rect::from_min_max(pos2(rect.left(), top + theme::TOKENS.space.md), pos2(rect.right(), foot - theme::TOKENS.space.xs));
+    (list, pressed)
 }
 
-/// The places as one small group of icons, top-left at `at`: icons alone, as the Claude app's
-/// are (Max, 2026-11-28: "the tabs should be up in the left with an icon like here in claude"),
-/// each saying its name and chord on hover.
-///
-/// They were rows in the sidebar, under the project's name, and then words at the band's right
-/// end. A row says "a thing in this project", and a place is not that — it is which of Bios you
-/// are in, so it belongs with the window's own switches, which on a Mac are the traffic lights
-/// and the panel toggle at the top left.
-fn pill(ui: &mut egui::Ui, at: Pos2, current: Place) -> Option<Place> {
-    let segments = place_segments(current);
-    let pressed = primitives::group_small_square(ui, at, &segments, Material::Ghost);
-    // The place you are in is where you are: pressing it again does nothing, as its row did.
-    pressed.and_then(|i| Place::ALL.get(i).copied()).filter(|place| *place != current)
+/// The name's menu: the projects opened lately with the one open now checked, All projects…, and
+/// under a rule, Rename.
+fn name_menu(recents: &[Recent<'_>]) -> Vec<Vec<Item<NamePick>>> {
+    let mut projects: Vec<Item<NamePick>> =
+        recents.iter().enumerate().map(|(i, r)| Item::new(r.name, NamePick::Project(i)).checked(r.current)).collect();
+    projects.push(Item::new("All projects\u{2026}", NamePick::All));
+    vec![projects, vec![Item::new("Rename", NamePick::Rename)]]
 }
-
-/// The same group at the head band's left end, just right of the panel toggle, for a window whose
-/// sidebar is away: there is no line under the window's buttons then, and the switch that says
-/// which of Bios you are in cannot go away with the project's own column.
-///
-/// Measured from the window's left edge `left` and the band's top `top`.
-pub fn places(ui: &mut egui::Ui, left: f32, top: f32, nav_right: Option<f32>, current: Place) -> Option<Place> {
-    let segments = place_segments(current);
-    let width = primitives::group_small_square_width(ui, &segments);
-    let at = pos2(left + PLACES_X, top + (theme::TOKENS.size.head_h - SMALL_GROUP_H) / 2.0);
-    // The ground behind it, so nothing drawn in the band earlier — the sidebar's divider when the
-    // group reaches past a narrow sidebar — runs through the pill: the rail's ground as far as the
-    // sidebar goes, the work column's beyond it. It stops short of the band's last point, so the
-    // tab strip's foot rule runs on under the group when the sidebar is away.
-    let behind = Rect::from_min_max(pos2(at.x - PLACES_GAP, top), pos2(at.x + width + PLACES_GAP, top + theme::TOKENS.size.head_h - 1.0));
-    let edge = nav_right.unwrap_or(behind.left()).clamp(behind.left(), behind.right());
-    let painter = ui.painter();
-    painter.rect_filled(Rect::from_min_max(behind.min, pos2(edge, behind.bottom())), 0.0, theme::TOKENS.color.rail_ground);
-    painter.rect_filled(Rect::from_min_max(pos2(edge, behind.top()), behind.max), 0.0, theme::TOKENS.color.canvas);
-    pill(ui, at, current)
-}
-
-fn place_segments(current: Place) -> Vec<Segment<'static>> {
-    Place::ALL
-        .iter()
-        .map(|place| Segment {
-            face: Face::Icon(place.icon(), theme::TOKENS.sidebar.icon),
-            active: *place == current,
-            enabled: true,
-            tip: place.tip(),
-        })
-        .collect()
-}
-
-/// How far the places reach from the window's left edge, so the tabs can start clear of them when
-/// the sidebar is away or dragged narrower than they are.
-pub fn places_end(ui: &egui::Ui) -> f32 {
-    PLACES_X + primitives::group_small_square_width(ui, &place_segments(Place::Edit))
-}
-
-/// Where the places start, from the window's left edge: clear of the toggle, which is clear of the
-/// traffic lights.
-const PLACES_X: f32 = TOGGLE_END + 8.0;
-/// The air each side of the places, which their ground takes in.
-const PLACES_GAP: f32 = theme::TOKENS.space.sm;
-/// A small button group's height (`.oge-btn-group-sm`), to centre it in the band.
-const SMALL_GROUP_H: f32 = 28.0;
 
 /// The sidebar's right divider and its drag edge (`.nav-slot[data-full]::after`, `.rail-resizer`),
 /// drawn last so the edge takes its clicks. Says the width it was dragged to, and whether the drag
@@ -364,41 +359,44 @@ pub fn edge(ui: &mut egui::Ui, rect: Rect) -> Option<(f32, bool)> {
 mod tests {
     use egui::{Event, PointerButton, Pos2, Rect, pos2, vec2};
 
-    use super::{Act, Head, HeadState, PLACES_X, Place, Pressed, TOGGLE_X, head, places};
+    use super::{Act, Head, HeadState, Pressed, Recent, TOGGLE_X, head};
 
-    /// Clicks at `at` over a few frames of the head in a sidebar `width` wide, and says what was
-    /// pressed and where the list starts.
-    fn click_in(width: f32, at: Pos2) -> (Vec<Pressed>, f32) {
+    /// Clicks at each of `at` in turn, over a few frames each, in the head of a sidebar `width`
+    /// wide, and says what was pressed and where the list is.
+    fn clicks_in(width: f32, at: &[Pos2]) -> (Vec<Pressed>, Rect) {
         let ctx = egui::Context::default();
         let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, 900.0));
-        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
         let mut out = Vec::new();
         let mut state = HeadState::default();
-        let mut list_top = 0.0;
-        for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)], vec![]] {
-            let input = egui::RawInput { events, screen_rect: Some(rect), ..egui::RawInput::default() };
-            ctx.run_ui(input, |ui| {
-                let acts = [
-                    Act { glyph: crate::lucide::PLUS, label: "New", active: false },
-                    Act { glyph: crate::lucide::ARROW_LEFT, label: "All projects", active: false },
-                ];
-                let (top, pressed) = head(ui, rect, &Head { project: "Reporter plasmids", place: Place::Edit, acts: &acts }, &mut state);
-                list_top = top;
-                out.extend(pressed);
-            })
-            .drop_without_applying_deltas();
+        let mut list = Rect::NOTHING;
+        for &at in at {
+            let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)], vec![], vec![]] {
+                let input = egui::RawInput { events, screen_rect: Some(rect), ..egui::RawInput::default() };
+                ctx.run_ui(input, |ui| {
+                    let foot = [
+                        Act { glyph: crate::lucide::PLUS, label: "New", active: false },
+                        Act { glyph: crate::lucide::TRASH_2, label: "Recently deleted", active: false },
+                    ];
+                    let recents = [Recent { name: "Reporter plasmids", current: true }, Recent { name: "Golden Gate parts", current: false }];
+                    let (l, pressed) = head(ui, rect, &Head { project: "Reporter plasmids", recents: &recents, foot: &foot }, &mut state);
+                    list = l;
+                    out.extend(pressed);
+                })
+                .drop_without_applying_deltas();
+            }
         }
-        (out, list_top)
+        (out, list)
     }
 
     fn click(at: Pos2) -> Vec<Pressed> {
-        click_in(232.0, at).0
+        clicks_in(232.0, &[at]).0
     }
 
-    /// Where the name's line and the first action's row are, in a sidebar wide enough to hold
-    /// the places in the first row: the band, 4 of air, the 36 of the name, 4 more.
-    const NAME_Y: f32 = 38.0 + 4.0 + 18.0;
-    const FIRST_ACT_Y: f32 = 38.0 + 4.0 + 36.0 + 4.0 + 17.0;
+    /// Where the name's line is: the band, 4 of air, the 36 of the name.
+    const NAME_Y: f32 = crate::theme::TOKENS.size.head_h + 4.0 + 18.0;
+    /// The middle of the foot's first and second rows, in a sidebar 900 high: 8 of air under them.
+    const FIRST_ACT_Y: f32 = 900.0 - 8.0 - 2.0 * 34.0 + 17.0;
 
     #[test]
     fn the_first_row_holds_the_toggle_clear_of_the_window_s_own_buttons() {
@@ -408,83 +406,35 @@ mod tests {
         }
     }
 
-    /// THE NAME COMES FIRST AND THE ACTIONS ARE ROWS UNDER IT (Max, 2026-12-02): there is no
-    /// "← Projects" row over the name any more; "All projects" is one of the actions.
+    /// THE PLACES ARE NOT IN THE HEAD ANY MORE (the v1 redesign): the dock holds them, and the
+    /// band's right end presses nothing.
     #[test]
-    fn the_name_stands_over_the_actions_and_an_action_is_a_row() {
-        // A click on the name starts retyping it, which presses nothing yet.
-        assert!(click(pos2(60.0, NAME_Y)).is_empty());
+    fn the_head_band_holds_no_places() {
+        assert!(click(pos2(200.0, 19.0)).is_empty());
+    }
+
+    /// NEW AND RECENTLY DELETED STAND AT THE FOOT, New above, and the list fills what is between
+    /// the name and them.
+    #[test]
+    fn the_actions_stand_at_the_foot_and_the_list_between() {
         assert!(matches!(click(pos2(150.0, FIRST_ACT_Y)).as_slice(), [Pressed::Act(0, _)]));
         assert!(matches!(click(pos2(150.0, FIRST_ACT_Y + 34.0)).as_slice(), [Pressed::Act(1, _)]));
-        let (_, top) = click_in(232.0, pos2(0.0, 899.0));
-        assert!(top >= FIRST_ACT_Y + 17.0 + 34.0, "the list starts under the actions");
+        let (_, list) = clicks_in(232.0, &[pos2(0.0, 300.0)]);
+        assert!(list.top() > NAME_Y + 18.0, "the list starts under the name");
+        assert!(list.bottom() < FIRST_ACT_Y - 17.0, "and ends over the foot");
     }
 
-    /// THE PLACES STAND IN THE FIRST ROW at its right end, and on a sidebar dragged too narrow
-    /// for that, on a line of their own under it, with everything under them moved down.
+    /// THE NAME OPENS A MENU of the projects opened lately: the one open now does nothing, another
+    /// opens, All projects… leaves, and Rename retypes the name in place.
     #[test]
-    fn the_places_stand_at_the_first_row_s_right_end_or_under_it_when_narrow() {
-        let ctx = egui::Context::default();
-        let mut width = 0.0;
-        ctx.run_ui(egui::RawInput::default(), |ui| width = super::primitives::group_small_square_width(ui, &super::place_segments(Place::Edit)))
-            .drop_without_applying_deltas();
-        let left = 232.0 - 8.0 - width;
-        let segment = |which: f32| pos2(left + 3.0 + which * 26.0 + 12.0, 19.0);
-        assert_eq!(click(segment(1.0)), [Pressed::Go(Place::Build)]);
-        assert_eq!(click(segment(2.0)), [Pressed::Go(Place::Verify)]);
-        assert!(click(segment(0.0)).is_empty(), "the place you are in does nothing");
-
-        // Just too narrow to hold them beside the toggle, which on Windows stands far further left
-        // than after a Mac's window buttons, so a width that wraps on one fits on the other.
-        let narrow = super::TOGGLE_END + 16.0 + width - 4.0;
-        let under = |which: f32| pos2(8.0 + 3.0 + which * 26.0 + 12.0, 38.0 + 20.0);
-        assert_eq!(click_in(narrow, under(1.0)).0, [Pressed::Go(Place::Build)]);
-        assert!(click_in(narrow, pos2(narrow - 20.0, FIRST_ACT_Y + 40.0)).0.iter().any(|p| matches!(p, Pressed::Act(0, _))));
-
-        // The narrowest the sidebar can be dragged still holds them in the first row, as the
-        // design draws them (Max, 2026-12-03: a sidebar of 200 put them on a line of their own).
-        let min = crate::theme::TOKENS.sidebar.min_width;
-        let left = min - 8.0 - width;
-        assert!(
-            left >= super::TOGGLE_END + 8.0,
-            "the places fit beside the toggle at min_width {min}: they need {}",
-            super::TOGGLE_END + 16.0 + width
-        );
-        assert_eq!(click_in(min, pos2(left + 3.0 + 26.0 + 12.0, 19.0)).0, [Pressed::Go(Place::Build)]);
-    }
-
-    /// Presses at `at` over a few frames of the places in a head band 600 wide, and says where it
-    /// asked to go.
-    fn press_places(current: Place, at: Pos2) -> Vec<Place> {
-        let ctx = egui::Context::default();
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 900.0));
-        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
-        let mut out = Vec::new();
-        for events in [vec![Event::PointerMoved(at)], vec![press(true)], vec![press(false)], vec![]] {
-            let input = egui::RawInput { events, screen_rect: Some(screen), ..egui::RawInput::default() };
-            ctx.run_ui(input, |ui| out.extend(places(ui, 0.0, 0.0, Some(232.0), current))).drop_without_applying_deltas();
-        }
-        out
-    }
-
-    /// The middle of the `which`th segment of the group, which starts 1 of border and 2 of
-    /// padding in and runs 24-wide segments 2 apart.
-    fn segment(which: f32) -> Pos2 {
-        pos2(PLACES_X + 3.0 + which * 26.0 + 12.0, 19.0)
-    }
-
-    #[test]
-    fn the_places_stand_at_the_band_s_left_end_and_the_one_you_are_in_does_nothing() {
-        assert_eq!(press_places(Place::Edit, segment(1.0)), [Place::Build]);
-        assert_eq!(press_places(Place::Edit, segment(2.0)), [Place::Verify]);
-        assert!(press_places(Place::Build, segment(1.0)).is_empty());
-        // Clear of the window's own buttons and of the toggle, which keep that end of the band.
-        assert!(press_places(Place::Edit, pos2(TOGGLE_X, 19.0)).is_empty());
-        // What shares the band starts after them.
-        let ctx = egui::Context::default();
-        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 900.0))), ..egui::RawInput::default() };
-        let mut end = 0.0;
-        ctx.run_ui(input, |ui| end = super::places_end(ui)).drop_without_applying_deltas();
-        assert!(end > segment(2.0).x, "the places end past their last segment");
+    fn the_name_opens_the_recent_projects_and_rename() {
+        // The menu hangs 2 under the name's slot (which ends 2 over the line's foot), its rows 28
+        // high from 4 of margin and its 1-point edge.
+        let name = pos2(60.0, NAME_Y);
+        let row = |n: f32| pos2(60.0, NAME_Y + 18.0 + 1.0 + 4.0 + 14.0 + n * 28.0);
+        assert!(click(name).is_empty(), "the menu opens; nothing is pressed yet");
+        assert!(clicks_in(232.0, &[name, row(0.0)]).0.is_empty(), "the project open now");
+        assert_eq!(clicks_in(232.0, &[name, row(1.0)]).0, [Pressed::Open(1)]);
+        assert_eq!(clicks_in(232.0, &[name, row(2.0)]).0, [Pressed::AllProjects]);
     }
 }

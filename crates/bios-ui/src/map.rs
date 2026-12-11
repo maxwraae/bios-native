@@ -46,6 +46,11 @@ const SELECTION_BAND: f32 = 26.0;
 const SELECTION_REACH: f64 = 4.0;
 /// How strong the selection's blue is on the ring and on the line: its opacity.
 const SELECTION_RING: f32 = 0.28;
+/// An overlay mark (the island's search, `Overlay::marks`): how far outside the axis it stands, how
+/// thick it is, and the least it is drawn along the axis.
+const MARK_OUT: f64 = 14.0;
+const MARK_THICK: f32 = 5.0;
+const MARK_LEAST: f64 = 8.0;
 const SELECTION_LINE: f32 = 0.22;
 /// The caret: a line across the axis with a dot on its outer end. On the ring it reaches
 /// [`CARET_RING_REACH`] either side of the axis; on the line it has to clear the lane beside the
@@ -148,6 +153,12 @@ pub struct Overlay<'a> {
     /// The opening, half-open `[up, down)`: washed out, and the features mostly inside it drawn
     /// dim, because they are leaving with it.
     pub dim: Option<(i64, i64)>,
+    /// Places marked along the molecule in the selection's blue, 0-based and inclusive (an end
+    /// before the start runs through the origin): what the island's search found, while it is live.
+    pub marks: &'a [(usize, usize)],
+    /// Cuts to light, as positions on the molecule: the enzyme the pointer is on in the enzyme
+    /// list, drawn dark and thicker over whatever the map draws of it.
+    pub lit_cuts: &'a [usize],
 }
 
 /// A construct laid out in a rectangle.
@@ -407,7 +418,7 @@ pub fn draw_lane(painter: &Painter, band: Rect, c: &Construct, lane: LaneDraw<'_
         frame,
         cursor: MapCursor::default(),
         wires: Wires::default(),
-        overlay: Overlay { bands: &[], dim: lane.dim },
+        overlay: Overlay { bands: &[], dim: lane.dim, marks: &[], lit_cuts: &[] },
     }
     .map(&Laid::Line(laid));
     // The tints go over the strand: a stretch that means something about this piece rather than
@@ -1290,18 +1301,12 @@ impl Paint<'_> {
         self.painter.add(Shape::convex_polygon(points.iter().map(|p| self.at(*p)).collect(), self.colors(i).0, Stroke::NONE));
     }
 
-    /// A name on a chip in the feature's own tint, tied to the feature by a leader in its colour.
+    /// A name as plain words in the feature's own colour, in the box the layout gave it (so a
+    /// column's names line up), tied to the feature by a leader in its colour. No chip behind it.
     fn flag(&self, flag: &Flag, leader_opacity: f32) {
         let (_, ink) = self.colors(flag.feature);
         self.painter.line_segment([self.at(flag.leader.0), self.at(flag.leader.1)], Stroke::new(1.0, theme::alpha(ink, leader_opacity)));
         let chip = Rect::from_min_size(self.at(Point { x: flag.x, y: flag.y - flag.h / 2.0 }), vec2(flag.w as f32, flag.h as f32));
-        self.painter.rect(
-            chip,
-            CornerRadius::from(theme::TOKENS.radius.tag),
-            self.tint(flag.feature, false),
-            Stroke::new(0.75, theme::alpha(ink, 0.45)),
-            StrokeKind::Middle,
-        );
         self.text_middle(chip.center(), Set::Middle, &flag.text, name_font(flag.font as f32), ink);
     }
 
@@ -1335,9 +1340,11 @@ impl Paint<'_> {
             self.ring_primer(map, primer);
         }
         self.ring_bands(map);
+        self.ring_marks(map);
         for cut in &map.cuts {
             self.ring_cut(cut);
         }
+        self.ring_lit_cuts(map);
         self.ring_caret(map);
         for label in &map.arc_labels {
             self.arc_label(map, label);
@@ -1351,18 +1358,11 @@ impl Paint<'_> {
         self.more(map);
     }
 
-    /// How many names the ring left out, on a quiet chip at the foot of a column. Hovering it
-    /// lists them ([`unnamed_tip`]).
+    /// How many names the ring left out, as quiet grey words at the foot of a column. Hovering
+    /// them lists them ([`unnamed_tip`]).
     fn more(&self, map: &RingMap) {
         let Some((chip, text)) = more_chip(self.painter, map) else { return };
         let chip = chip.translate(self.origin);
-        self.painter.rect(
-            chip,
-            CornerRadius::from(theme::TOKENS.radius.tag),
-            theme::TOKENS.color.cell_sunken,
-            Stroke::new(0.75, theme::TOKENS.color.hairline_strong),
-            StrokeKind::Middle,
-        );
         let font = map.more.map_or(CUT_FONT, |m| m.font) as f32;
         self.text_middle(chip.center(), Set::Middle, &text, theme::sans(font), theme::TOKENS.color.muted);
     }
@@ -1388,7 +1388,65 @@ impl Paint<'_> {
         }
     }
 
+    /// The overlay's marks just outside the axis: short blue capsules along it, never shorter than
+    /// a dot, so a 13-base place on a 5 kb ring still shows.
+    fn ring_marks(&self, map: &RingMap) {
+        let length = self.scene.length;
+        if length <= 0 {
+            return;
+        }
+        let radius = map.axis_r + MARK_OUT;
+        let least = MARK_LEAST / (TAU * radius);
+        let stroke = Stroke::new(MARK_THICK, theme::TOKENS.color.sana_blue);
+        for &(start, end) in self.overlay.marks {
+            let (start, end) = (start as i64, end as i64);
+            let bases = if end >= start { end - start + 1 } else { length - start + end + 1 };
+            let width = (bases as f64 / length as f64).max(least);
+            let from = (start as f64 + bases as f64 / 2.0) / length as f64 - width / 2.0;
+            let points = self.sweep(map, from, width, radius);
+            for end in [points.first(), points.last()].into_iter().flatten() {
+                self.painter.circle_filled(*end, MARK_THICK / 2.0, theme::TOKENS.color.sana_blue);
+            }
+            self.painter.add(Shape::line(points, stroke));
+        }
+    }
+
+    /// The overlay's marks on the line: blue blocks standing over the axis.
+    fn line_marks(&self, map: &LineMap) {
+        let held = |x: f64| map.left.max(map.right.min(x));
+        let top = map.axis_y - map.thickness / 2.0 - SELECTION_REACH - MARK_OUT;
+        for &(start, end) in self.overlay.marks {
+            for piece in split_span(start as i64, end as i64, self.scene.length) {
+                let x0 = held(self.line_x(map, piece.start_frac));
+                let x1 = held(self.line_x(map, piece.start_frac + piece.width_frac));
+                let mid = (x0 + x1) / 2.0;
+                let half = ((x1 - x0) / 2.0).max(MARK_LEAST / 2.0);
+                let block =
+                    Rect::from_min_max(self.at(Point { x: mid - half, y: top - f64::from(MARK_THICK) }), self.at(Point { x: mid + half, y: top }));
+                self.painter.rect_filled(block, CornerRadius::from(theme::TOKENS.radius.pill), theme::TOKENS.color.sana_blue);
+            }
+        }
+    }
+
     /// The caret: a line crossing the axis at its gap, the dot on the outer end.
+    /// The lit cuts on the ring: dark hashes across the backbone, thicker than a cut at rest.
+    fn ring_lit_cuts(&self, map: &RingMap) {
+        let length = self.scene.length.max(1) as f64;
+        let stroke = Stroke::new(theme::TOKENS.contents.lit_cut, theme::TOKENS.color.ink);
+        for &at in self.overlay.lit_cuts {
+            let frac = (at as f64 % length) / length;
+            let on_axis = ring_point(frac, map.center, map.geom, Some(map.axis_r));
+            if on_axis.y > self.frame.h + OFF_FRAME || on_axis.y < -OFF_FRAME {
+                continue;
+            }
+            let (a, b) = (
+                self.on_ring(map.geom, map.center, frac, map.axis_r - CARET_RING_REACH),
+                self.on_ring(map.geom, map.center, frac, map.axis_r + CARET_RING_REACH),
+            );
+            self.painter.line_segment([a, b], stroke);
+        }
+    }
+
     fn ring_caret(&self, map: &RingMap) {
         let Some(caret) = self.caret() else { return };
         let frac = (caret % self.scene.length) as f64 / self.scene.length as f64;
@@ -1499,9 +1557,11 @@ impl Paint<'_> {
             self.line_primer(map, primer);
         }
         self.line_bands(map);
+        self.line_marks(map);
         for cut in &map.cuts {
             self.line_cut(cut);
         }
+        self.line_lit_cuts(map);
         self.line_caret(map);
         for flag in &map.flags {
             self.flag(flag, 0.45);
@@ -1807,6 +1867,20 @@ impl Paint<'_> {
     }
 
     /// The caret: a line through the axis at its gap, the dot on top.
+    /// The lit cuts on the line: dark hashes across the strand, thicker than a cut at rest.
+    fn line_lit_cuts(&self, map: &LineMap) {
+        let length = self.scene.length.max(1) as f64;
+        let reach = map.thickness / 2.0 + CARET_LINE_REACH;
+        let stroke = Stroke::new(theme::TOKENS.contents.lit_cut, theme::TOKENS.color.ink);
+        for &at in self.overlay.lit_cuts {
+            let x = self.line_x(map, at as f64 / length);
+            if x < map.left - 1e-3 || x > map.right + 1e-3 {
+                continue;
+            }
+            self.painter.line_segment([self.at(Point { x, y: map.axis_y + reach }), self.at(Point { x, y: map.axis_y - reach })], stroke);
+        }
+    }
+
     fn line_caret(&self, map: &LineMap) {
         let Some(caret) = self.caret() else { return };
         // Not taken round the length as on the ring, which is what the web app does here too and
@@ -1980,7 +2054,7 @@ ORIGIN\n        1 acgtggatcc gatcaaaaac ccccgggggt tttttacgta\n//\n";
                 let input = egui::RawInput { screen_rect: Some(rect), ..egui::RawInput::default() };
                 ctx.run_ui(input, |ui| {
                     let painter = ui.painter().clone();
-                    let overlay = Overlay { bands: &bands, dim: None };
+                    let overlay = Overlay { bands: &bands, dim: None, marks: &[], lit_cuts: &[] };
                     let plan = Plan::new(&painter, rect, &c, MapView::whole(&c), &cuts, Layers::default(), &overlay, None);
                     let Laid::Ring(map) = &plan.laid else { panic!("a circular plasmid seen whole is a ring") };
                     let paint = Paint {

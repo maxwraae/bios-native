@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use bios_project::ConstructId;
 use bios_ui::{icon, lucide, theme};
-use egui::{CornerRadius, Rect, Stroke, pos2, vec2};
+use egui::{CornerRadius, Rect, pos2, vec2};
 use serde_json::json;
 
 use crate::App;
@@ -97,10 +97,9 @@ impl App {
         let galley = painter.layout_no_wrap(said.to_string(), theme::sans(theme::TOKENS.text.lead), theme::TOKENS.color.ink);
         let size = vec2(22.0 + 18.0 + 9.0 + galley.size().x + 22.0, 16.0 + galley.size().y.max(18.0) + 16.0);
         let card = Rect::from_center_size(full.center(), size);
-        bios_ui::primitives::shadow(&painter, card, theme::TOKENS.radius.card, theme::TOKENS.shadow.two);
-        painter.rect_filled(card, CornerRadius::same(theme::TOKENS.radius.card as u8), theme::TOKENS.color.cell);
-        let dashes = [card.left_top(), card.right_top(), card.right_bottom(), card.left_bottom(), card.left_top()];
-        painter.extend(egui::Shape::dashed_line(&dashes, Stroke::new(1.0, theme::TOKENS.color.ink), 4.0, 3.0));
+        bios_ui::primitives::shadow(&painter, card, theme::TOKENS.page.soft_radius, theme::TOKENS.shadow.two);
+        // A soft white card on its shadow, round as a pill: no dashed edge.
+        painter.rect_filled(card, CornerRadius::same(theme::TOKENS.page.soft_radius as u8), theme::TOKENS.color.float);
         icon::paint(&painter, pos2(card.left() + 22.0 + 9.0, card.center().y), 18.0, lucide::UPLOAD, theme::TOKENS.color.ink);
         painter.galley(pos2(card.left() + 22.0 + 18.0 + 9.0, card.center().y - galley.size().y / 2.0), galley, theme::TOKENS.color.ink);
     }

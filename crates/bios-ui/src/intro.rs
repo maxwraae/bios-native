@@ -352,7 +352,7 @@ fn head(ui: &egui::Ui, painter: &egui::Painter, rect: Rect, title: &str, lede: s
     paint_card(painter, rect);
     let x0 = rect.left() + 32.0;
     let y0 = rect.top() + 28.0;
-    painter.text(pos2(x0, y0), Align2::LEFT_TOP, title, theme::serif(theme::TOKENS.text.display), theme::TOKENS.color.ink);
+    painter.text(pos2(x0, y0), Align2::LEFT_TOP, title, theme::sans_weight(theme::TOKENS.text.display, theme::Weight::Bold), theme::TOKENS.color.ink);
     painter.galley(pos2(x0, y0 + 30.0 + 6.0), lede, theme::TOKENS.color.muted);
     let done_w = pill_width(ui, "Done", Some("esc"));
     let done = Rect::from_min_size(pos2(rect.right() - 32.0 - done_w, y0), vec2(done_w, 30.0));

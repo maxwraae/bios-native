@@ -9,14 +9,13 @@ use bios_core::enzymes::CutSite;
 use bios_layout::overview::navigate;
 use bios_layout::overview::viewport::{Viewport, char_width_for_width};
 use bios_layout::pane::{
-    Band, DOOR_SECONDS, Focus, HAND_SECONDS, MAP_FRAC_DEFAULT, MapFollow, MapStyle, ROWS_HAND_BACK_WIDTH, drag_map_frac, map_follow,
-    width_below_letters,
+    Band, DOOR_SECONDS, Focus, HAND_SECONDS, MAP_FRAC_DEFAULT, MapFollow, MapStyle, ROWS_HAND_BACK_WIDTH, drag_split, map_follow, width_below_letters,
 };
 use bios_layout::translations::Translation;
 use egui::{CornerRadius, CursorIcon, Rect, Sense, Stroke, Ui, pos2, vec2};
 
-use crate::canvas_tools::Panel;
-use crate::enzymes_menu::{CutsiteView, cut_sites_with};
+use crate::cut_view::{CutsiteView, cut_sites_with};
+use crate::editor_top::Popover;
 use crate::enzymes_panel::EnzymesPanel;
 use crate::map::{MapView, Motion};
 use crate::rows::{Cursor, Strip};
@@ -53,6 +52,10 @@ impl FileView {
     }
 }
 
+/// The cut sites drawn, and what they were worked out for: the revision, the limit and set, and
+/// the enzymes put on and taken off by name.
+type Drawn = (u64, CutsiteView, (Vec<String>, Vec<String>), Vec<CutSite>);
+
 /// What the pane remembers between frames.
 #[derive(Clone, Debug)]
 pub struct Pane {
@@ -64,23 +67,26 @@ pub struct Pane {
     views: HashMap<String, FileView>,
     /// Which construct is in front, so another one opening goes back to split.
     front: Option<String>,
-    /// Which side panel or popover the tool row has open. Only ever one.
-    pub panel: Option<Panel>,
+    /// What hangs from the top right: "•••"'s menu, or what the map shows. Only ever one.
+    pub panel: Option<Popover>,
     /// What the sliders popover chose to show.
     pub layers: Layers,
-    /// What the scissors dial chose.
+    /// Which cutters the map shows, chosen in the enzyme view.
     pub cut_view: CutsiteView,
-    /// Enzymes put on the map by name from the Enzymes panel, drawn whatever the dial says.
+    /// Enzymes put on the map one at a time from the enzyme view, drawn whatever the limit says.
     pub shown_enzymes: Vec<String>,
-    /// The side panel on the pane's right, Contents or Enzymes, when one is open.
+    /// Enzymes taken off the map one at a time, left out whatever the limit says.
+    pub hidden_enzymes: Vec<String>,
+    /// The Contents panel on the pane's right, showing the contents or the enzymes, while it is open.
     pub side: Option<Side>,
     pub enzymes_panel: EnzymesPanel,
     pub contents_panel: crate::contents_panel::ContentsPanel,
     /// Translations asked for from the selection's menu, per open construct: held for the
     /// session and never saved, since a GenBank file has no place for a bare translation.
     translations: HashMap<String, Vec<Translation>>,
-    /// The cut sites drawn, worked out once per revision of what is drawn, dial setting and names.
-    sites: Option<(u64, CutsiteView, Vec<String>, Vec<CutSite>)>,
+    /// The cut sites drawn, worked out once per revision of what is drawn, limit and set, and the
+    /// enzymes put on and taken off by name.
+    sites: Option<Drawn>,
     /// The front map's motion: its eased zoom, and its ring as a flywheel. Another construct coming
     /// to the front starts still.
     pub motion: Motion,
@@ -109,10 +115,11 @@ impl Default for Pane {
             layers: Layers::default(),
             cut_view: CutsiteView::default(),
             shown_enzymes: Vec::new(),
+            hidden_enzymes: Vec::new(),
             translations: HashMap::new(),
             side: None,
             enzymes_panel: EnzymesPanel::default(),
-            contents_panel: crate::contents_panel::ContentsPanel::default(),
+            contents_panel: crate::contents_panel::ContentsPanel,
             sites: None,
             motion: Motion::spinning(),
             followed: None,
@@ -202,6 +209,17 @@ impl Pane {
     }
 
     /// The strip belongs to the split: leaving it puts the map back.
+    /// What the split handle asked for: `focus`, with the map's share for the split. A side shut
+    /// by hand opens again into the split, as the view buttons' sequence-only does, so zooming the
+    /// rows back out returns to the split.
+    pub fn set_split(&mut self, focus: Focus, map_frac: f64) {
+        self.map_frac = map_frac;
+        if focus != self.focus {
+            self.came_from = Focus::Split;
+            self.focus = focus;
+        }
+    }
+
     pub fn keep_strip(&mut self) {
         if self.focus != Focus::Split {
             self.strip = None;
@@ -221,8 +239,10 @@ impl Pane {
     /// The cut sites the rows, the map and the seam draw, for `revision` of `c`.
     pub fn sites(&mut self, revision: u64, c: &Construct) -> &[CutSite] {
         let view = self.cut_view;
-        if self.sites.as_ref().is_none_or(|(r, v, n, _)| *r != revision || *v != view || *n != self.shown_enzymes) {
-            self.sites = Some((revision, view, self.shown_enzymes.clone(), cut_sites_with(c, view, &self.shown_enzymes)));
+        let named = (self.shown_enzymes.clone(), self.hidden_enzymes.clone());
+        if self.sites.as_ref().is_none_or(|(r, v, n, _)| *r != revision || *v != view || *n != named) {
+            let sites = cut_sites_with(c, view, &named.0, &named.1);
+            self.sites = Some((revision, view, named, sites));
         }
         self.sites.as_ref().map_or(&[], |(_, _, _, s)| s.as_slice())
     }
@@ -249,21 +269,39 @@ impl Pane {
         }
     }
 
-    /// Opens a side panel, or closes it when it is the one open. Only one is on screen at a time.
-    pub fn toggle_side(&mut self, side: Side) {
-        self.side = if self.side == Some(side) { None } else { Some(side) };
+    /// The Contents button: opens the panel on its contents, or closes it, whichever it shows.
+    pub fn toggle_contents(&mut self) {
+        self.side = if self.side.is_some() { None } else { Some(Side::Contents) };
     }
 
     /// Puts an enzyme on the map by name, or takes it off (`EnzymesPanel` `toggle`). True when it
     /// went on.
     pub fn toggle_shown(&mut self, name: &str) -> bool {
-        let before = self.shown_enzymes.len();
-        self.shown_enzymes.retain(|n| !n.eq_ignore_ascii_case(name));
-        if self.shown_enzymes.len() == before {
-            self.shown_enzymes.push(name.to_string());
-            return true;
+        let on = self.sites.as_ref().is_some_and(|(_, _, _, sites)| sites.iter().any(|s| s.enzyme.eq_ignore_ascii_case(name)));
+        self.set_on_map(name, on);
+        !on
+    }
+
+    /// The dot on an enzyme's row: `on` says whether it is on the map now. One the limit draws is
+    /// taken off by name; one it does not is put on; a second press undoes the first.
+    pub fn set_on_map(&mut self, name: &str, on: bool) {
+        let same = |n: &String| n.eq_ignore_ascii_case(name);
+        let (undo, add) = if on { (&mut self.shown_enzymes, &mut self.hidden_enzymes) } else { (&mut self.hidden_enzymes, &mut self.shown_enzymes) };
+        if undo.iter().any(same) {
+            undo.retain(|n| !same(n));
+        } else {
+            add.push(name.to_string());
         }
-        false
+    }
+
+    /// A new limit or set: the map shows exactly what it says, so what was put on or taken off by
+    /// name is let go.
+    pub fn set_cut_view(&mut self, view: CutsiteView) {
+        if view != self.cut_view {
+            self.cut_view = view;
+            self.shown_enzymes.clear();
+            self.hidden_enzymes.clear();
+        }
     }
 }
 
@@ -296,28 +334,43 @@ pub fn band_rect(pane: Rect, band: Band) -> Rect {
     Rect::from_min_max(pos2(pane.left(), pane.top() + band.top as f32), pos2(pane.right(), pane.top() + band.bottom as f32))
 }
 
-/// The draggable divider between the map and the sequence: a hairline across the whole pane, as
-/// every other rule between two areas runs edge to edge (inset, it read as a stray line), and
-/// a 34×4 grip in muted ink while the pointer is over it or dragging. Returns the map's new share
-/// while it is dragged. `pane` is the whole pane and `seam_h` the seam's height at its floor.
-pub fn split_handle(ui: &mut Ui, rect: Rect, pane: Rect, seam_h: f32) -> Option<f64> {
-    let response = ui.interact(rect, ui.scope_id().with("split-handle"), Sense::drag()).on_hover_text("Drag to resize");
+/// The draggable divider between the map and the sequence. In the split it is a hairline across
+/// the whole pane, as every other rule between two areas runs edge to edge (inset, it read as a
+/// stray line), with a 34×4 grip in muted ink while the pointer is over it or dragging. Dragged
+/// to either end it shuts that side (`bios_layout::pane::drag_split`) and waits at that edge as
+/// the grip alone, in `hairline_strong`, so it can be seen and dragged back out. A double click
+/// puts the split back at half. Returns the focus and the map's share it asks for. `pane` is the
+/// whole pane, `seam_h` the seam's height and `focus` the pane's focus now.
+pub fn split_handle(ui: &mut Ui, rect: Rect, pane: Rect, seam_h: f32, focus: Focus) -> Option<(Focus, f64)> {
+    let response = ui
+        .interact(rect, ui.scope_id().with("split-handle"), Sense::click_and_drag())
+        .on_hover_text("Drag to resize, all the way to give one side the pane. Double-click for half.");
     let painter = ui.painter();
-    painter.hline(rect.left()..=rect.right(), rect.center().y, Stroke::new(1.0, theme::TOKENS.color.hairline));
     let active = response.hovered() || response.dragged();
+    if focus == Focus::Split {
+        painter.hline(rect.left()..=rect.right(), rect.center().y, Stroke::new(1.0, theme::TOKENS.color.hairline));
+    }
+    if active || focus != Focus::Split {
+        let grip = if active { theme::TOKENS.color.muted } else { theme::TOKENS.color.hairline_strong };
+        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(34.0, 4.0)), CornerRadius::from(theme::TOKENS.radius.bar), grip);
+    }
     if active {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeRow);
-        painter.rect_filled(
-            Rect::from_center_size(rect.center(), vec2(34.0, 4.0)),
-            CornerRadius::from(theme::TOKENS.radius.bar),
-            theme::TOKENS.color.muted,
-        );
+    }
+    if response.double_clicked() {
+        return Some((Focus::Split, MAP_FRAC_DEFAULT));
     }
     if !response.dragged() {
         return None;
     }
-    let y = response.interact_pointer_pos()?.y - pane.top();
-    Some(drag_map_frac(f64::from(y), f64::from(pane.height()), f64::from(seam_h)))
+    let at = response.interact_pointer_pos()?;
+    // A shut side's handle waits under the map's seam, above the island, not at the floor: a press
+    // on it that has not moved yet must not open the split where the grip happens to stand.
+    if focus != Focus::Split && ui.input(|i| i.pointer.press_origin()).is_some_and(|o| (at.y - o.y).abs() < theme::TOKENS.space.xs) {
+        return None;
+    }
+    let y = at.y - pane.top();
+    Some(drag_split(f64::from(y), f64::from(pane.height()), f64::from(seam_h)))
 }
 
 #[cfg(test)]
@@ -379,6 +432,21 @@ mod tests {
         let mut pane = pane(Focus::Sequence);
         pane.rows_handed_back("t", 100, 1180.0, 6000, 1.0);
         assert_eq!(pane.focus, Focus::Split);
+    }
+
+    #[test]
+    fn a_side_shut_by_the_handle_opens_back_into_the_split() {
+        let mut rows_only = pane(Focus::Split);
+        rows_only.set_split(Focus::Sequence, 0.12);
+        assert_eq!(rows_only.focus, Focus::Sequence);
+        rows_only.rows_handed_back("t", 100, 1180.0, 6000, 1.0);
+        assert_eq!(rows_only.focus, Focus::Split, "zooming the rows out gives the map back");
+        assert!((rows_only.map_frac - 0.12).abs() < 1e-12, "where the handle let go");
+        // Shut on the rows' side, zooming the map into the letters still turns it to the sequence.
+        let mut map_only = pane(Focus::Split);
+        map_only.set_split(Focus::Map, 0.88);
+        map_only.follow_map(LETTERS, 1180.0, 6000, 0.1, &Cursor::default());
+        assert_eq!(map_only.focus, Focus::Sequence);
     }
 
     #[test]

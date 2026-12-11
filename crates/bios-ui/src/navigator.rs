@@ -41,6 +41,9 @@ pub struct Rail<'a> {
     /// exactly what it was before primers were drawn on it.
     pub primers: &'a [NavPrimer],
     pub cuts: &'a [i64],
+    /// Places marked in the selection's blue, 0-based and inclusive: what the island's search
+    /// found, while it is live. Empty otherwise.
+    pub found: &'a [(usize, usize)],
 }
 
 /// The construct's primers as the rail marks them: the `primer_bind` features, which are the ones
@@ -58,6 +61,10 @@ pub fn primers_of(c: &Construct) -> Vec<NavPrimer> {
         .collect()
 }
 
+/// A found place on the rail: the least it is drawn wide, and how far past the band it stands.
+const FOUND_W: f32 = 4.0;
+const FOUND_PROUD: f64 = 4.0;
+
 /// A press on the window still down: what it took hold of, where, and the window it found.
 #[derive(Clone, Copy)]
 struct Held {
@@ -71,7 +78,7 @@ struct Held {
 /// moves `vp` as the hand asks. `ring` is the map style's choice, which decides ring or line as
 /// the width changes.
 pub fn show(ui: &mut Ui, rect: Rect, l: i64, rail: Rail<'_>, vp: &mut Viewport, ring: bool) {
-    let Rail { features, primers, cuts } = rail;
+    let Rail { features, primers, cuts, found } = rail;
     let painter = ui.painter().with_clip_rect(rect);
     // No ground and no rules of its own: it is the map's lower edge, on the map's paper (Max,
     // 2026-12-04: the grey band felt like a third thing wedged between the map and the rows).
@@ -137,6 +144,19 @@ pub fn show(ui: &mut Ui, rect: Rect, l: i64, rail: Rail<'_>, vp: &mut Viewport, 
             CornerRadius::from(theme::TOKENS.radius.hair),
             theme::TOKENS.color.primer_edge,
         );
+    }
+    // The island's places, in the selection's blue, standing a little proud of the band so a few
+    // bases among thousands still read.
+    for &(start, end) in found {
+        let (start, end) = (start as f64, end as f64);
+        let bases = if end >= start { end - start + 1.0 } else { l as f64 - start + end + 1.0 };
+        let mid = x(((start + bases / 2.0) / l as f64).fract());
+        let w = (bases as f32 / l as f32 * tw).max(FOUND_W);
+        let r = Rect::from_min_max(
+            pos2(mid - w / 2.0, track.top() + (BAND_TOP - FOUND_PROUD) as f32),
+            pos2(mid + w / 2.0, track.top() + (BAND_TOP + BAND + FOUND_PROUD) as f32),
+        );
+        painter.rect_filled(r, CornerRadius::from(theme::TOKENS.radius.bar), theme::TOKENS.color.sana_blue);
     }
     for m in minimap::marks(l) {
         let (h, a) = if m.major { (MARK_MAJOR_H, 1.0) } else { (MARK_MINOR_H, 0.65) };

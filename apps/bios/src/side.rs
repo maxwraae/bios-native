@@ -1,7 +1,6 @@
 //! The side panels on the editor pane's right: Contents and Enzymes. Each is drawn by its module in
 //! `bios-ui`; here is what each one's choices do.
 
-use bios_core::enzymes::find_cut_sites;
 use bios_ui::contents_panel::Outcome as ContentsOutcome;
 use bios_ui::enzymes_panel::Outcome as EnzymesOutcome;
 use bios_ui::side_panel::{self, Side};
@@ -46,9 +45,9 @@ impl App {
         match flags.panel.as_deref() {
             Some("contents") => self.ed.pane.side = Some(Side::Contents),
             Some("enzymes") => self.ed.pane.side = Some(Side::Enzymes),
-            Some("layers") => self.ed.pane.panel = Some(bios_ui::canvas_tools::Panel::Layers),
-            Some("dial") => self.ed.pane.panel = Some(bios_ui::canvas_tools::Panel::Enzymes),
-            Some(other) => self.problem = Some(format!("--panel takes contents, enzymes, layers or dial, not {other}")),
+            Some("layers") => self.ed.pane.panel = Some(bios_ui::editor_top::Popover::Layers),
+            Some("menu") => self.ed.pane.panel = Some(bios_ui::editor_top::Popover::Menu),
+            Some(other) => self.problem = Some(format!("--panel takes contents, enzymes, layers or menu, not {other}")),
             None => {}
         }
         let key = self.opened.as_ref().map(|o| o.id.as_str().to_string());
@@ -87,53 +86,51 @@ impl App {
             .collect()
     }
 
-    /// Draws the side panel that is open, standing in `pane` down to the tool row's foot.
-    pub(crate) fn side_panels(&mut self, ui: &mut egui::Ui, pane: Rect, tools_bottom: f32) {
+    /// Draws the Contents panel while it is open, standing on the right of `pane`: the contents,
+    /// or the enzymes drilled into from them.
+    pub(crate) fn side_panels(&mut self, ui: &mut egui::Ui, pane: Rect) {
         let Some(side) = self.ed.pane.side else {
             return;
         };
-        let rect = side_panel::place(pane, tools_bottom);
+        let rect = side_panel::place(pane);
         let revision = self.revision;
         let Some(c) = self.opened.as_ref().map(|o| &o.construct).or(self.loose.as_ref()) else {
             return;
         };
+        let view = self.ed.pane.cut_view;
         match side {
             Side::Enzymes => {
-                let shown = self.ed.pane.shown_enzymes.clone();
-                let outcome = self.ed.pane.enzymes_panel.show(ui, rect, revision, c, &shown);
-                // Where an enzyme just put on the map first lands: its first recognition site.
-                let first = |name: &str| {
-                    let site = find_cut_sites(&c.sequence, &[name], c.circular).into_iter().next()?;
-                    let length = bios_core::enzymes::get_enzyme(name).map_or(1, |e| e.site.len().max(1));
-                    Some((site.recognition_start, site.recognition_start + length - 1))
-                };
-                match outcome {
+                let drawn = self.ed.pane.sites(revision, c).to_vec();
+                match self.ed.pane.enzymes_panel.show(ui, rect, revision, c, view, &drawn) {
+                    Some(EnzymesOutcome::Back) => self.ed.pane.side = Some(Side::Contents),
                     Some(EnzymesOutcome::Close) => self.ed.pane.side = None,
-                    Some(EnzymesOutcome::Toggle(name)) => {
-                        let span = first(&name);
-                        if self.ed.pane.toggle_shown(&name)
-                            && let Some((start, end)) = span
-                        {
-                            self.select_span(start, end);
+                    Some(EnzymesOutcome::View(view)) => self.ed.pane.set_cut_view(view),
+                    Some(EnzymesOutcome::Toggle { name, on }) => self.ed.pane.set_on_map(name, on),
+                    Some(EnzymesOutcome::GoTo(start, end)) => {
+                        self.select_span(start, end);
+                        // An enzyme that cuts more than once is stepped through on the island.
+                        if let Some(picked) = self.ed.pane.enzymes_panel.picked_sites() {
+                            self.island_steps_enzyme(picked.name, picked.at);
                         }
                     }
-                    Some(EnzymesOutcome::GoTo(start, end)) => self.select_span(start, end),
                     None => {}
                 }
             }
             Side::Contents => {
-                let outcome = self.ed.pane.contents_panel.show(
-                    ui,
-                    rect,
-                    c,
-                    self.ed.cursor.selection,
-                    self.ed.pane.layers,
-                    &bios_ui::contents_panel::listed_parts(c),
-                    &self.binder_rows(),
-                );
+                let once = bios_ui::enzymes_panel::once_rows(self.ed.pane.enzymes_panel.rows(revision, c), view.set);
+                let parts = bios_ui::contents_panel::listed_parts(c);
+                let binders = self.binder_rows();
+                let given = bios_ui::contents_panel::Given {
+                    selection: self.ed.cursor.selection,
+                    splice_scan: self.ed.pane.layers.splice_scan,
+                    parts: &parts,
+                    binders: &binders,
+                    once: &once,
+                };
+                let outcome = self.ed.pane.contents_panel.show(ui, rect, c, &given);
                 match outcome {
                     Some(ContentsOutcome::Close) => self.ed.pane.side = None,
-                    Some(ContentsOutcome::Layers(layers)) => self.set_layers(layers),
+                    Some(ContentsOutcome::Enzymes) => self.ed.pane.side = Some(Side::Enzymes),
                     Some(ContentsOutcome::Select(start, end)) => self.select_span(start, end),
                     Some(ContentsOutcome::Feature(index)) => {
                         let span = self.opened.as_ref().and_then(|o| o.construct.features.get(index)).map(|f| (f.start, f.end));

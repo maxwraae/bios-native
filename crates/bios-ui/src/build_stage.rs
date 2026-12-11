@@ -166,7 +166,7 @@ pub fn as_tsv(list: &[Row<'_>]) -> String {
 }
 
 fn table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>], copy: bool) -> (Option<usize>, Option<Took>) {
-    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
+    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.cell);
     head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), heading, says);
     let mut took = None;
     if copy && !list.is_empty() {
@@ -303,7 +303,7 @@ fn table(ui: &mut Ui, rect: Rect, heading: &str, says: &str, list: &[Row<'_>], c
 ///
 /// Gives back the bases when Copy was pressed.
 pub fn letters_of(ui: &mut Ui, rect: Rect, heading: &str, says: &str, dna: Option<&Construct>) -> Option<String> {
-    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
+    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.cell);
     head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), heading, says);
     let dna = dna.filter(|c| !c.sequence.is_empty())?;
     let mut took = None;
@@ -327,7 +327,7 @@ pub fn letters_of(ui: &mut Ui, rect: Rect, heading: &str, says: &str, dna: Optio
 /// and the same words side by side read as a mistake rather than as a title. The sentence is said
 /// here and not in the panel too, where it stood beside this one word for word.
 pub fn method(ui: &mut Ui, rect: Rect, says: &str, about: &str, lines: &[(String, String)]) {
-    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
+    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.cell);
     head_of(ui, Rect::from_min_size(rect.min, vec2(rect.width(), HEAD_H)), "How it works", says);
     let painter = ui.painter().with_clip_rect(rect);
     let mut y = rect.top() + HEAD_H + 24.0;
@@ -388,7 +388,7 @@ const CAPTION_CLEAR: f32 = 6.0;
 
 /// Draws the stage in `rect`. Says what was pressed.
 pub fn show(ui: &mut Ui, rect: Rect, model: &Model<'_>) -> Option<Action> {
-    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.canvas);
+    ui.painter().rect_filled(rect, 0.0, theme::TOKENS.color.cell);
     let head_h = if model.costs.is_empty() { HEAD_H } else { HEAD_H + HEAD_COSTS };
     head_with(ui, Rect::from_min_size(rect.min, vec2(rect.width(), head_h)), model.heading, model.says, model.costs);
     let floor = Rect::from_min_max(pos2(rect.left(), rect.top() + head_h), rect.max);
@@ -795,8 +795,9 @@ pub fn heading_baseline(painter: &egui::Painter, top: f32) -> f32 {
     baseline_of(painter, "H", &heading_font(), top + theme::TOKENS.size.stage_heading_y)
 }
 
+/// A stage's heading: Bold, as every page's title is now.
 fn heading_font() -> egui::FontId {
-    theme::sans(theme::TOKENS.text.large)
+    theme::sans_weight(theme::TOKENS.text.title_xs, theme::Weight::Bold)
 }
 
 fn head_with(ui: &Ui, rect: Rect, heading: &str, says: &str, costs: &str) {

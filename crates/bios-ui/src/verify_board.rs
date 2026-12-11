@@ -133,7 +133,7 @@ impl Board {
     pub fn show(&mut self, ui: &mut Ui, work: Rect, model: &BoardModel, dropping: bool) -> Vec<BoardAction> {
         let mut out = Vec::new();
         let painter = ui.painter().with_clip_rect(work);
-        painter.rect_filled(work, 0.0, theme::TOKENS.color.canvas);
+        painter.rect_filled(work, 0.0, theme::TOKENS.color.cell);
         band(ui, work, &model.name);
         let cell = Rect::from_min_max(pos2(work.left(), work.top() + theme::TOKENS.size.head_h), work.max);
         if dropping {
@@ -203,7 +203,7 @@ impl Board {
         let more_w = if running { Button::label("Cancel", Material::Ghost).width(ui) } else { 34.0 };
         let field = Rect::from_min_max(pos2(group_left + group_w + 12.0, bar_top), pos2(wr - 24.0 - more_w - 12.0, bar_top + 34.0));
         let field_resp = ui.interact(field, ui.scope_id().with("board-field"), Sense::click());
-        primitives::glass(painter, field, theme::TOKENS.radius.glass);
+        primitives::float(painter, field, theme::TOKENS.radius.glass);
         icon::paint(painter, pos2(field.left() + 14.0 + 7.0, field.center().y), 14.0, lucide::FOLDER_INPUT, theme::TOKENS.color.muted);
         painter.text(
             pos2(field.left() + 14.0 + 14.0 + 8.0, field.center().y),
@@ -765,6 +765,9 @@ fn stored_title(s: &Stored) -> String {
 pub fn band(ui: &Ui, work: Rect, name: &str) {
     let painter = ui.painter().with_clip_rect(work);
     let band = Rect::from_min_max(work.min, pos2(work.right(), work.top() + theme::TOKENS.size.head_h));
+    // The tab strip's ground, as over the editor: the page under it is white, and its one tab is
+    // the page's own white reaching up into the strip.
+    painter.rect_filled(band, 0.0, theme::TOKENS.color.canvas);
     painter.line_segment(
         [pos2(band.left(), band.bottom() - 0.5), pos2(band.right(), band.bottom() - 0.5)],
         Stroke::new(1.0, theme::TOKENS.color.hairline),
@@ -778,7 +781,7 @@ pub fn band(ui: &Ui, work: Rect, name: &str) {
     painter.rect_filled(
         tab,
         CornerRadius { nw: theme::TOKENS.radius.tab as u8, ne: theme::TOKENS.radius.tab as u8, sw: 0, se: 0 },
-        theme::TOKENS.color.canvas,
+        theme::TOKENS.color.cell,
     );
     painter.line_segment([tab.left_top() + vec2(4.0, 0.0), tab.right_top() - vec2(4.0, 0.0)], Stroke::new(2.0, theme::TOKENS.color.place_verify));
     verify_kit::verification_mark(&painter, pos2(tab.left() + 18.0, tab.center().y), 15.0);

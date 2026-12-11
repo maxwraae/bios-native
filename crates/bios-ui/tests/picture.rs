@@ -70,7 +70,7 @@ fn the_ring_holds_its_backbone_its_features_its_cuts_and_what_you_are_looking_at
     assert_eq!(picture.size, (1000.0, 700.0));
     assert_eq!(picture.drawn, (0, 1199), "the whole molecule");
     // The backbone: one circle with the hairline's colour.
-    assert!(svg.contains("<circle") && svg.contains("#d2d2d7"), "the coordinate circle is drawn");
+    assert!(svg.contains("<circle") && svg.contains("#dad9d6"), "the coordinate circle is drawn");
     // What you are looking at, in the corner, as the window writes it.
     assert!(says(svg, "demo"), "{:?}", words(svg));
     assert!(says(svg, "1,200 bp · circular"), "{:?}", words(svg));

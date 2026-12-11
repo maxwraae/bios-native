@@ -1,11 +1,9 @@
 //! The side panels, run without a window: the Contents list shows what the web's does on the
-//! reference plasmid, the Features switch takes the annotations off what is drawn and a press on
-//! what is left still names the file's own feature, and the tool row's tag button asks for Contents.
+//! reference plasmid with its primers in a list of their own, the Features switch takes the
+//! annotations off what is drawn and a press on what is left still names the file's own feature.
 
 use bios_core::genbank;
-use bios_layout::pane::Focus;
-use bios_ui::canvas_tools::{self, Action, Panel, Tools};
-use bios_ui::contents_panel::listed_features;
+use bios_ui::contents_panel::{listed_features, listed_primers};
 use bios_ui::pane::{drawn, feature_in_file};
 use bios_ui::theme;
 use bios_ui::view_tab::Layers;
@@ -68,24 +66,14 @@ fn features_off_draws_only_the_primer_sites_and_a_press_maps_back_to_the_file() 
 }
 
 #[test]
-fn the_tag_button_asks_for_contents() {
-    let ctx = egui::Context::default();
-    theme::install_fonts(&ctx);
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
-    let tools = Tools { can_undo: false, can_redo: false, focus: Focus::Split, open: None, side: None };
-    // The row is 262 wide and starts at 269; the panels group is its last 67 (the layers button
-    // moved to the map's corner), the tag its second segment: 269 + 262 - 67 + 3 + 31 + 15.
-    let at = pos2(513.0, 499.0);
-    let press =
-        vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }];
-    let release = vec![Event::PointerButton { pos: at, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }];
-    let mut asked = Vec::new();
-    for events in [Vec::new(), press, release] {
-        let input = RawInput { screen_rect: Some(screen), events, ..RawInput::default() };
-        let out = ctx.run_ui(input, |ui| asked.push(canvas_tools::show(ui, pos2(531.0, 482.0), &tools).0));
-        out.drop_without_applying_deltas();
-    }
-    assert!(asked.contains(&Some(Action::Panel(Panel::Contents))), "{asked:?}");
+fn contents_lists_the_primers_on_their_own_in_the_order_they_start_with_their_direction() {
+    use bios_core::Strand;
+    let c = reference();
+    let primers: Vec<(&str, usize, usize, bool)> =
+        listed_primers(&c).iter().map(|i| &c.features[*i]).map(|f| (f.name.as_str(), f.start + 1, f.end + 1, f.strand != Strand::Reverse)).collect();
+    assert_eq!(primers, [("M13 fwd", 379, 395, true), ("M13 rev", 465, 481, false)]);
+    // Neither is in the Features list.
+    assert!(listed_features(&c, false).iter().all(|i| !c.features[*i].name.starts_with("M13")));
 }
 
 #[test]
@@ -95,7 +83,7 @@ fn a_tab_dragged_over_its_neighbour_asks_to_move_there() {
     theme::install_fonts(&ctx);
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
     let strip = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 38.0));
-    let tab = |name| Tab { name, circular: true, dirty: false };
+    let tab = |name| Tab { name, circular: true, ring: None, dirty: false };
     let tabs = [tab("a"), tab("b"), tab("c")];
     let mut state = TabStrip::default();
     // Each tab is at its least, 112 wide, from x 10, neighbours sharing a line.

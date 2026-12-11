@@ -185,7 +185,7 @@ pub fn show_with(ui: &mut Ui, trigger: Rect, layers: Layers, splice_hits: usize)
 }
 
 /// The same popover hanging DOWN from `trigger`, for the controls in the map's top right corner
-/// (`map_tools`), where there is nothing above to open into.
+/// (the editor's "•••", `editor_top`), where there is nothing above to open into.
 pub fn show_under(ui: &mut Ui, trigger: Rect, layers: Layers, splice_hits: usize) -> Option<Outcome> {
     laid(ui, trigger, layers, splice_hits, Open::Down)
 }

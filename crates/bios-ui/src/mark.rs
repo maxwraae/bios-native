@@ -313,7 +313,7 @@ pub fn icon(px: usize) -> ColorImage {
     shadow.blur(0.012 * g);
     canvas.under(&shadow.stretched(side), 0, (0.010 * s).round() as isize);
 
-    let paper = theme::TOKENS.color.canvas;
+    let paper = theme::TOKENS.color.icon_paper;
     canvas.rounded_square(ICON_TILE * s, ICON_CORNER * s, [to_linear(paper.r()), to_linear(paper.g()), to_linear(paper.b()), 1.0]);
 
     let [left, top, right, bottom] = MARK_INK;

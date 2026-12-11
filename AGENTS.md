@@ -62,8 +62,8 @@ Bios is built on ArtCraft's open libraries and follows their way of working.
 
 Bios is not an ArtCraft repository, so four rules are met differently. Nothing else is relaxed.
 
-- **Fonts (Rust rule 3).** Bios's two interface fonts live in this repository under
-  `crates/bios-ui/assets/fonts/`, each with its licence file and a row in `ATTRIBUTION.md`.
+- **Fonts (Rust rule 3).** Bios's interface font lives in this repository under
+  `crates/bios-ui/assets/fonts/`, with its licence file and a row in `ATTRIBUTION.md`.
 - **Clean room (Rust rule 2).** Bios began as a web app by the same owner. Porting that app's code,
   tests and recorded answers into this repository is the project moving its own work, not copying
   another product. The clean-room rule applies in full to SnapGene and every other
