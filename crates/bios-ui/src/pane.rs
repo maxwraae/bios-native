@@ -29,7 +29,15 @@ use crate::view_tab::Layers;
 pub struct FileView {
     pub map_style: MapStyle,
     pub map: MapView,
+    /// A ring drawn as a line for now, because its band is too short for a ring to read: the ring's
+    /// own view, to go back to just as it was.
+    pub squeezed: Option<MapView>,
 }
+
+/// Under this height a circular plasmid's map is drawn as a line; at [`RING_BACK_H`] or more it is
+/// a ring again. The gap between the two keeps a drag from flickering between them.
+pub const RING_MIN_H: f32 = 260.0;
+pub const RING_BACK_H: f32 = 290.0;
 
 impl FileView {
     /// The view a construct opens in: the topology's natural map, and the map's window as the
@@ -38,7 +46,26 @@ impl FileView {
     pub fn opening(c: &Construct) -> FileView {
         let style = MapStyle::natural(c.circular);
         let ring = style == MapStyle::Circular;
-        FileView { map_style: style, map: MapView { vp: navigate::style_jump(navigate::OPENING, ring), ring } }
+        FileView { map_style: style, map: MapView { vp: navigate::style_jump(navigate::OPENING, ring), ring }, squeezed: None }
+    }
+
+    /// A ring becomes a line while the map's band is too short for it, and a ring again once there
+    /// is room (Max, 2026-12-11: "when it becomes too cramped for the circle, it just turns
+    /// linear"). Only a ring squeezed into a line goes back; a line chosen in the menu stays one.
+    /// The line shows the whole plasmid, and the ring comes back turned and zoomed as it was.
+    pub fn fit_to(&mut self, band_h: f32) {
+        if self.map_style == MapStyle::Circular && band_h < RING_MIN_H {
+            let ring = self.map;
+            self.map_style = MapStyle::Linear;
+            let whole =
+                bios_layout::overview::viewport::Viewport { center: 0.5, width: 1.0, projection: bios_layout::overview::viewport::Projection::Line };
+            self.map = MapView { vp: navigate::normalize(whole, false), ring: false };
+            self.squeezed = Some(ring);
+        } else if let Some(ring) = self.squeezed.filter(|_| band_h >= RING_BACK_H) {
+            self.map_style = MapStyle::Circular;
+            self.map = ring;
+            self.squeezed = None;
+        }
     }
 
     /// The ring and line buttons. Fold is not drawn natively; it never becomes the style.
@@ -48,6 +75,7 @@ impl FileView {
         }
         let ring = style == MapStyle::Circular;
         self.map_style = style;
+        self.squeezed = None;
         self.map = MapView { vp: navigate::style_jump(self.map.vp, ring), ring };
     }
 }
@@ -342,18 +370,21 @@ pub fn band_rect(pane: Rect, band: Band) -> Rect {
 /// puts the split back at half. Returns the focus and the map's share it asks for. `pane` is the
 /// whole pane, `seam_h` the seam's height and `focus` the pane's focus now.
 pub fn split_handle(ui: &mut Ui, rect: Rect, pane: Rect, seam_h: f32, focus: Focus) -> Option<(Focus, f64)> {
+    let t = theme::TOKENS.grip;
+    // Taller to take hold of than it is drawn, so it is easy to find with the pointer (Max,
+    // 2026-12-11: "make it a bit clearer and easier to drag up and down").
+    let hold = rect.expand2(vec2(0.0, (t.hold - rect.height()).max(0.0) / 2.0));
     let response = ui
-        .interact(rect, ui.scope_id().with("split-handle"), Sense::click_and_drag())
+        .interact(hold, ui.scope_id().with("split-handle"), Sense::click_and_drag())
         .on_hover_text("Drag to resize, all the way to give one side the pane. Double-click for half.");
     let painter = ui.painter();
     let active = response.hovered() || response.dragged();
     if focus == Focus::Split {
         painter.hline(rect.left()..=rect.right(), rect.center().y, Stroke::new(1.0, theme::TOKENS.color.hairline));
     }
-    if active || focus != Focus::Split {
-        let grip = if active { theme::TOKENS.color.muted } else { theme::TOKENS.color.hairline_strong };
-        painter.rect_filled(Rect::from_center_size(rect.center(), vec2(34.0, 4.0)), CornerRadius::from(theme::TOKENS.radius.bar), grip);
-    }
+    // The grip always stands on the line, a little bigger and darker while it is held or hovered.
+    let (size, grip) = if active { (t.size_active, theme::TOKENS.color.muted) } else { (t.size, theme::TOKENS.color.hairline_strong) };
+    painter.rect_filled(Rect::from_center_size(rect.center(), size), CornerRadius::from(theme::TOKENS.radius.pill), grip);
     if active {
         ui.ctx().set_cursor_icon(CursorIcon::ResizeRow);
     }

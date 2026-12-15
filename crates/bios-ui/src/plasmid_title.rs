@@ -89,24 +89,21 @@ struct Face {
     anywhere: bool,
 }
 
-/// The name: the page title, Bold at `title`, in ink.
+/// The name: Bold at `card_title`, in ink, the size a feature's name has on its card. Well under
+/// the page titles elsewhere: the tab names it already, and the plasmid is what is looked at (Max,
+/// 2026-12-11, and a size smaller again on 2026-12-14: "it is too big").
 fn name_face() -> Face {
     Face {
-        font: theme::sans_weight(theme::TOKENS.text.title, theme::Weight::Bold),
-        line_height: theme::TOKENS.text.title * 1.15,
+        font: theme::sans_weight(theme::TOKENS.text.card_title, theme::Weight::Bold),
+        line_height: theme::TOKENS.text.card_title * 1.15,
         color: theme::TOKENS.color.ink,
         anywhere: true,
     }
 }
 
-/// The line under the name: the sans at `body`, muted.
+/// The line under the name: the sans at `ui`, muted.
 fn line_face() -> Face {
-    Face {
-        font: theme::sans(theme::TOKENS.text.body),
-        line_height: theme::TOKENS.text.body * 1.35,
-        color: theme::TOKENS.color.muted,
-        anywhere: false,
-    }
+    Face { font: theme::sans(theme::TOKENS.text.ui), line_height: theme::TOKENS.text.ui * 1.35, color: theme::TOKENS.color.muted, anywhere: false }
 }
 
 /// The line under the name: the length and shape, then the file's sentence when it has one.
@@ -143,21 +140,68 @@ fn ground(painter: &Painter, rect: Rect) {
     );
 }
 
-/// Draws the title in the corner of `rect`, the work's cell.
-pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
+/// The name being retyped in place, and whether its field has taken the keys yet.
+#[derive(Clone, Debug, Default)]
+struct Retyping {
+    text: String,
+    focused: bool,
+}
+
+/// Draws the title in the corner of `rect`, the work's cell. With `renamable`, a click on the name
+/// retypes it in place, as the project's name is (Max, 2026-12-11): ⏎ or a press away gives the
+/// new name back, Escape leaves it as it was.
+pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct, renamable: bool) -> Option<String> {
     if construct.name.is_empty() && construct.is_empty() {
-        return;
+        return None;
     }
+    let mut renamed = None;
     let painter = ui.painter().with_clip_rect(rect);
     let width = MAX_W.min(rect.width() * 0.38).max(0.0);
     let left = rect.left() + LEFT;
     let mut y = rect.top() + TOP;
     let pinned_id = ui.scope_id().with("plasmid-title-pinned");
 
-    if !construct.name.is_empty() {
+    let retyping_id = ui.scope_id().with("plasmid-title-retyping");
+    let retyping = ui.data(|d| d.get_temp::<Retyping>(retyping_id)).filter(|_| renamable);
+    if let Some(mut typing) = retyping {
+        let face = name_face();
+        let field = Rect::from_min_size(pos2(left, y), vec2(width, face.line_height));
+        ground_field(&painter, field);
+        let edit = egui::TextEdit::singleline(&mut typing.text)
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .font(face.font)
+            .text_color(theme::TOKENS.color.ink)
+            .desired_width(field.width());
+        let response = ui.put(field, edit);
+        if !typing.focused {
+            response.request_focus();
+            typing.focused = true;
+        }
+        let escaped = ui.input(|i| i.key_pressed(egui::Key::Escape)) && (response.has_focus() || response.lost_focus());
+        if escaped || response.lost_focus() {
+            ui.data_mut(|d| d.remove::<Retyping>(retyping_id));
+            let typed = typing.text.trim().to_string();
+            if !escaped && !typed.is_empty() && typed != construct.name {
+                renamed = Some(typed);
+            }
+        } else {
+            ui.data_mut(|d| d.insert_temp(retyping_id, typing));
+        }
+        y = field.bottom();
+    } else if !construct.name.is_empty() {
         let shut = wrapped(ui, &construct.name, name_face(), width, 2);
         let shut_rect = Rect::from_min_size(pos2(left, y), shut.size());
-        let hovered = ui.interact(shut_rect, ui.scope_id().with("plasmid-title-name"), Sense::hover()).on_hover_text(&construct.name).hovered();
+        let sense = if renamable { Sense::click() } else { Sense::hover() };
+        let tip = if renamable { format!("{} · click to rename", construct.name) } else { construct.name.clone() };
+        let response = ui.interact(shut_rect, ui.scope_id().with("plasmid-title-name"), sense).on_hover_text(tip);
+        if renamable && response.hovered() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+        }
+        if renamable && response.clicked() {
+            ui.data_mut(|d| d.insert_temp(retyping_id, Retyping { text: construct.name.clone(), focused: false }));
+        }
+        let hovered = response.hovered();
         if hovered {
             let open = wrapped(ui, &construct.name, name_face(), width, 8);
             let open_rect = Rect::from_min_size(pos2(left, y), open.size());
@@ -173,7 +217,7 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
 
     let line = subtitle(construct);
     if line.is_empty() {
-        return;
+        return renamed;
     }
     let line_w = LINE_W.min(rect.width() * LINE_SHARE).max(0.0);
     let at = pos2(left, y + theme::TOKENS.space.xxs);
@@ -199,6 +243,16 @@ pub fn show(ui: &mut Ui, rect: Rect, construct: &Construct) {
     } else {
         painter.galley(shut_rect.min, shut, theme::TOKENS.color.muted);
     }
+    renamed
+}
+
+/// The field a name is retyped in: the cell's white with the strong hairline round it, as the
+/// project's name is retyped in the sidebar.
+fn ground_field(painter: &Painter, rect: Rect) {
+    let r = rect.expand2(vec2(theme::TOKENS.space.sm, theme::TOKENS.space.xxs));
+    let radius = CornerRadius::same(theme::TOKENS.radius.sm as u8);
+    painter.rect_filled(r, radius, theme::TOKENS.color.cell);
+    painter.rect_stroke(r, radius, egui::Stroke::new(1.0, theme::TOKENS.color.hairline_strong), egui::StrokeKind::Inside);
 }
 
 #[cfg(test)]

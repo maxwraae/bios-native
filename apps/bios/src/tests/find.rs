@@ -79,15 +79,16 @@ fn command_f_opens_the_island_and_exact_bases_go_to_the_first_place() {
     let (_, matches, _) = app.ed.find.clone().unwrap();
     assert_eq!((matches.len(), matches[0].label.as_str()), (80, "11 bp"));
     assert_eq!(app.island_sections()[0].title, "In wrap_demo · 80 places");
+    // Choosing the first place goes there, and the island stays the small search over it.
     app.island_pick(0);
-    assert!(!app.isle.island.is_open() && app.isle.stepping);
+    assert!(app.isle.island.is_open() && app.island_searching());
     assert_eq!(app.ed.cursor.selection, Some((matches[0].start, matches[0].end)));
-    let line = app.island_line();
-    assert_eq!(line.words[1].text, "1 of 80");
-    // ⏎ again goes to the next; Escape ends the search.
+    assert_eq!(app.ed.find.as_ref().map(|(bar, ..)| bar.index), Some(0), "1 of 80");
+    // ⏎ goes to the next; Escape folds the island and ends the search.
     app.island_did(bios_ui::island::Outcome::Step(1));
     assert_eq!(app.ed.cursor.selection, Some((matches[1].start, matches[1].end)));
-    app.island_did(bios_ui::island::Outcome::EndSearch);
+    app.isle.island.close();
+    app.island_did(bios_ui::island::Outcome::Closed);
     assert!(app.ed.find.is_none() && !app.isle.stepping);
 }
 
@@ -108,8 +109,8 @@ fn close_finds_the_four_places_of_the_redesign_and_steps_to_the_third() {
     );
     app.island_pick(2);
     assert_eq!(app.ed.cursor.selection, Some((920, 932)));
-    let words: String = app.island_line().words.iter().map(|w| w.text.as_str()).collect();
-    assert_eq!(words, "Match 3 of 4 · 921–933 → · 3 differences, in ori");
+    assert_eq!(app.ed.find.as_ref().map(|(bar, ..)| bar.index), Some(2), "3 of 4, and still searching");
+    assert!(app.island_searching());
     // A primer made on it keeps the bases searched for, the three that differ included.
     let searched = app.searched_oligo(920, 932).unwrap();
     assert_eq!((searched.bases.as_str(), searched.forward), ("CAGCTGGCGAAAG", true));

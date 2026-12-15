@@ -56,7 +56,10 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
             "island-sequence",
             "island-match",
             "island-selection",
-            "island-agent"
+            "island-agent",
+            "island-contents",
+            "island-primers",
+            "island-enzymes"
         ]
     );
     for screen in &screens {
@@ -151,12 +154,22 @@ fn island_state(name: &str, app: &crate::App) {
     match name {
         "island-rest" => assert!(!app.isle.island.is_open() && app.isle.island.message().is_none() && app.ed.cursor.selection.is_none()),
         "island-typing" => assert!(app.isle.island.is_open() && app.isle.island.query == "eco"),
-        "island-sequence" => assert!(app.isle.island.is_open() && app.isle.island.query == "CAGCTGGCGAAAG"),
+        "island-sequence" => {
+            assert!(app.isle.island.is_open() && app.isle.island.query == "CAGCTGGCGAAAG");
+            assert!(app.island_searching(), "bases keep the island small");
+        }
         "island-match" => {
             assert!(app.isle.stepping && app.ed.cursor.selection == Some((920, 932)), "the third place, 921–933, selected")
         }
         "island-selection" => assert_eq!(app.ed.cursor.selection, Some((145, 468))),
         "island-agent" => assert!(matches!(app.isle.island.message(), Some(bios_ui::island::Message::Agent(_)))),
+        "island-contents" => assert!(app.isle.island.is_open() && app.isle.island.list.is_none() && app.isle.island.query.is_empty()),
+        "island-primers" => {
+            assert_eq!(app.isle.island.list, Some(bios_ui::island::List::Primers));
+            let own = app.opened.as_ref().and_then(|o| o.construct.features.iter().find(|f| f.name == "M13 rev*"));
+            assert!(own.is_some_and(|f| f.note("sequence").is_some()), "the primer with a changed base keeps its own bases");
+        }
+        "island-enzymes" => assert_eq!(app.isle.island.list, Some(bios_ui::island::List::Enzymes)),
         other => panic!("{other} is not checked here"),
     }
 }

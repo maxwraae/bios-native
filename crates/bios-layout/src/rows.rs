@@ -508,5 +508,8 @@ pub fn reveal_offset(plan: &RowPlan, row: usize, scroll: f64, height: f64, foot:
     } else {
         top_at(top - clear / 3.0)
     };
+    // A row that fits the clear part is shown whole: landing a third of the way down on the top of
+    // a row above can leave a tall row's foot under what covers the view's bottom (the island).
+    let want = if bottom - top < clear && want + clear < bottom { top_from(bottom - clear).min(top) } else { want };
     Some(want.max(0.0))
 }

@@ -3,6 +3,7 @@
 
 use bios_ui::contents_panel::Outcome as ContentsOutcome;
 use bios_ui::enzymes_panel::Outcome as EnzymesOutcome;
+use bios_ui::island;
 use bios_ui::side_panel::{self, Side};
 use bios_ui::view_tab::Layers;
 use egui::Rect;
@@ -131,12 +132,19 @@ impl App {
                 match outcome {
                     Some(ContentsOutcome::Close) => self.ed.pane.side = None,
                     Some(ContentsOutcome::Enzymes) => self.ed.pane.side = Some(Side::Enzymes),
-                    Some(ContentsOutcome::Select(start, end)) => self.select_span(start, end),
+                    // What is chosen here is walked through on the island, one ‹ › at a time.
+                    Some(ContentsOutcome::Select(start, end)) => {
+                        self.select_span(start, end);
+                        if !self.start_walk(island::List::Primers, start, end, None) {
+                            self.start_walk(island::List::Enzymes, start, end, None);
+                        }
+                    }
                     Some(ContentsOutcome::Feature(index)) => {
-                        let span = self.opened.as_ref().and_then(|o| o.construct.features.get(index)).map(|f| (f.start, f.end));
-                        if let Some((start, end)) = span {
+                        let span = self.opened.as_ref().and_then(|o| o.construct.features.get(index)).map(|f| (f.start, f.end, f.name.clone()));
+                        if let Some((start, end, name)) = span {
                             self.select_span(start, end);
                             self.open_card(index);
+                            self.start_walk(island::List::Features, start, end, Some(&name));
                         }
                     }
                     Some(ContentsOutcome::RemoveBinder(index)) => self.remove_binder(index),

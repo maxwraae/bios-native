@@ -391,8 +391,8 @@ fn shown_probe(index: usize, h: &AlignHit, c: &Construct) -> Shown {
     Shown {
         index: usize::MAX,
         oligo: Some(Oligo::Probe(index)),
-        // Only its name: how it fits is the selection pill's to say, and its hover card's.
-        name: "probe".to_string(),
+        // Only its name: how it fits is the island's to say, and its hover card's.
+        name: "searched".to_string(),
         color: theme::TOKENS.color.primer_edge,
         start: (h.alignment.start % n) as i64,
         end: (h.alignment.end % n) as i64,
@@ -1465,7 +1465,7 @@ pub fn show_strip(
 /// case, and leave anything else in the strands' ink (`.seq-row-bases`).
 pub fn base_color(style: BaseStyle, base: &str) -> Color32 {
     let ink = match style {
-        BaseStyle::Calm => return theme::TOKENS.rows.muted,
+        BaseStyle::Calm => return theme::TOKENS.rows.calm,
         BaseStyle::Black => return theme::TOKENS.rows.ink,
         BaseStyle::Muted => theme::TOKENS.color.bases_muted,
         BaseStyle::Vivid => theme::TOKENS.color.bases_vivid,

@@ -15,6 +15,7 @@ use bios_project::{Actor, ConstructId, Entry};
 use bios_ui::find_bar::{self, FindBar, FindMatch, Mode, find_matches, is_enzyme};
 use bios_ui::island::{self, Doable, Item, Line, Message, Other, Outcome, Panel, Press, Section, as_bases};
 use bios_ui::selection_readout::Selected;
+use bios_ui::side_panel::Side;
 use bios_ui::sidebar::Place;
 use egui::Rect;
 use serde_json::{Value, json};
@@ -45,6 +46,11 @@ pub(crate) enum Elsewhere {
     Project(PathBuf),
 }
 
+/// What the panel's sections were made for: what is typed, Exact or Close, the plasmid's revision,
+/// the project's stamp, the place, the aligner's answer, whether the search is live, the list the
+/// panel is turned into and whether the Contents panel is open.
+type MadeFor = (String, Mode, u64, u64, Place, u64, bool, Option<island::List>, bool);
+
 /// The island's state in the window beside `bios_ui::island::Island`.
 #[derive(Default)]
 pub(crate) struct Isle {
@@ -53,9 +59,14 @@ pub(crate) struct Isle {
     pub(crate) act: Option<Act>,
     /// A choice in the panel left a search live, and the island steps through its places.
     pub(crate) stepping: bool,
+    /// One of the plasmid's lists being walked through on the island, and where in it: started
+    /// by choosing a primer, feature or enzyme from a list, on the island or in the Contents panel.
+    pub(crate) walk: Option<(island::List, usize)>,
     /// The panel's sections, what they were made for, and where each of somewhere else leads.
     sections: Vec<Section>,
-    made_for: Option<(String, Mode, u64, u64, Place, u64, bool)>,
+    made_for: Option<MadeFor>,
+    /// How many the list the panel is turned into holds, before what is typed narrows it.
+    list_count: Option<usize>,
     elsewhere: Vec<Elsewhere>,
     /// The problem last shown, to tell a new one from the one already said.
     problem_shown: Option<String>,
@@ -124,7 +135,7 @@ fn span_of(params: &Value) -> Option<(usize, usize)> {
 impl App {
     /// The work column less the side panel, when one is open beside the plasmid: what the island
     /// centres in.
-    fn island_area(&self, work: Rect) -> Rect {
+    pub(crate) fn island_area(&self, work: Rect) -> Rect {
         if self.place == Place::Edit && self.opened.is_some() { crate::content_rect(work, self.ed.pane.side.is_some()) } else { work }
     }
 
@@ -152,9 +163,30 @@ impl App {
         let line = self.island_line();
         let sections = self.isle.sections.clone();
         let bases = as_bases(&self.isle.island.query).map(|b| b.len());
-        let panel = Panel { sections: &sections, bases };
+        let list = self.isle.island.list.zip(self.isle.list_count);
+        // Bases being searched: where the place gone to is, for the small search.
+        let searched = bases.is_some() && self.place == Place::Edit;
+        let found = self.ed.find.as_ref().filter(|_| searched).map(|(bar, m, _)| (bar.index, m.clone()));
+        let plasmid = self.opened.as_ref().map(|o| o.construct.clone());
+        let searching = match (&found, &plasmid) {
+            (Some((index, matches)), Some(c)) => {
+                let here = matches.get(*index);
+                Some(island::Searching {
+                    index: *index,
+                    count: matches.len(),
+                    here,
+                    within: here.and_then(|m| island::feature_around(c, m.start, m.end)),
+                    plasmid: &c.name,
+                })
+            }
+            _ => None,
+        };
+        let panel = Panel { sections: &sections, bases, list, searching };
         let area = self.island_area(work);
-        let (outcome, drawn) = island::show(ui, area, &mut self.isle.island, &line, Some(&panel));
+        let (current, history) = self.dock_shows();
+        // Centred in what is beside an open side panel, where Undo stands too.
+        let lane = bios_ui::dock::lane(ui, area, current, history);
+        let (outcome, drawn) = island::show(ui, area, lane, &mut self.isle.island, &line, Some(&panel));
         self.isle.drawn = Some(drawn);
         if let Some(outcome) = outcome {
             self.island_did(outcome);
@@ -208,7 +240,9 @@ impl App {
             arrived = self.ed.oligos.aligner.want(ctx, &opened.construct, self.revision, close.cloned());
         }
         let stamp = self.stamp;
-        let key = (query.clone(), mode, self.revision, stamp, self.place, self.ed.oligos.aligner.changed, live);
+        let list = self.isle.island.list;
+        let side = self.ed.pane.side.is_some();
+        let key = (query.clone(), mode, self.revision, stamp, self.place, self.ed.oligos.aligner.changed, live, list, side);
         if self.isle.made_for.as_ref() == Some(&key) && !arrived {
             return;
         }
@@ -217,11 +251,23 @@ impl App {
         if self.place == Place::Edit && self.opened.is_some() {
             match &bases {
                 Some(bases) => {
+                    let gone_to = |find: &Option<(FindBar, Vec<FindMatch>, u64)>| {
+                        find.as_ref().and_then(|(bar, m, _)| m.get(bar.index)).map(|m| (m.start, m.end))
+                    };
+                    let before = gone_to(&self.ed.find);
                     let index = self.ed.find.as_ref().filter(|(bar, ..)| bar.query == *bases && bar.mode == mode).map_or(0, |(bar, ..)| bar.index);
                     let matches = self.island_matches(bases, mode);
                     let mut bar = FindBar::new(bases.clone(), mode);
                     bar.index = index.min(matches.len().saturating_sub(1));
                     self.ed.find = Some((bar, matches, self.revision));
+                    // As the bases are typed, the place they are found is gone to and selected,
+                    // with no ⏎ needed: the island stays small so it can be seen (Max, 2026-12-11).
+                    // Close's answer comes back a moment later and its ribbons make the row taller,
+                    // so it is brought into view again then.
+                    let now = gone_to(&self.ed.find);
+                    if now.is_some() && (now != before || arrived) && self.isle.island.is_open() {
+                        self.go_to_match();
+                    }
                 }
                 None if !self.isle.stepping => {
                     self.ed.find = None;
@@ -236,6 +282,18 @@ impl App {
         self.isle.elsewhere = elsewhere;
         let none = bases.as_ref().filter(|b| b.len() >= 8 && self.session.is_some()).map(|_| "None of the other plasmids has it exactly.");
         let plasmid = self.opened.as_ref().map(|o| &o.construct).filter(|_| self.place == Place::Edit);
+        let (features, primers, once) = match plasmid {
+            Some(c) => {
+                let view = self.ed.pane.cut_view;
+                let once = bios_ui::enzymes_panel::once_rows(self.ed.pane.enzymes_panel.rows(self.revision, c), view.set);
+                (bios_ui::contents_panel::listed_features(c, self.ed.pane.layers.splice_scan), bios_ui::contents_panel::listed_primers(c), once)
+            }
+            None => Default::default(),
+        };
+        // The entries stay while the Contents panel is open: the island is where the lists are
+        // walked through, whichever side they were opened from.
+        let contents = island::Contents { list, features: &features, primers: &primers, once: &once, entries: true };
+        self.isle.list_count = list.map(|l| contents.count(l));
         self.isle.sections = island::sections(&island::Ask {
             query: &query,
             plasmid,
@@ -244,7 +302,35 @@ impl App {
             others_title: &others_title,
             others: &others,
             none_elsewhere: none,
+            contents: plasmid.map(|_| contents),
         });
+    }
+
+    /// The island is the small search for bases, which stands taller than one line.
+    pub(crate) fn island_searching(&self) -> bool {
+        let island = &self.isle.island;
+        self.place == Place::Edit && island.is_open() && !island.expanded && as_bases(&island.query).is_some()
+    }
+
+    /// What the rows draw of the live search for bases: Close's fits as the aligner found them
+    /// (each with its runs, so the bases that differ show), or else the exact places. Nothing when
+    /// no search for bases is live.
+    pub(crate) fn searched_ribbons(&self, revision: u64) -> (Vec<bios_ui::rows::Found>, Vec<bios_core::find_align::AlignHit>) {
+        let live = self.isle.island.is_open() || self.isle.stepping;
+        let Some((bar, matches, _)) = self.ed.find.as_ref().filter(|_| live && self.place == Place::Edit) else {
+            return (Vec::new(), Vec::new());
+        };
+        let Some(bases) = as_bases(&bar.query) else {
+            return (Vec::new(), Vec::new());
+        };
+        let hits = if bar.mode == Mode::Close { self.ed.oligos.aligner.hits_for(revision, &bases).map(<[_]>::to_vec) } else { None };
+        match hits {
+            Some(hits) if !hits.is_empty() => (Vec::new(), hits),
+            _ => {
+                let exact = matches.iter().filter(|m| m.differences == 0);
+                (exact.map(|m| bios_ui::rows::Found { start: m.start, end: m.end, forward: m.forward }).collect(), Vec::new())
+            }
+        }
     }
 
     /// The places `bases` are in the open plasmid as `mode` finds them: Close from the aligner's
@@ -347,6 +433,11 @@ impl App {
         if self.isle.stepping && stepping.is_none() {
             self.isle.stepping = false;
         }
+        let walking = if stepping.is_none() { self.walk_line() } else { None };
+        if walking.is_none() {
+            self.isle.walk = None;
+        }
+        let stepping = stepping.or(walking);
         let selection = match (&self.opened, self.ed.cursor.selection) {
             (Some(opened), Some((start, end))) if self.place == Place::Edit => {
                 Some(((start, end), Line::selection(&Selected::of(&opened.construct, start, end))))
@@ -385,6 +476,13 @@ impl App {
         match outcome {
             Outcome::Typed => self.isle.stepping = false,
             Outcome::Mode(_) => {}
+            Outcome::Back => self.isle.island.back(),
+            Outcome::Expand(open) => self.isle.island.expanded = open,
+            Outcome::Side(list) => {
+                // The enzymes go to the panel's enzyme view, the others to Contents itself.
+                self.ed.pane.side = Some(if list == island::List::Enzymes { Side::Enzymes } else { Side::Contents });
+                self.isle.island.close();
+            }
             Outcome::Closed => {
                 if !self.isle.stepping {
                     self.ed.find = None;
@@ -392,7 +490,9 @@ impl App {
                 }
             }
             Outcome::Pick(index) => self.island_pick(index),
+            Outcome::Step(by) if self.isle.walk.is_some() => self.walk_step(by),
             Outcome::Step(by) => self.island_step(by),
+            Outcome::EndSearch if self.isle.walk.is_some() => self.isle.walk = None,
             Outcome::EndSearch => self.island_end_search(),
             Outcome::Press(press) => self.island_press(press),
         }
@@ -405,14 +505,106 @@ impl App {
         self.ed.oligos.aligner.clear();
     }
 
+    /// The rows of one of the open plasmid's lists, as they are walked through: each one's name and
+    /// its bases, 0-based inclusive, in the order the lists show them.
+    fn walk_rows(&mut self, list: island::List) -> Vec<(String, usize, usize)> {
+        let Some(c) = self.opened.as_ref().map(|o| o.construct.clone()) else {
+            return Vec::new();
+        };
+        let feature =
+            |i: &usize| c.features.get(*i).map(|f| (if f.name.is_empty() { "(unnamed)".to_string() } else { f.name.clone() }, f.start, f.end));
+        match list {
+            island::List::Primers => bios_ui::contents_panel::listed_primers(&c).iter().filter_map(feature).collect(),
+            island::List::Features => {
+                bios_ui::contents_panel::listed_features(&c, self.ed.pane.layers.splice_scan).iter().filter_map(feature).collect()
+            }
+            island::List::Enzymes => {
+                let set = self.ed.pane.cut_view.set;
+                let once = bios_ui::enzymes_panel::once_rows(self.ed.pane.enzymes_panel.rows(self.revision, &c), set);
+                once.into_iter().map(|e| (e.name.to_string(), e.start, e.end)).collect()
+            }
+        }
+    }
+
+    /// The walk's line, while what it went to is still what is selected.
+    fn walk_line(&mut self) -> Option<Line> {
+        let (list, index) = self.isle.walk?;
+        let rows = self.walk_rows(list);
+        let (name, start, end) = rows.get(index)?.clone();
+        (self.ed.cursor.selection == Some((start, end))).then(|| Line::walking(list, &name, index, rows.len(), start, end))
+    }
+
+    /// Starts walking through `list` at the row over `start`..=`end` (named `name`, when given, for
+    /// two rows over the same bases). False when no row of it is there.
+    pub(crate) fn start_walk(&mut self, list: island::List, start: usize, end: usize, name: Option<&str>) -> bool {
+        let rows = self.walk_rows(list);
+        let at = rows.iter().position(|(n, s, e)| (*s, *e) == (start, end) && name.is_none_or(|name| n == name));
+        if let Some(at) = at {
+            self.isle.stepping = false;
+            self.isle.walk = Some((list, at));
+        }
+        at.is_some()
+    }
+
+    /// The next or the one before in the list being walked through, round from the end.
+    fn walk_step(&mut self, by: i32) {
+        let Some((list, index)) = self.isle.walk else { return };
+        let rows = self.walk_rows(list);
+        if rows.is_empty() {
+            return;
+        }
+        let n = rows.len() as i64;
+        let next = usize::try_from((index as i64 + i64::from(by)).rem_euclid(n)).unwrap_or(0);
+        if let Some((_, start, end)) = rows.get(next).cloned() {
+            self.select_span(start, end);
+            self.isle.walk = Some((list, next));
+        }
+    }
+
     /// One of the panel's rows was chosen.
     pub(crate) fn island_pick(&mut self, index: usize) {
         let Some(item) = island::choosable(&self.isle.sections).get(index).map(|i| (*i).clone()) else {
             return;
         };
+        if let Item::List { list, .. } = item {
+            self.isle.island.browse(list);
+            return;
+        }
+        // A place chosen from the full list is gone to, and the island folds back into the small
+        // search, still searching.
+        if let Item::Place { index, .. } = item {
+            if let Some((bar, ..)) = self.ed.find.as_mut() {
+                bar.index = index;
+            }
+            self.isle.island.expanded = false;
+            // The field keeps the keys: a ⌫ meant for the bases typed must never reach the place
+            // just selected in the plasmid.
+            self.isle.island.focus();
+            self.go_to_match();
+            return;
+        }
+        let from = self.isle.island.list;
         self.isle.island.close();
+        // Chosen from one of the lists: it is selected, and the list is walked through from there.
+        if let Some(list) = from {
+            let (start, end, name) = match &item {
+                Item::Feature { index, .. } | Item::Primer { index, .. } => {
+                    let Some(f) = self.opened.as_ref().and_then(|o| o.construct.features.get(*index)) else { return };
+                    (f.start, f.end, f.name.clone())
+                }
+                Item::Enzyme { name, .. } => {
+                    let Some((_, s, e)) = self.walk_rows(list).into_iter().find(|(n, ..)| n == name) else { return };
+                    (s, e, (*name).to_string())
+                }
+                _ => return,
+            };
+            self.select_span(start, end);
+            self.start_walk(list, start, end, Some(&name));
+            return;
+        }
         match item {
-            Item::Feature { index, .. } => {
+            Item::List { .. } => {}
+            Item::Feature { index, .. } | Item::Primer { index, .. } => {
                 let span = self.opened.as_ref().and_then(|o| o.construct.features.get(index)).map(|f| (f.start, f.end));
                 if let (Some((start, end)), Some(opened)) = (span, self.opened.as_mut()) {
                     opened.editing.select(start, end);
@@ -515,11 +707,16 @@ impl App {
         }
         self.ed.anchor = None;
         self.show_editing(None, true);
+        // Brought into view even when it was selected already: the search's ribbons may have made
+        // its row taller since, and part of it gone under the island.
+        self.ed.cursor.reveal = Some(m.start);
     }
 
     /// One of the line's buttons.
     pub(crate) fn island_press(&mut self, press: Press) {
         match press {
+            Press::Previous if self.isle.walk.is_some() => self.walk_step(-1),
+            Press::Next if self.isle.walk.is_some() => self.walk_step(1),
             Press::Previous => self.island_step(-1),
             Press::Next => self.island_step(1),
             Press::Primer | Press::Feature => {

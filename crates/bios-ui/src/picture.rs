@@ -84,7 +84,7 @@ fn paint(ui: &mut egui::Ui, rect: Rect, ask: &Ask<'_>) -> ((i64, i64), f64) {
     let view = MapView { vp: window_on(c, ask.start, ask.end, ring), ring };
     // The cuts the editor shows at rest: the workhorse enzymes that cut this construct once.
     let drawn = map::draw_with(&painter, rect, c, view, &rows::default_cut_sites(c), None);
-    plasmid_title::show(ui, rect, c);
+    plasmid_title::show(ui, rect, c, false);
     let l = length(c);
     let seen = visible_range(view.vp, l);
     // A whole ring's window starts half a turn before twelve o'clock and comes back round to it;

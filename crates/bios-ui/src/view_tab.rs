@@ -22,8 +22,8 @@ use crate::theme::{self, Weight};
 /// `editor/layers.ts` (`BaseStyle`, `BASE_STYLE_ROWS`), in the order the popover lists them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum BaseStyle {
-    /// One quiet grey, so colour lives only where it means something. The default
-    /// (`BASE_STYLE_DEFAULT`).
+    /// One quiet dark grey, so colour lives only where it means something. The default: the old
+    /// mid grey was hard to read and the ink too black (feedback, 2026-12-14).
     #[default]
     Calm,
     Muted,
