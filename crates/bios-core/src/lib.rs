@@ -34,6 +34,7 @@ pub mod plan;
 pub mod primer;
 pub mod primer_binding;
 pub mod primer_design;
+pub mod primer_oligo;
 pub mod primer_quality;
 pub mod quantities;
 pub mod reads;

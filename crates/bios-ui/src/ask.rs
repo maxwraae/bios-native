@@ -109,6 +109,13 @@ pub struct Ask {
     focused: bool,
     /// The selection it was opened for (first and last base); another selection lets it go.
     pub span: Option<(usize, usize)>,
+    /// A primer's oligo as it will be ordered, 5'→3'. It opens holding what the selection reads,
+    /// and whatever is typed over it is kept: a 5' tail that anneals to nothing, a changed base in
+    /// the middle. Empty with no selection, and then the oligo alone says where the primer goes.
+    pub sequence: String,
+    /// What `sequence` was filled with, so that turning the primer over turns untouched bases over
+    /// with it and leaves edited ones exactly as they were typed.
+    filled: String,
 }
 
 impl Ask {
@@ -124,6 +131,8 @@ impl Ask {
             all_targets: false,
             focused: false,
             span: None,
+            sequence: String::new(),
+            filled: String::new(),
         }
     }
 
@@ -131,6 +140,32 @@ impl Ask {
     pub fn over(mut self, span: (usize, usize)) -> Ask {
         self.span = Some(span);
         self
+    }
+
+    /// The same sheet holding `bases`: what the selection reads, 5'→3' the way the primer reads.
+    pub fn holding(mut self, bases: String) -> Ask {
+        self.filled = bases.clone();
+        self.sequence = bases;
+        self
+    }
+
+    /// Turns the primer over. Bases still as they were filled turn over with it, because they are
+    /// the selection read the other way; bases that were typed are the person's and are left alone.
+    pub fn turn(&mut self, forward: bool) {
+        if self.forward == forward {
+            return;
+        }
+        self.forward = forward;
+        if self.sequence == self.filled {
+            self.filled = bios_core::seq::revcomp(&self.filled);
+            self.sequence = self.filled.clone();
+        }
+    }
+
+    /// The oligo as it will be saved: spacing and case cleaned off what was typed. Empty when
+    /// nothing was typed, which for a primer means "the bases the footprint reads".
+    pub fn oligo(&self) -> String {
+        self.sequence.split_whitespace().collect::<String>().to_uppercase()
     }
 
     /// The same sheet offering `targets` to serve, the nearest to `span` (first and last base)
@@ -274,12 +309,25 @@ pub fn show(
                             .font(theme::sans(theme::TOKENS.text.body)),
                     );
                 }
+                // The oligo itself, so a primer that does not match the plasmid can be typed here
+                // and nowhere else: a 5' tail, a changed base, both. It wraps rather than scrolls,
+                // because an oligo you cannot see all of is one you cannot check.
+                if ask.what == What::Primer {
+                    ui.add(
+                        egui::TextEdit::multiline(&mut ask.sequence)
+                            .hint_text("Paste the oligo, 5' to 3'")
+                            .frame(well())
+                            .desired_rows(2)
+                            .desired_width(f32::INFINITY)
+                            .font(theme::mono(theme::TOKENS.text.body)),
+                    );
+                }
                 ui.horizontal(|ui| {
                     if pick(ui, "top strand →", ask.forward) {
-                        ask.forward = true;
+                        ask.turn(true);
                     }
                     if pick(ui, "← bottom strand", !ask.forward) {
-                        ask.forward = false;
+                        ask.turn(false);
                     }
                 });
                 if let Some((words, warn, flags)) = verdict.filter(|_| ask.what == What::Primer) {

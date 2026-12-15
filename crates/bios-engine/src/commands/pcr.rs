@@ -10,7 +10,7 @@ use bios_core::{Construct, Feature, Segment, Strand};
 use serde_json::{Value, json};
 
 use super::files::created;
-use super::primers::{find_primer, oligo};
+use super::primers::{find_primer, laid};
 use super::read::gc_percent;
 use super::sequence::{bases, new_bios_id};
 use super::{PLASMID, feature_summary};
@@ -73,16 +73,21 @@ fn chosen(c: &Construct, args: &Args, role: &str) -> Result<PcrPrimer, Failure> 
         let Some(f) = c.features.get(index) else {
             return fail("that primer is gone");
         };
-        if stated_tail.is_some_and(|tail| tail != 0) {
-            return fail(format!("{} is a primer on the plasmid, which is its footprint and has no tail; leave {role}_tail out", f.name));
+        // A primer on the plasmid carries its own bases, and those bases say how long its tail is:
+        // its footprint is the stretch that anneals, and anything 5' of that anneals to nothing.
+        // Nothing is guessed here, so a stated tail is only ever allowed to agree.
+        let laid = laid(c, f);
+        if stated_tail.is_some_and(|tail| i64::try_from(laid.tail).is_ok_and(|own| own != tail)) {
+            return fail(format!("{} is a primer on the plasmid, and its own bases say its tail is {}; leave {role}_tail out", f.name, laid.tail));
         }
         return Ok(PcrPrimer {
             id: refs::bios_note(f, "id").map(str::to_owned),
             name: Some(f.name.clone()),
-            bases: oligo(c, f),
+            bases: laid.oligo,
             start: f.start as i64,
             end: f.end as i64,
             forward: f.strand != Strand::Reverse,
+            tail_length: laid.tail,
             ..PcrPrimer::default()
         });
     }

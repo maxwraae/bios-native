@@ -370,6 +370,59 @@ fn a_primer_keeps_bases_that_do_not_match_the_plasmid_and_says_where() {
 }
 
 #[test]
+fn a_primer_keeps_a_five_prime_tail_that_anneals_to_nothing() {
+    let (_dir, s, version) = with("pUC19.gb");
+    // On a footprint: the footprint is the stretch that anneals, and the tail hangs off it.
+    let anneals = bases(&s, "pUC19", 400, 429);
+    let tailed = format!("GAATTCGCGG{anneals}");
+    let a = s
+        .execute("add_primer", &json!({ "plasmid": "pUC19", "version": version, "name": "arm", "sequence": tailed, "start": 400, "end": 429 }))
+        .unwrap();
+    assert_eq!(a["primer"]["location"], "400..429", "the footprint is where it anneals, not where its tail lies");
+    assert_eq!(a["primer"]["bases"], tailed, "the whole oligo is what is ordered");
+    assert_eq!(a["primer"]["tail"], json!(10));
+    assert_eq!(a["primer"]["anneals"], anneals);
+    assert!(a["primer"].get("mismatches").is_none(), "a tail stands on no column, so it disagrees with nothing: {a}");
+    assert_eq!(a["primer"]["binding_sites"], json!(1), "where it binds is asked of the stretch that anneals");
+    assert!(text(&a["changes"][0]).contains("10-base 5' tail"), "{a}");
+
+    // Alone, the tail is kept off the template rather than laid over the plasmid's own bases.
+    let anneals = bases(&s, "pUC19", 300, 329);
+    let b = s
+        .execute("add_primer", &json!({ "plasmid": "pUC19", "version": a["version"], "name": "arm2", "sequence": format!("CTCGAGTTTT{anneals}") }))
+        .unwrap();
+    assert_eq!(b["primer"]["location"], "300..329", "the footprint is not widened over the tail");
+    assert_eq!(b["primer"]["tail"], json!(10));
+
+    // A tail and a change at once: the changes are counted along the whole oligo.
+    let anneals = changed_at(&bases(&s, "pUC19", 500, 529), &[14]);
+    let c = s
+        .execute(
+            "add_primer",
+            &json!({ "plasmid": "pUC19", "version": b["version"], "name": "both", "sequence": format!("GGTCTC{anneals}"), "start": 500, "end": 529 }),
+        )
+        .unwrap();
+    assert_eq!(c["primer"]["tail"], json!(6));
+    assert_eq!(c["primer"]["mismatches"], json!([21]), "the fifteenth annealed base is the twenty-first of the oligo");
+
+    // Fewer bases than its footprint still says nothing about which columns they stand on.
+    let short = s.execute(
+        "add_primer",
+        &json!({ "plasmid": "pUC19", "version": c["version"], "name": "x", "sequence": "ACGTACGT", "start": 600, "end": 619 }),
+    );
+    assert!(short.unwrap_err().0.contains("8 bases and the footprint 20"));
+
+    // The tail ends up in the product, which is the whole point of putting one on a primer.
+    let back = bios_core::seq::revcomp(&bases(&s, "pUC19", 700, 729));
+    let d = s.execute("add_primer", &json!({ "plasmid": "pUC19", "version": c["version"], "name": "rev", "sequence": back })).unwrap();
+    let pcr = s.execute("simulate_pcr", &json!({ "plasmid": "pUC19", "forward": "arm", "reverse": "rev" })).unwrap();
+    let product = text(&pcr["product"]["sequence"]);
+    assert!(product.starts_with("GAATTCGCGG"), "the product carries the tail: {product}");
+    assert_eq!(product.len(), 730 - 400 + 10, "the copied stretch plus the ten bases the tail adds");
+    let _ = d;
+}
+
+#[test]
 fn a_plasmid_made_from_a_range_brings_its_features_and_remembers_its_parent() {
     let (_dir, s, _) = with("pUC19.gb");
     // The lac operator is 489..505, the lac promoter 513..543 and the CAP site 554..579, all on the bottom strand.

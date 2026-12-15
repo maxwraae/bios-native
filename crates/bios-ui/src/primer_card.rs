@@ -16,6 +16,8 @@ use crate::theme;
 /// Above this length a "primer" is a fragment, and its 3' design flags would be noise.
 const QUALITY_MAX: usize = 60;
 const MAX_W: f32 = 360.0;
+/// How many mismatch places the card names before it only counts them.
+const MOST_PLACES: usize = 4;
 
 /// What the card says about one primer.
 #[derive(Clone, Debug, PartialEq)]
@@ -31,23 +33,33 @@ pub struct PrimerFacts {
     pub sites: usize,
     /// The design flags, for an oligo short enough to have them.
     pub flags: Option<Vec<String>>,
+    /// How many of its 5' bases anneal to nothing.
+    pub tail: usize,
+    /// Where along the oligo it does not pair with the plasmid.
+    pub changes: Vec<usize>,
 }
 
 impl PrimerFacts {
     /// The facts of the construct's `index`th feature, when it is a primer.
     pub fn of(c: &Construct, index: usize) -> Option<PrimerFacts> {
         let f = c.features.get(index).filter(|f| f.kind == "primer_bind")?;
-        let bases = crate::rows::primer_bases(f, &c.sequence)?;
+        let laid = bios_core::primer_oligo::laid(f, &c.sequence)?;
         let options = PrimerSearchOptions { circular: c.circular, ..PrimerSearchOptions::default() };
-        let sites = find_primer_sites(&c.sequence, &bases, options).map_or(0, |found| found.len());
+        // Asked of the stretch that anneals: a tail binds nothing, and counting it would make
+        // every primer that carries one look as though it bound nowhere at all.
+        let sites = find_primer_sites(&c.sequence, laid.annealed(), options).map_or(0, |found| found.len());
         Some(PrimerFacts {
             name: f.name.clone(),
             forward: f.strand != Strand::Reverse,
-            tm: tm(&bases, DNA_TM_DEFAULTS.concentration_nm, DNA_TM_DEFAULTS.sodium_mm),
-            gc: (gc_content(&bases) + 0.5).floor() as i64,
+            // The temperature that matters is the one the annealed stretch melts at: a tail is not
+            // in the duplex of the first round, so counting it would promise a hotter anneal.
+            tm: tm(laid.annealed(), DNA_TM_DEFAULTS.concentration_nm, DNA_TM_DEFAULTS.sodium_mm),
+            gc: (gc_content(&laid.oligo) + 0.5).floor() as i64,
             sites,
-            flags: (bases.len() <= QUALITY_MAX).then(|| primer_flags(&bases).warnings),
-            bases,
+            flags: (laid.oligo.len() <= QUALITY_MAX).then(|| primer_flags(&laid.oligo).warnings),
+            tail: laid.tail,
+            changes: laid.changes,
+            bases: laid.oligo,
         })
     }
 
@@ -61,11 +73,28 @@ impl PrimerFacts {
         ]
     }
 
-    /// The status line: uniqueness, then the design verdict. Each with whether it warns.
+    /// The status line: how it departs from the plasmid, then uniqueness, then the design verdict.
+    /// Each with whether it warns.
+    ///
+    /// A tail and a change are not faults — a mutagenic primer and a Gibson arm are the whole point
+    /// of letting a primer disagree — but they are the first thing to know about an oligo that
+    /// does, so they lead, and they are marked so they stand out from the plain facts.
     pub fn status(&self) -> Vec<(String, bool)> {
+        let mut out = Vec::new();
+        if self.tail > 0 {
+            out.push((format!("{} nt 5' tail", self.tail), true));
+        }
+        if !self.changes.is_empty() {
+            let n = self.changes.len();
+            let word = format!("{n} mismatch{}", if n > 1 { "es" } else { "" });
+            // Where they are, while naming them is shorter than counting them. Past a few the
+            // places are a wall of numbers that says less than the number itself.
+            let at: Vec<String> = self.changes.iter().take(MOST_PLACES).map(usize::to_string).collect();
+            out.push((if n > MOST_PLACES { word } else { format!("{word} at {}", at.join(", ")) }, true));
+        }
         let off = self.sites.saturating_sub(1);
         let unique = self.sites == 1;
-        let mut out = vec![(if unique { "unique".to_string() } else { format!("{off} off-target{}", if off > 1 { "s" } else { "" }) }, !unique)];
+        out.push((if unique { "unique".to_string() } else { format!("{off} off-target{}", if off > 1 { "s" } else { "" }) }, !unique));
         if let Some(flags) = &self.flags {
             let n = flags.len();
             out.push((if n == 0 { "clean".to_string() } else { format!("{n} flag{}", if n > 1 { "s" } else { "" }) }, n > 0));

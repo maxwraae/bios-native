@@ -329,6 +329,40 @@ impl App {
         }
     }
 
+    /// The sheet a verb opened, above the island so it covers nothing being made. `selected` is the
+    /// selection it was opened for, and `by_selection` its verbs in the rows; a primer sheet given
+    /// an oligo and no selection has neither.
+    fn show_ask(&mut self, ui: &mut egui::Ui, pane: Rect, selected: Option<&Selected>, by_selection: Option<&selection_readout::Verbs>) {
+        let Some(mut sheet) = self.ed.ask.take() else {
+            return;
+        };
+        // A side panel keeps its strip.
+        let side = if self.ed.pane.side.is_some() { bios_ui::side_panel::WIDTH + 24.0 } else { 0.0 };
+        let room = Rect::from_min_max(pane.min, pos2(pane.right() - side, pane.bottom()));
+        // The verdict is about the oligo in the sheet, which is what will be ordered, not about the
+        // bases under the selection: a tail or a change in it is the person's whole point. Where
+        // else it binds is known only for the selection's own bases; a typed oligo may sit anywhere.
+        let typed = sheet.oligo();
+        let bases = if typed.is_empty() { selected.map(|s| s.bases.clone()) } else { Some(typed) };
+        let sites = selected.and_then(|s| s.sites).filter(|_| bases.as_deref() == selected.map(|s| s.bases.as_str()));
+        let verdict = (sheet.what == ask::What::Primer).then(|| bases.as_deref().and_then(|b| selection_readout::verdict(b, sites))).flatten();
+        // Over the island's verb that opened it, at the foot, where the person looks for it and
+        // off the bases it is made from; failing that, over the verbs by the selection.
+        let drawn = self.isle.drawn;
+        let island_verb = drawn.and_then(|d| if sheet.what == ask::What::Primer { d.primer } else { d.feature });
+        let point = island_verb
+            .or(drawn.map(|d| d.rect))
+            .map(|r| r.center_top())
+            .or(by_selection.map(|v| v.rect.center_top()))
+            .unwrap_or_else(|| room.center_bottom());
+        let keep: Vec<Rect> = [drawn.map(|d| d.rect), by_selection.map(|v| v.rect)].into_iter().flatten().collect();
+        match ask::show(ui, point, room.shrink(8.0), &mut sheet, verdict.as_ref(), &keep) {
+            Some(ask::Outcome::Done) => self.land(&sheet),
+            Some(ask::Outcome::Cancelled) => {}
+            None => self.ed.ask = Some(sheet),
+        }
+    }
+
     /// The two verbs by the selection's own number in the rows, and the sheet a verb opens (or the
     /// island's + Primer and + Feature do), above the island, so it covers nothing being made.
     /// (Max, 2026-12-05: the verbs "right there where I am making it"; the v1 redesign: the
@@ -338,7 +372,13 @@ impl App {
             return;
         };
         let Some((start, end)) = self.ed.cursor.selection else {
-            self.ed.ask = None;
+            // A primer sheet opened with nothing selected is waiting for an oligo, which says
+            // where it goes itself. Any other sheet was opened for a selection that is now gone.
+            if self.ed.ask.as_ref().is_some_and(|a| a.what == ask::What::Primer && a.span.is_none()) {
+                self.show_ask(ui, pane, None, None);
+            } else {
+                self.ed.ask = None;
+            }
             return;
         };
         // A new selection lets go of a sheet opened for the last one.
@@ -346,9 +386,6 @@ impl App {
             self.ed.ask = None;
         }
         let selected = Selected::of(&opened.construct, start, end);
-        // A side panel keeps its strip.
-        let side = if self.ed.pane.side.is_some() { bios_ui::side_panel::WIDTH + 24.0 } else { 0.0 };
-        let room = Rect::from_min_max(pane.min, pos2(pane.right() - side, pane.bottom()));
         let open = self.ed.ask.as_ref().map(|a| a.what);
         // The verbs stand by the number on the selection's end, once the selection is let go of;
         // a drag going on is still choosing what to make.
@@ -363,24 +400,7 @@ impl App {
         let shown = Rect::from_min_max(rows_rect.min, pos2(rows_rect.right(), rows_rect.bottom() - clearance));
         let tag = seen.selection_end.filter(|tag| shown.contains_rect(*tag) && !panel_up);
         let by_selection = tag.filter(|_| !dragging).map(|tag| selection_readout::verbs(ui, tag, shown, &selected, open));
-        if let Some(mut sheet) = self.ed.ask.take() {
-            let verdict = (sheet.what == ask::What::Primer).then(|| selection_readout::verdict(&selected.bases, selected.sites)).flatten();
-            // Over the island's verb that opened it, at the foot, where the person looks for it and
-            // off the bases it is made from; failing that, over the verbs by the selection.
-            let drawn = self.isle.drawn;
-            let island_verb = drawn.and_then(|d| if sheet.what == ask::What::Primer { d.primer } else { d.feature });
-            let point = island_verb
-                .or(drawn.map(|d| d.rect))
-                .map(|r| r.center_top())
-                .or(by_selection.as_ref().map(|v| v.rect.center_top()))
-                .unwrap_or_else(|| room.center_bottom());
-            let keep: Vec<Rect> = [drawn.map(|d| d.rect), by_selection.as_ref().map(|v| v.rect)].into_iter().flatten().collect();
-            match ask::show(ui, point, room.shrink(8.0), &mut sheet, verdict.as_ref(), &keep) {
-                Some(ask::Outcome::Done) => self.land(&sheet),
-                Some(ask::Outcome::Cancelled) => {}
-                None => self.ed.ask = Some(sheet),
-            }
-        }
+        self.show_ask(ui, pane, Some(&selected), by_selection.as_ref());
         // A verb opens its sheet, and pressed again while its sheet is up, closes it.
         let what = match by_selection.and_then(|v| v.outcome) {
             Some(Outcome::Primer) => Some(ask::What::Primer),
