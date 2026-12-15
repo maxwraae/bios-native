@@ -1033,7 +1033,7 @@ fn button_width(ui: &Ui, b: &Button) -> f32 {
     let h = theme::TOKENS.island.button_h;
     match (b.solid, b.label.is_empty()) {
         (_, true) => h + 8.0,
-        (true, false) => text_width(ui, b.label, pill_font()) + 2.0 * theme::TOKENS.space.lg + if b.icon.is_some() { 16.0 } else { 0.0 },
+        (true, false) => text_width(ui, b.label, pill_font()) + 2.0 * theme::TOKENS.space.md + if b.icon.is_some() { 14.0 } else { 0.0 },
         (false, false) => text_width(ui, b.label, bold_font()) + 2.0 * theme::TOKENS.space.md,
     }
 }
@@ -1159,10 +1159,10 @@ fn draw_button(painter: &egui::Painter, r: Rect, b: &Button, lit: f32, ready: f3
     if b.solid {
         painter.rect_filled(r, radius, fade(theme::mix(theme::TOKENS.color.row_hover, t.ink, lit)));
         let ink = theme::TOKENS.color.ink;
-        let mut x = r.left() + theme::TOKENS.space.lg;
+        let mut x = r.left() + theme::TOKENS.space.md;
         if let Some(glyph) = b.icon {
-            icon::paint(painter, pos2(x + 6.0, r.center().y), 12.0, glyph, fade(ink));
-            x += 16.0;
+            icon::paint(painter, pos2(x + 5.0, r.center().y), 11.0, glyph, fade(ink));
+            x += 14.0;
         }
         painter.text(pos2(x, r.center().y), Align2::LEFT_CENTER, b.label, pill_font(), fade(ink));
     } else {

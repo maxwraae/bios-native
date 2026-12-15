@@ -61,6 +61,35 @@ impl AlignHit {
         }
         Some((usize::try_from(from.rem_euclid(n)).ok()?, usize::try_from(to.rem_euclid(n)).ok()?))
     }
+
+    /// The footprint for a PRIMER made from this fit, with the length of its 5' tail: 0-based and
+    /// inclusive on the plus strand, an end before the start running through the origin.
+    ///
+    /// A primer is extended from its 3' end, so that end must stand on the template: a 3' overhang
+    /// is widened onto the columns past the aligned stretch, where it reads as a change. A 5'
+    /// overhang is a tail — a restriction site, a Gibson arm — which anneals to nothing and is kept
+    /// off the template rather than laid over the plasmid's own bases. `None` when the fit has a
+    /// gap, or a linear construct ends before the footprint does.
+    pub fn anchored_footprint(&self, length: usize, circular: bool) -> Option<(usize, usize, usize)> {
+        let a = &self.alignment;
+        if length == 0 || a.blocks.iter().any(|b| b.op == AlignOp::Insertion || b.op == AlignOp::Deletion) {
+            return None;
+        }
+        // The 3' overhang continues past the aligned stretch on the query's own strand: right of a
+        // forward fit, left of a reverse one.
+        let (left, right) = if a.forward { (0, a.trailing_overhang) } else { (a.trailing_overhang, 0) };
+        let from = i64::try_from(a.start).ok()? - i64::try_from(left).ok()?;
+        let to = i64::try_from(a.end).ok()? + i64::try_from(right).ok()?;
+        let n = i64::try_from(length).ok()?;
+        let tail = a.leading_overhang;
+        if to - from + 1 != i64::try_from(self.oligo.len().checked_sub(tail)?).ok()? || to - from + 1 > n {
+            return None;
+        }
+        if !circular && (from < 0 || to >= n) {
+            return None;
+        }
+        Some((usize::try_from(from.rem_euclid(n)).ok()?, usize::try_from(to.rem_euclid(n)).ok()?, tail))
+    }
 }
 
 /// Below this a query is too short to mean anything; nothing is aligned.

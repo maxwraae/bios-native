@@ -333,21 +333,13 @@ fn is_primer(f: &Feature) -> bool {
 /// The bases a primer's ribbon prints, 5'→3'. The oligo stored on the feature when it covers its
 /// footprint column for column, and otherwise what the footprint itself reads.
 pub fn primer_bases(f: &Feature, sequence: &str) -> Option<String> {
-    if f.locations().is_some() || f.location_unsupported.is_some() || f.start_fuzzy.is_some() || f.end_fuzzy.is_some() {
-        return None;
-    }
-    let footprint = if f.wraps() { [sequence.get(f.start..)?, sequence.get(..=f.end)?].concat() } else { sequence.get(f.start..=f.end)?.to_owned() };
-    let stored = f.note("sequence").and_then(|values| values.first()).map(|text| text.split_whitespace().collect::<String>().to_uppercase());
-    match stored {
-        Some(oligo) if oligo.len() == footprint.len() => Some(oligo),
-        _ if f.strand == Strand::Forward => Some(footprint),
-        _ => Some(seq::revcomp(&footprint)),
-    }
+    bios_core::primer_oligo::oligo(f, sequence)
 }
 
 fn shown(index: usize, f: &Feature, sequence: &str) -> Shown {
     let name = humanize_name(&f.name);
     let primer = is_primer(f);
+    let laid = if primer { bios_core::primer_oligo::laid(f, sequence) } else { None };
     Shown {
         index,
         color: theme::feature_bar_color(f),
@@ -356,8 +348,10 @@ fn shown(index: usize, f: &Feature, sequence: &str) -> Shown {
         forward: f.strand == Strand::Forward,
         directional: is_directional(&f.kind, &name),
         locations: if primer { None } else { f.locations().map(|pieces| pieces.iter().map(|s| (s.start as i64, s.end as i64)).collect()) },
-        bases: if primer { primer_bases(f, sequence) } else { None },
-        runs: None,
+        bases: laid.as_ref().map(|l| l.oligo.clone()),
+        // A base on every column can say a change but not a tail, which stands on no column at
+        // all. A primer that hangs off its footprint draws from runs, as Find's own fits do.
+        runs: laid.as_ref().filter(|l| l.tail > 0).map(|l| bios_core::primer_oligo::runs(f, l, sequence.len())),
         oligo: None,
         name,
         ribbon: theme::TOKENS.ribbon.primer,
@@ -2282,9 +2276,12 @@ fn over_rows(ui: &egui::Ui, at: Pos2) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use bios_core::duplex::AlignRunKind;
     use bios_core::genbank;
 
-    use super::{Found, Join, Oligo, anchor_id, humanize_name, is_directional, is_hidden, is_primer, primer_bases, shown_found, shown_join, zoom_id};
+    use super::{
+        Found, Join, Oligo, anchor_id, humanize_name, is_directional, is_hidden, is_primer, primer_bases, shown, shown_found, shown_join, zoom_id,
+    };
 
     #[test]
     fn what_exact_found_rides_the_primer_lane_in_its_own_colours_and_reads_5_to_3() {
@@ -2362,6 +2359,24 @@ primer_bind     5..14\n                     /label=\"stored\"\n                 
         assert_eq!(primer_bases(by_name("fwd"), &c.sequence).as_deref(), Some("GGATCCGATC"));
         assert_eq!(primer_bases(by_name("rev"), &c.sequence).as_deref(), Some("ACCCCCGGGG"), "5' to 3' along the bottom strand");
         assert_eq!(primer_bases(by_name("stored"), &c.sequence).as_deref(), Some("GGAATCGATT"), "column for column, so the changes show");
-        assert_eq!(primer_bases(by_name("tailed"), &c.sequence).as_deref(), Some("GGATCCGATC"), "a tail has no column until the alignment is ported");
+        assert_eq!(
+            primer_bases(by_name("tailed"), &c.sequence).as_deref(),
+            Some("TTTTGGATCCGATC"),
+            "the whole oligo, tail and all: it is what is ordered"
+        );
+    }
+
+    #[test]
+    fn a_primer_with_a_tail_draws_from_runs_that_stand_it_off_the_template() {
+        let c = genbank::read(FILE).unwrap();
+        let by_name = |name: &str| c.features.iter().position(|f| f.name == name).unwrap();
+        let plain = shown(by_name("fwd"), &c.features[by_name("fwd")], &c.sequence);
+        assert!(plain.runs.is_none(), "a primer that pairs all along needs no runs: every base has a column");
+
+        let tailed = shown(by_name("tailed"), &c.features[by_name("tailed")], &c.sequence);
+        let runs = tailed.runs.expect("a tail stands on no column, which only runs can say");
+        assert_eq!(runs.first().map(|r| (r.kind, r.bases.as_str())), Some((AlignRunKind::Overhang, "TTTT")), "the tail comes first, 5' to 3'");
+        assert_eq!(runs.iter().filter(|r| r.paired).map(|r| r.length).sum::<usize>(), 10, "the other ten bases anneal on the footprint");
+        assert!(runs.iter().all(|r| r.kind != AlignRunKind::Mismatch), "this one pairs everywhere it anneals");
     }
 }

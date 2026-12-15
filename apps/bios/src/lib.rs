@@ -717,10 +717,19 @@ impl App {
             // The verbs on the selection's pill: each opens the sheet above it. Either reads the way
             // the selection was made: dragged leftwards, it reads in reverse.
             (menus::NEW_PRIMER, Some(_)) => {
-                if let Some((start, end)) = self.ed.cursor.selection {
-                    let forward = self.ed.anchor.is_none_or(|anchor| anchor <= start);
-                    self.ed.ask = Some(Ask::new(ask::What::Primer, forward).over((start, end)));
-                }
+                // The sheet opens holding the oligo, so the one box is where a primer's bases are
+                // decided: the selection's by default, what Find searched for when the selection is
+                // one of its close fits, and whatever is typed over either.
+                self.ed.ask = Some(match self.ed.cursor.selection {
+                    Some((start, end)) => {
+                        let searched = self.searched_oligo(start, end);
+                        let forward = searched.as_ref().map_or_else(|| self.ed.anchor.is_none_or(|anchor| anchor <= start), |s| s.forward);
+                        let bases = searched.map(|s| s.bases).or_else(|| self.selection_oligo(forward)).unwrap_or_default();
+                        Ask::new(ask::What::Primer, forward).over((start, end)).holding(bases)
+                    }
+                    // With nothing selected the oligo alone says where the primer goes.
+                    None => Ask::new(ask::What::Primer, true),
+                });
             }
             (menus::NEW_FEATURE, Some(_)) => {
                 if let Some((start, _)) = self.ed.cursor.selection {
@@ -1568,25 +1577,23 @@ impl App {
         }
     }
 
+    /// The selection's bases, 5' to 3' the way a primer on `forward` would read them.
+    fn selection_oligo(&self, forward: bool) -> Option<String> {
+        self.opened.as_ref().and_then(|o| o.editing.copy_fragment(!forward)).map(|(fragment, _)| fragment.sequence)
+    }
+
     /// Makes the feature or primer the sheet describes, on the selection it was opened for.
     fn land(&mut self, ask: &Ask) {
         // The command names the version it is made on, so what was typed is saved first.
         if !self.save() {
             return;
         }
-        let (Some(opened), Some((start, end))) = (&self.opened, self.ed.cursor.selection) else {
+        let Some(opened) = &self.opened else {
             return;
         };
         let (id, token) = (opened.id.clone(), opened.token.clone());
-        // A primer made on one of Find's fits keeps what was searched for, mismatches and all.
-        let searched = if ask.what == ask::What::Primer { self.searched_oligo(start, end) } else { None };
-        let (start, end, forward) = searched.as_ref().map_or((start, end, ask.forward), |s| (s.start, s.end, s.forward));
-        let strand = if forward { "forward" } else { "reverse" };
-        let mut params =
-            json!({ "plasmid": id.as_str(), "version": token, "name": ask.name(), "start": start + 1, "end": end + 1, "strand": strand });
-        if let Some(searched) = searched {
-            params["sequence"] = json!(searched.bases);
-        }
+        let oligo = ask.oligo();
+        let mut params = json!({ "plasmid": id.as_str(), "version": token, "name": ask.name() });
         let command = match ask.what {
             ask::What::Primer => "add_primer",
             ask::What::Feature => {
@@ -1595,13 +1602,34 @@ impl App {
                 "add_feature"
             }
         };
+        // The selection is the footprint. A primer's oligo rides along with it, so bases that do
+        // not pair are kept: a 5' tail beyond the footprint, a change on one of its columns.
+        let landed = match (self.ed.cursor.selection, ask.what) {
+            (Some((start, end)), _) => {
+                params["start"] = json!(start + 1);
+                params["end"] = json!(end + 1);
+                params["strand"] = json!(if ask.forward { "forward" } else { "reverse" });
+                if ask.what == ask::What::Primer && !oligo.is_empty() {
+                    params["sequence"] = json!(oligo);
+                }
+                Some(end)
+            }
+            // A primer given its oligo and nothing else says where it goes itself.
+            (None, ask::What::Primer) if !oligo.is_empty() => {
+                params["sequence"] = json!(oligo);
+                None
+            }
+            (None, _) => return,
+        };
         if self.run(command, params).is_some() {
             // The selection gives way to a caret at the footprint's end, so the new annotation is
             // what is left on screen (`SelectionReadout.tsx` `finish`: `collapseSelectionTo(sel.end)`).
-            if let Some(opened) = self.opened.as_mut() {
-                opened.editing.put_caret(end);
+            if let Some(end) = landed {
+                if let Some(opened) = self.opened.as_mut() {
+                    opened.editing.put_caret(end);
+                }
+                self.ed.anchor = Some(end);
             }
-            self.ed.anchor = Some(end);
             self.show_editing(None, false);
         }
     }
@@ -1614,7 +1642,7 @@ impl App {
         let bases = bios_ui::island::as_bases(&bar.query)?;
         let m = matches.iter().find(|m| (m.start, m.end) == (start, end) && m.differences > 0)?;
         let n = self.opened.as_ref()?.construct.len().max(1);
-        (((end + n - start) % n) + 1 == bases.len()).then_some(Searched { start, end, forward: m.forward, bases })
+        (((end + n - start) % n) + 1 == bases.len()).then_some(Searched { forward: m.forward, bases })
     }
 
     /// Puts the caret in a gap, or selects the bases between two gaps.
@@ -3498,8 +3526,6 @@ fn content_rect(pane: Rect, side: bool) -> Rect {
 
 /// What Find searched for, as one of its fits lays it on the plasmid (`App::searched_oligo`).
 struct Searched {
-    start: usize,
-    end: usize,
     forward: bool,
     bases: String,
 }
