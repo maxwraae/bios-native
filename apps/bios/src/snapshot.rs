@@ -157,12 +157,12 @@ const SETUPS: &[Setup] = &[
     },
     Setup {
         name: "island-sequence",
-        about: "Bases typed into the island, Close: pUC19's four places for CAGCTGGCGAAAG, marked on the map and the navigator.",
+        about: "Bases typed into the island, Close: it stays small, the first of pUC19's four places for CAGCTGGCGAAAG gone to and selected (1 of 4, exact, in lacZ alpha), the places marked on the map and the navigator and ridden by \"searched\" ribbons in the rows.",
         set: |app, _| app.island_search(SEARCHED),
     },
     Setup {
         name: "island-match",
-        about: "The third of those places chosen: \"Match 3 of 4\", selected, and the bases searched over the plasmid's, the three that differ in red.",
+        about: "The third of those places stepped to with the island folded: \"Match 3 of 4\", 921–933 selected.",
         set: |app, _| step_to_match(app, 2),
     },
     Setup {
@@ -175,7 +175,48 @@ const SETUPS: &[Setup] = &[
         about: "An agent inserted 24 bases over MCP while the window was open: the island says so, with Show and Undo.",
         set: |app, _| agent_inserts(app),
     },
+    Setup {
+        name: "island-contents",
+        about: "The island opened with nothing typed: Primers, Features and Enzymes for pUC19 over the project's other plasmids.",
+        set: |app, _| {
+            add_primers(app);
+            app.island_focus();
+        },
+    },
+    Setup {
+        name: "island-primers",
+        about: "The island turned into pUC19's primers: which way each reads, where, its length and Tm; M13 rev* does not pair at one base.",
+        set: |app, _| {
+            add_primers(app);
+            app.isle.island.browse(bios_ui::island::List::Primers);
+        },
+    },
+    Setup {
+        name: "island-enzymes",
+        about: "The island turned into the enzymes that cut pUC19 once, each with where.",
+        set: |app, _| app.isle.island.browse(bios_ui::island::List::Enzymes),
+    },
 ];
+
+/// Beside pUC19's own M13 primers, a reverse primer with one base changed, as a person adds it: it
+/// keeps its own bases and says where it does not pair. The screens share one project, so it is
+/// added once.
+fn add_primers(app: &mut App) {
+    for (name, bases) in [("M13 rev*", "CAGGAAACAGCTATCACCATG")] {
+        let (Some(session), Some(opened)) = (&app.session, &app.opened) else {
+            return;
+        };
+        if opened.construct.features.iter().any(|f| f.name == name) {
+            continue;
+        }
+        let params = serde_json::json!({ "plasmid": opened.id.as_str(), "version": opened.token, "name": name, "sequence": bases });
+        if let Err(e) = session.execute("add_primer", &params) {
+            app.problem = Some(format!("adding {name}: {e}"));
+            return;
+        }
+        app.refresh();
+    }
+}
 
 /// The bases the island screens search pUC19 for: the redesign's own example.
 const SEARCHED: &str = "CAGCTGGCGAAAG";

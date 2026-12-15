@@ -1,4 +1,4 @@
-//! The editor's top right: Contents and "•••" (`bios_ui::editor_top`), "•••"'s menu, and what the
+//! The editor's top right: "•••" (`bios_ui::editor_top`), "•••"'s menu, and what the
 //! map shows, which the menu opens. Here is what each choice does.
 
 use bios_layout::pane::MapStyle;
@@ -31,11 +31,9 @@ impl App {
         let style = self.ed.pane.view(&key, c).map_style;
         let splice_hits = c.features.iter().filter(|f| bios_layout::overview::display::is_splice_scan(&f.name)).count();
         let t = &bios_ui::theme::TOKENS.contents;
-        let open = self.ed.pane.side.is_some();
         let menu_open = self.ed.pane.panel == Some(Popover::Menu);
-        let (action, placed) = editor_top::show(ui, band.right() - t.inset, band.center().y, open, menu_open);
+        let (action, placed) = editor_top::show(ui, band.right() - t.inset, band.center().y, menu_open);
         match action {
-            Some(Action::Contents) => self.ed.pane.toggle_contents(),
             Some(Action::Menu) => self.ed.pane.panel = if menu_open { None } else { Some(Popover::Menu) },
             None => {}
         }

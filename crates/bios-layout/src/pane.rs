@@ -55,7 +55,7 @@ pub const NAVIGATOR_H: f64 = 68.0;
 /// `--tools-air`: the gap between the floating tool row and the floor it stands on.
 pub const TOOLS_AIR: f64 = 16.0;
 /// `--title-band`: what sequence-only keeps clear above the rows for the corner label.
-pub const TITLE_BAND: f64 = 8.0 + 50.0 + 8.0;
+pub const TITLE_BAND: f64 = 8.0 + 44.0 + 8.0;
 /// The tool row's own height (`.oge-btn-group`).
 pub const TOOLS_H: f64 = 34.0;
 /// How much of a pane's bottom the floating tool row covers: what a row brought into view must stay

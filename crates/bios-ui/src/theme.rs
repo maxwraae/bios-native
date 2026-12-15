@@ -22,6 +22,7 @@ pub struct Tokens {
     pub space: Spacing,
     pub radius: Radii,
     pub size: Sizes,
+    pub grip: Grip,
     pub sidebar: Sidebar,
     pub shadow: Shadows,
     pub ribbon: Ribbons,
@@ -342,6 +343,16 @@ pub struct Radii {
     pub pill: f32,
 }
 
+/// The grip on the divider between the map and the sequence.
+#[derive(Clone, Copy, Debug)]
+pub struct Grip {
+    /// How tall a band takes hold of it, centred on the line.
+    pub hold: f32,
+    /// The grip at rest, and while it is hovered or dragged.
+    pub size: egui::Vec2,
+    pub size_active: egui::Vec2,
+}
+
 /// Fixed sizes of the window's parts, in points (`--head-h`, …).
 #[derive(Clone, Copy, Debug)]
 pub struct Sizes {
@@ -486,13 +497,27 @@ pub struct IslandStyle {
     pub enzyme: Color32,
     /// The letters of what was searched that differ from the plasmid's, over the rows.
     pub differs: Color32,
-    /// Its height at rest, and as any one line. It stands at the top of the room the dock keeps
-    /// for it (`dock.island_room`), so the rest of that room is the air between the two.
+    /// How much wider either side, and half as much taller, it grows at rest under the pointer.
+    pub hover_grow: f32,
+    /// Its height at rest, and as any one line. It stands on the dock's line, between the items
+    /// and Undo and Redo (`dock::lane`).
     pub height: f32,
-    /// Its width at rest.
+    /// Its width as any one line: at rest, the selection, a notice. Every line keeps it unless its
+    /// words need more, so the pill does not swing left and right as what it says changes (Max,
+    /// 2026-12-11: "moving left right is not good").
     pub width: f32,
-    /// The width of the panel it grows into while typing.
+    /// The width of the panel it grows into while typing: a little more than a line, so opening
+    /// grows it only slightly to either side.
     pub panel_width: f32,
+    /// The fewest rows' room an open panel has, so a short answer does not make it a sliver.
+    pub panel_rows_min: usize,
+    /// The row under the field while bases are searched: where the place gone to is, how many
+    /// there are, ‹ › and + Primer, + Feature.
+    pub search_row: f32,
+    /// A white pill's height on it (+ Primer, Undo) and its words: a size under the island's own,
+    /// so the verbs do not shout over what the island says.
+    pub pill_h: f32,
+    pub pill_text: f32,
     /// The panel's corner radius.
     pub panel_radius: f32,
     /// Inside the pill and the panel, either side.
@@ -676,8 +701,6 @@ pub struct Dock {
     pub text: f32,
     /// The ground fading in over what scrolls under the dock, above its band.
     pub fade: f32,
-    /// Kept clear above the dock for the island.
-    pub island_room: f32,
 }
 
 /// The sequence rows' own type and inks (`rows.rs`). The rows are kept exactly as they were drawn
@@ -688,8 +711,11 @@ pub struct Dock {
 pub struct Rows {
     /// The bases' letters, and the ink of the rules, ticks and stripes between them.
     pub ink: Color32,
-    /// Ruler numbers, Calm letters, a cut's name at rest.
+    /// Ruler numbers, a cut's name at rest.
     pub muted: Color32,
+    /// Calm letters, the default: a dark grey between `muted`, which was hard to read, and `ink`,
+    /// which read too black (2026-12-14).
+    pub calm: Color32,
     /// What a feature's colour is thinned towards for its bar (`tint.row_bar`): the old cell, so
     /// a bar is the same colour on the white ground as it was before.
     pub bar_ground: Color32,
@@ -896,6 +922,7 @@ pub const TOKENS: Tokens = Tokens {
         find: 22.0,
         pill: 999.0,
     },
+    grip: Grip { hold: 22.0, size: egui::Vec2 { x: 44.0, y: 5.0 }, size_active: egui::Vec2 { x: 56.0, y: 6.0 } },
     size: Sizes { head_h: 46.0, navigator_h: 68.0, sheet_head: 48.0, stage_head: 72.0, stage_heading_y: 14.0, stage_says_y: 36.0, empty_page: 520.0 },
     sidebar: Sidebar {
         width: 232.0,
@@ -908,7 +935,7 @@ pub const TOKENS: Tokens = Tokens {
         words_x: 36.0,
         chevron: 12.0,
         disclosure: 11.0,
-        title: 22.0,
+        title: 18.0,
     },
     shadow: Shadows {
         one: &[Shadow { y: 1.0, blur: 2.0, spread: 0.0, color: shadow_ink(15) }],
@@ -963,9 +990,10 @@ pub const TOKENS: Tokens = Tokens {
         exact: hex(0x6fcf9f),
         enzyme: hex(0xe8a33d),
         differs: hex(0xe5484d),
-        height: 52.0,
-        width: 520.0,
-        panel_width: 660.0,
+        hover_grow: 10.0,
+        height: 44.0,
+        width: 460.0,
+        panel_width: 560.0,
         panel_radius: 30.0,
         pad: 20.0,
         row: 40.0,
@@ -977,7 +1005,11 @@ pub const TOKENS: Tokens = Tokens {
         text: 15.0,
         small: 12.0,
         line_w: 70.0,
-        morph_s: 0.18,
+        morph_s: 0.28,
+        panel_rows_min: 5,
+        search_row: 48.0,
+        pill_h: 28.0,
+        pill_text: 13.0,
         notice_s: 4.0,
         undo_s: 5.0,
     },
@@ -1042,10 +1074,11 @@ pub const TOKENS: Tokens = Tokens {
         menu_text: 15.0,
         lit_cut: 2.5,
     },
-    dock: Dock { h: 40.0, bottom: 10.0, item: 44.0, gap: 40.0, pill_x: 18.0, label_gap: 8.0, icon: 18.0, text: 15.0, fade: 16.0, island_room: 64.0 },
+    dock: Dock { h: 40.0, bottom: 10.0, item: 44.0, gap: 12.0, pill_x: 18.0, label_gap: 8.0, icon: 18.0, text: 15.0, fade: 16.0 },
     rows: Rows {
         ink: hex(0x1d1d1f),
         muted: hex(0x6e6e73),
+        calm: hex(0x48484a),
         bar_ground: hex(0xf4f3f0),
         bases: 13.0,
         small: 11.0,

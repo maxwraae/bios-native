@@ -13,9 +13,9 @@ use bios_ui::dock::{self, Item};
 use bios_ui::sidebar::{self, Place};
 use egui::Rect;
 
-use crate::App;
 use crate::prefs::{self, Modes};
 use crate::verify::Screen;
+use crate::{App, menus};
 
 fn place_name(place: Place) -> String {
     place.label().to_lowercase()
@@ -140,16 +140,36 @@ impl App {
         self.open_project_in(root, place);
     }
 
+    /// The dock item you are in, and whether Undo and Redo stand at the band's right end (while a
+    /// plasmid is open in Edit).
+    pub(crate) fn dock_shows(&self) -> (Item, bool) {
+        let current = if self.session.is_some() { Item::Place(self.place) } else { Item::Projects };
+        (current, self.place == Place::Edit && self.opened.is_some())
+    }
+
     /// The dock at the foot of the work column `work`, and what pressing it does.
     pub(crate) fn dock(&mut self, ui: &mut egui::Ui, work: Rect) {
-        let in_project = self.session.is_some();
-        let current = if in_project { Item::Place(self.place) } else { Item::Projects };
-        let places = in_project || self.last_project().is_some();
+        let (current, history) = self.dock_shows();
+        let places = self.session.is_some() || self.last_project().is_some();
         // Every page the dock stands on is white: the editor, Build and its stage, Verify and the
         // projects page.
         let ground = bios_ui::theme::TOKENS.color.cell;
         if let Some(item) = dock::show(ui, work, dock::Dock { current, places, ground }) {
             self.dock_pressed(item);
+        }
+        // Undo and Redo at the band's right end, left of a side panel when one is open.
+        if history {
+            let work = self.island_area(work);
+            let state = self.menu_state();
+            let keys = self.shortcuts();
+            let platform = craft_keymap::egui::platform(ui.ctx());
+            let said = |command: &str| keys.chord(command).map(|chord| chord.display(platform)).unwrap_or_default();
+            let (undo, redo) = (said(menus::UNDO), said(menus::REDO));
+            match dock::history(ui, work, state.undo, state.redo, &undo, &redo) {
+                Some(dock::History::Undo) => self.command(menus::UNDO),
+                Some(dock::History::Redo) => self.command(menus::REDO),
+                None => {}
+            }
         }
     }
 

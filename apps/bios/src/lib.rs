@@ -556,7 +556,7 @@ impl App {
         }
     }
 
-    fn menu_state(&self) -> menus::State {
+    pub(crate) fn menu_state(&self) -> menus::State {
         menus::State {
             project: self.session.is_some(),
             places: self.session.is_some() || self.last_project().is_some(),
@@ -1888,6 +1888,10 @@ impl App {
         let sites = self.ed.pane.sites(self.revision, c).to_vec();
         let mut view = *self.ed.pane.view(&key, c);
         let map_band = layout.map.map(|b| pane::band_rect(rect, b));
+        // A ring too short to read is drawn as a line until there is room for it again.
+        if let Some(band) = map_band {
+            view.fit_to(band.height());
+        }
         // The corner label is placed from the map's top left, which is the pane's in every view.
         // With no map it has the band the rows leave clear over them, which used to stand empty.
         let title_band = layout.rows.map_or(0.0, |b| b.top) as f32;
@@ -1912,9 +1916,11 @@ impl App {
         self.ed.oligos.refresh(self.opened.as_ref().map(|o| &o.id), c, revision);
         let lit = rows::lit_feature(ui.ctx());
         // The map's pane: the map, or past the letters in the split, the strip.
-        // The island's live search is marked on the map and the navigator in the selection's blue;
-        // the rows show only the place selected, so nothing is laid over their letters.
-        let found: Vec<rows::Found> = Vec::new();
+        // The island's live search is marked on the map and the navigator in the selection's blue,
+        // and rides the primer lane as an oligo would (Max, 2026-12-11: "it used to show a primer
+        // where it showed direction"): an arrow over each place with the searched bases 5'→3',
+        // Close's fits with the bases that differ marked, Exact's places in the found colours.
+        let (found, hits) = self.searched_ribbons(revision);
         // An enzyme's sites stepped through are its cuts, which the enzyme list lights itself.
         let marks: Vec<(usize, usize)> = self
             .ed
@@ -1943,7 +1949,7 @@ impl App {
         let mut strip_out = rows::StripOut::default();
         let map_gesture = match (map_band, strip.as_mut()) {
             (Some(band), Some(strip)) => {
-                let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, lit, None);
+                let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, (&found, &hits), joins, leaving, lit, None);
                 strip_out = rows::show_strip(ui, band, c, revision, strip, &mut self.ed.strip_plan, &cursor, options);
                 None
             }
@@ -2009,10 +2015,18 @@ impl App {
         }
         // The name, length and description in the corner. Something typed and not saved yet is
         // the dot on its tab.
-        plasmid_title::show(ui, map_rect, c);
+        // A click on the name retypes it in place; the new name is given once the editor is done
+        // drawing, through the same command the sidebar's Rename uses.
+        let renamed = plasmid_title::show(ui, map_rect, c, self.opened.is_some());
 
+        let searching = self.island_searching();
         let plan = &mut self.ed.plan;
-        let options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, &found, joins, leaving, lit, center_on);
+        let mut options = row_options(&self.ed.pane, &self.ed.oligos, (&key, &rows_key), &sites, (&found, &hits), joins, leaving, lit, center_on);
+        // The island searching bases stands taller than its one line: a place gone to is kept clear
+        // above it, so the island never covers what was found.
+        if searching {
+            options.foot += theme::TOKENS.island.search_row;
+        }
         let gesture = layout.rows.and_then(|_| {
             ui.scope_builder(UiBuilder::new().max_rect(rows_rect), |ui| {
                 ui.set_clip_rect(rows_rect);
@@ -2042,6 +2056,9 @@ impl App {
         // The selection's read-out, the feature panel, the menu and Find (floating.rs).
         if focused {
             self.floating(ui, pane_rect, rows_rect);
+        }
+        if let (Some(name), Some(id)) = (renamed, self.opened.as_ref().map(|o| o.id.clone())) {
+            self.run("rename_plasmid", json!({ "plasmid": id.as_str(), "new_name": name }));
         }
     }
 
@@ -3092,7 +3109,7 @@ fn row_options<'a>(
     oligos: &'a oligos::Oligos,
     (key, rows_key): (&'a str, &'a str),
     sites: &'a [CutSite],
-    found: &'a [rows::Found],
+    (found, hits): (&'a [rows::Found], &'a [bios_core::find_align::AlignHit]),
     joins: &'a [rows::Join],
     leaving: Option<(usize, usize)>,
     lit: Option<usize>,
@@ -3108,7 +3125,7 @@ fn row_options<'a>(
         layers: pane.layers,
         lit,
         binders: oligos.sites(),
-        hits: &[],
+        hits,
         found,
         joins,
         leaving,

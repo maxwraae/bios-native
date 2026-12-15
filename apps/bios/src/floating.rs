@@ -119,7 +119,6 @@ impl App {
         let seen = rows::seen(ui.ctx());
         // The panel first: its Escape gives way to a field of the others that has the keys.
         self.feature_card(ui, rows_rect, &seen);
-        self.searched_over(ui, rows_rect, &seen);
         self.readout(ui, pane, rows_rect, &seen);
         self.row_menu(ui, &seen);
         self.hover_cards(ui.ctx(), &seen);
@@ -330,28 +329,6 @@ impl App {
         }
     }
 
-    /// At a close match being stepped through, what was searched for stands over the plasmid's
-    /// bases, the letters that differ in red (`island::searched_overlay`).
-    fn searched_over(&self, ui: &egui::Ui, rows_rect: Rect, seen: &rows::Seen) {
-        let (Some((bar, matches, _)), Some(opened), true) = (self.ed.find.as_ref(), &self.opened, self.isle.stepping) else {
-            return;
-        };
-        let (Some(m), Some(bases)) = (matches.get(bar.index), bios_ui::island::as_bases(&bar.query)) else {
-            return;
-        };
-        let (Some(piece), Some((first, last))) = (seen.selection, seen.selection_span) else {
-            return;
-        };
-        if m.differences == 0 || self.ed.cursor.selection != Some((m.start, m.end)) {
-            return;
-        }
-        let (Ok(first), Ok(last)) = (usize::try_from(first), usize::try_from(last)) else {
-            return;
-        };
-        let top = bios_ui::island::on_top_strand(&bases, m.forward);
-        bios_ui::island::searched_overlay(ui, rows_rect, (piece, first, last), &opened.construct, m.start, &top);
-    }
-
     /// The two verbs by the selection's own number in the rows, and the sheet a verb opens (or the
     /// island's + Primer and + Feature do), above the island, so it covers nothing being made.
     /// (Max, 2026-12-05: the verbs "right there where I am making it"; the v1 redesign: the
@@ -378,8 +355,13 @@ impl App {
         let dragging = ui.input(|i| i.pointer.primary_down() && i.pointer.is_decidedly_dragging());
         // The rows run on under the island and the dock; the verbs stop above them, or a
         // selection scrolled out of sight put its verbs beside the dock.
-        let shown = Rect::from_min_max(rows_rect.min, pos2(rows_rect.right(), rows_rect.bottom() - crate::island_clearance()));
-        let tag = seen.selection_end.filter(|tag| shown.contains_rect(*tag));
+        // The island searching bases stands taller than a line; open as a panel it is what is being
+        // read, and the verbs wait for it to fold.
+        let searching = self.island_searching();
+        let clearance = crate::island_clearance() + if searching { bios_ui::theme::TOKENS.island.search_row } else { 0.0 };
+        let panel_up = self.isle.island.is_open() && !searching;
+        let shown = Rect::from_min_max(rows_rect.min, pos2(rows_rect.right(), rows_rect.bottom() - clearance));
+        let tag = seen.selection_end.filter(|tag| shown.contains_rect(*tag) && !panel_up);
         let by_selection = tag.filter(|_| !dragging).map(|tag| selection_readout::verbs(ui, tag, shown, &selected, open));
         if let Some(mut sheet) = self.ed.ask.take() {
             let verdict = (sheet.what == ask::What::Primer).then(|| selection_readout::verdict(&selected.bases, selected.sites)).flatten();

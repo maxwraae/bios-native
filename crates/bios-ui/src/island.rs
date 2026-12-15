@@ -14,6 +14,7 @@ use bios_core::enzymes::{COMMON_ENZYMES, enzymes, find_cut_sites};
 use bios_core::seq::revcomp;
 use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Modifiers, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 
+use crate::contents_panel::OnceRow;
 use crate::find_bar::{FindMatch, Mode};
 use crate::icon::{self, Node};
 use crate::lucide;
@@ -86,9 +87,79 @@ pub fn feature_around(c: &Construct, start: usize, end: usize) -> Option<String>
         .map(|f| f.name.clone())
 }
 
+/// One of the open plasmid's lists the island can be turned into, as the Contents panel lists
+/// them (Max, 2026-12-11: what is in the plasmid is one press away on the island).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum List {
+    Primers,
+    Features,
+    Enzymes,
+}
+
+impl List {
+    pub const ALL: [List; 3] = [List::Primers, List::Features, List::Enzymes];
+
+    /// Its name, as its entry and its head say it.
+    pub fn title(self) -> &'static str {
+        match self {
+            List::Primers => "Primers",
+            List::Features => "Features",
+            List::Enzymes => "Enzymes",
+        }
+    }
+
+    /// What the field says while the list is up.
+    fn filter_hint(self) -> &'static str {
+        match self {
+            List::Primers => "Filter primers",
+            List::Features => "Filter features",
+            List::Enzymes => "Filter enzymes that cut once",
+        }
+    }
+
+    /// What the list says when the plasmid has none.
+    fn none(self) -> &'static str {
+        match self {
+            List::Primers => "No primers yet. Select some bases and press + Primer.",
+            List::Features => "No features on this plasmid.",
+            List::Enzymes => "No enzyme in the set cuts it once.",
+        }
+    }
+}
+
+/// What the open plasmid holds, for the island's lists: the rows the Contents panel lists.
+#[derive(Clone, Copy, Debug)]
+pub struct Contents<'a> {
+    /// The list the island is turned into, if any.
+    pub list: Option<List>,
+    /// The features and the primers, by index on the plasmid (`contents_panel::listed_features`
+    /// and `listed_primers`).
+    pub features: &'a [usize],
+    pub primers: &'a [usize],
+    /// The enzymes that cut once, as the map's set has them.
+    pub once: &'a [OnceRow],
+    /// The entries for the lists are offered: not while the Contents panel shows them already.
+    pub entries: bool,
+}
+
+impl Contents<'_> {
+    pub fn count(&self, list: List) -> usize {
+        match list {
+            List::Primers => self.primers.len(),
+            List::Features => self.features.len(),
+            List::Enzymes => self.once.len(),
+        }
+    }
+}
+
 /// Something the panel lists.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
+    /// One of the open plasmid's lists, and how many it holds: the island turns into it.
+    List { list: List, count: usize },
+    /// A primer of the open plasmid, by its index there: which way it reads, where it is, its
+    /// length and melting temperature, and how many of its bases do not pair with the plasmid.
+    Primer { index: usize, name: String, forward: bool, detail: String, mismatches: usize },
     /// A feature of the open plasmid, by its index there.
     Feature { index: usize, name: String, detail: String },
     /// An enzyme, and how it cuts the open plasmid.
@@ -112,7 +183,8 @@ impl Item {
     fn hint(&self, first: bool) -> &'static str {
         match self {
             Item::Place { .. } if first => "↵ go to the first",
-            Item::Place { .. } | Item::Feature { .. } => "↵ go there",
+            Item::Place { .. } | Item::Feature { .. } | Item::Primer { .. } => "↵ go there",
+            Item::List { .. } => "↵ open",
             Item::Enzyme { .. } => "↵ go to its sites",
             Item::Do { .. } => "↵ do it",
             Item::Other { .. } => "↵ to open",
@@ -161,13 +233,27 @@ pub struct Ask<'a> {
     pub others_title: &'a str,
     pub others: &'a [Other],
     pub none_elsewhere: Option<&'a str>,
+    /// What the open plasmid holds, for the entries to its lists and the list the island is
+    /// turned into.
+    pub contents: Option<Contents<'a>>,
 }
 
 /// The panel's sections for what is typed, in order: in the open plasmid, things to do, elsewhere.
-/// An empty query lists only somewhere else (the plasmids to open, as ⌘P did).
+/// An empty query lists the entries to the open plasmid's lists, then somewhere else (the
+/// plasmids to open, as ⌘P did). While the island is turned into one of the lists, it is all the
+/// panel shows, narrowed to what is typed.
 pub fn sections(ask: &Ask<'_>) -> Vec<Section> {
     let query = ask.query.trim();
     let mut out = Vec::new();
+    if let (Some(c), Some(contents)) = (ask.plasmid, ask.contents.as_ref()) {
+        if let Some(list) = contents.list {
+            return vec![listed(c, list, query, contents)];
+        }
+        if query.is_empty() && contents.entries {
+            let items = List::ALL.iter().map(|&list| Item::List { list, count: contents.count(list) }).collect();
+            out.push(Section { title: format!("In {}", c.name), items });
+        }
+    }
     let elsewhere = |out: &mut Vec<Section>| {
         let mut items: Vec<Item> = ask
             .others
@@ -225,6 +311,79 @@ pub fn sections(ask: &Ask<'_>) -> Vec<Section> {
     }
     elsewhere(&mut out);
     out
+}
+
+/// One of the open plasmid's lists, narrowed to the names that hold `query`. Its head is drawn by
+/// the panel (`Panel::list`), so the section has no title of its own.
+fn listed(c: &Construct, list: List, query: &str, contents: &Contents<'_>) -> Section {
+    let q = query.to_lowercase();
+    let holds = |name: &str| q.is_empty() || name.to_lowercase().contains(&q);
+    let feature = |i: &usize| c.features.get(*i).map(|f| (*i, f));
+    let items: Vec<Item> = match list {
+        List::Primers => contents
+            .primers
+            .iter()
+            .filter_map(feature)
+            .filter(|(_, f)| holds(&f.name))
+            .map(|(index, f)| {
+                let forward = f.strand != bios_core::Strand::Reverse;
+                let bases = crate::rows::primer_bases(f, &c.sequence);
+                let length = f.span(c.len());
+                let tm = bases
+                    .as_deref()
+                    .and_then(|b| bios_core::seq::tm(b, bios_core::seq::DNA_TM_DEFAULTS.concentration_nm, bios_core::seq::DNA_TM_DEFAULTS.sodium_mm));
+                let detail = match tm {
+                    Some(tm) => format!("{} · {length} bases · {tm:.0}°", range(f.start, f.end)),
+                    None => format!("{} · {length} bases", range(f.start, f.end)),
+                };
+                let name = if f.name.is_empty() { "(unnamed)".to_string() } else { f.name.clone() };
+                Item::Primer { index, name, forward, detail, mismatches: unpaired(c, f, bases.as_deref()) }
+            })
+            .collect(),
+        List::Features => contents
+            .features
+            .iter()
+            .filter_map(feature)
+            .filter(|(_, f)| holds(&f.name))
+            .map(|(index, f)| {
+                let name = if f.name.is_empty() { "(unnamed)".to_string() } else { f.name.clone() };
+                Item::Feature { index, name, detail: format!("{} · {}", kind_word(&f.kind), range(f.start, f.end)) }
+            })
+            .collect(),
+        List::Enzymes => {
+            contents.once.iter().filter(|e| holds(e.name)).map(|e| Item::Enzyme { name: e.name, detail: cuts_words(&[e.start + 1]) }).collect()
+        }
+    };
+    let fits = theme::TOKENS.island.rows_max;
+    let items = if items.is_empty() {
+        let said = if contents.count(list) == 0 { list.none().to_string() } else { format!("Nothing here is called \"{query}\".") };
+        vec![Item::Says(said)]
+    } else if items.len() > fits {
+        // What does not fit is said, not cut off unseen: typing narrows the list.
+        let more = items.len() - (fits - 1);
+        let mut shown: Vec<Item> = items.into_iter().take(fits - 1).collect();
+        shown.push(Item::Says(format!("{more} more. Type to narrow them.")));
+        shown
+    } else {
+        items
+    };
+    Section { title: String::new(), items }
+}
+
+/// How many of a primer's bases do not pair with the plasmid under it: its own bases, 5'→3',
+/// against the footprint read the same way.
+fn unpaired(c: &Construct, f: &bios_core::Feature, bases: Option<&str>) -> usize {
+    let Some(bases) = bases else { return 0 };
+    let footprint = if f.wraps() {
+        [c.sequence.get(f.start..).unwrap_or_default(), c.sequence.get(..=f.end).unwrap_or_default()].concat()
+    } else {
+        c.sequence.get(f.start..=f.end).unwrap_or_default().to_string()
+    };
+    let footprint = if f.strand == bios_core::Strand::Reverse { revcomp(&footprint) } else { footprint.to_uppercase() };
+    if footprint.len() != bases.len() {
+        return 0;
+    }
+    bases.bytes().zip(footprint.bytes()).filter(|(a, b)| !a.eq_ignore_ascii_case(b)).count()
 }
 
 /// The open plasmid's features whose names hold the query, in the plasmid's order.
@@ -371,6 +530,14 @@ pub struct Island {
     focus: bool,
     /// Which choosable row the arrow keys are on.
     highlight: usize,
+    /// The open plasmid's list the panel is turned into, if any.
+    pub list: Option<List>,
+    /// While bases are searched the island stays small (the field, where the place is, ‹ ›) so the
+    /// places can be seen; this says the full list of places was opened instead (Max, 2026-12-11).
+    pub expanded: bool,
+    /// The tallest the panel has stood since it opened: it grows to fit what it lists but does not
+    /// shrink back while it is open, so typing does not make it bounce.
+    tallest: f32,
     message: Option<Posted>,
     posts: u64,
     /// The selection the island last showed, and when it was made, counted as posts are.
@@ -393,14 +560,42 @@ impl Island {
         self.focus = true;
     }
 
-    /// The panel folds back into the pill. What was typed stays for the next time.
+    /// The panel folds back into the pill. What was typed stays for the next time; a list it was
+    /// turned into does not, so it opens on its entries again.
     pub fn close(&mut self) {
+        if self.list.take().is_some() {
+            self.query.clear();
+        }
         self.open = false;
         self.focus = false;
+        self.tallest = 0.0;
+        self.expanded = false;
+    }
+
+    /// Turns the panel into one of the open plasmid's lists, the field empty to narrow it.
+    pub fn browse(&mut self, list: List) {
+        self.list = Some(list);
+        self.query.clear();
+        self.highlight = 0;
+        self.open = true;
+        self.focus = true;
+    }
+
+    /// Back from a list to the panel's entries.
+    pub fn back(&mut self) {
+        self.list = None;
+        self.query.clear();
+        self.highlight = 0;
+        self.focus = true;
     }
 
     pub fn is_open(&self) -> bool {
         self.open
+    }
+
+    /// The field takes the keyboard on the next frame.
+    pub fn takes_keys(&self) -> bool {
+        self.focus
     }
 
     /// Says something. A newer message takes the place of the one before.
@@ -618,6 +813,19 @@ impl Line {
         Line { tick: Some(theme::TOKENS.island.enzyme), buttons: steps(), ..Line::new(words) }
     }
 
+    /// Walking through one of the open plasmid's lists, one press on ‹ › (or ⏎ ⇧⏎) at a time:
+    /// "findprimer · primer 2 of 10 · 45–66". `start` and `end` are 0-based.
+    pub fn walking(list: List, name: &str, index: usize, count: usize, start: usize, end: usize) -> Line {
+        let one = match list {
+            List::Primers => "primer",
+            List::Features => "feature",
+            List::Enzymes => "cuts once",
+        };
+        let words = vec![strong(name), plain(format!(" · {one} {} of {count} · {}", index + 1, range(start, end)))];
+        let tick = (list == List::Enzymes).then_some(theme::TOKENS.island.enzyme);
+        Line { tick, buttons: steps(), ..Line::new(words) }
+    }
+
     /// A message, with its buttons.
     pub fn of(message: &Message) -> Line {
         let dismiss = Button::round(Press::Dismiss, lucide::X, "Dismiss");
@@ -667,6 +875,13 @@ pub enum Outcome {
     Mode(Mode),
     /// Escape, or a press away, folded the panel.
     Closed,
+    /// Back from a list to the entries: its head's arrow, Escape, or ⌫ with nothing typed.
+    Back,
+    /// The list goes to the Contents panel on the right, which stays open while you work.
+    Side(List),
+    /// The full list of the places bases were found opened (true), or folded back into the small
+    /// search (false).
+    Expand(bool),
     /// One of the line's buttons.
     Press(Press),
     /// ⏎ or ⇧⏎ while a match is being stepped through and nothing else has the keys.
@@ -680,6 +895,23 @@ pub struct Panel<'a> {
     pub sections: &'a [Section],
     /// The query is bases: how many, for the head with Exact | Close.
     pub bases: Option<usize>,
+    /// The list the panel is turned into and how many it holds, for the head with its back arrow.
+    pub list: Option<(List, usize)>,
+    /// Where the live search for bases stands, for the small search the island stays while they
+    /// are typed.
+    pub searching: Option<Searching<'a>>,
+}
+
+/// Where the live search for bases stands: the place gone to, which of how many it is, and the
+/// feature it sits in.
+#[derive(Clone, Debug)]
+pub struct Searching<'a> {
+    pub index: usize,
+    pub count: usize,
+    pub here: Option<&'a FindMatch>,
+    pub within: Option<String>,
+    /// The plasmid searched, for saying it is not there.
+    pub plasmid: &'a str,
 }
 
 /// Where the island stood this frame: its rect, and the + Primer and + Feature pills, which the
@@ -699,13 +931,25 @@ fn bold_font() -> FontId {
     theme::sans_weight(theme::TOKENS.island.text, Weight::Bold)
 }
 
+/// The words on a white pill.
+fn pill_font() -> FontId {
+    theme::sans_weight(theme::TOKENS.island.pill_text, Weight::Semibold)
+}
+
+/// A button's height: a white pill a size under a round button.
+fn button_height(b: &Button) -> f32 {
+    let t = theme::TOKENS.island;
+    if b.solid && !b.label.is_empty() { t.pill_h } else { t.button_h }
+}
+
 fn small_font() -> FontId {
     theme::sans_weight(theme::TOKENS.island.small, Weight::Semibold)
 }
 
-/// Draws the island centred at the foot of `area` (the work column), in the room the dock keeps
-/// for it over its band (`dock::island_top`): the panel when it is open and `panel` is given, else `line`.
-pub fn show(ui: &mut Ui, area: Rect, island: &mut Island, line: &Line, panel: Option<&Panel<'_>>) -> (Option<Outcome>, Drawn) {
+/// Draws the island on the dock's line at the foot of `area` (the work column), centred in `lane`,
+/// the stretch of the line between the dock's items and Undo (`dock::lane`): the panel when it is
+/// open and `panel` is given, growing up from there, else `line`.
+pub fn show(ui: &mut Ui, area: Rect, lane: egui::Rangef, island: &mut Island, line: &Line, panel: Option<&Panel<'_>>) -> (Option<Outcome>, Drawn) {
     let t = theme::TOKENS.island;
     let now = ui.input(|i| i.time);
     if let Some(left) = island.tick(now) {
@@ -715,18 +959,54 @@ pub fn show(ui: &mut Ui, area: Rect, island: &mut Island, line: &Line, panel: Op
     let mut ui = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(area));
     ui.set_clip_rect(area);
     let bottom = crate::dock::island_top(area) + t.height;
+    let place = Place { area, lane };
     let panel = panel.filter(|_| island.open);
     match panel {
+        Some(panel) if panel.bases.is_some() && panel.searching.is_some() && !island.expanded => {
+            let w = t.panel_width.min(lane.span().max(t.width.min(area.width() - 2.0 * t.pad)));
+            draw_search(&mut ui, place, bottom, w, island, panel)
+        }
         Some(panel) => {
-            let w = t.panel_width.min(area.width() - 2.0 * t.pad);
-            let (outcome, rect) = draw_panel(&mut ui, area, bottom, w, panel_height(panel), island, panel);
+            let w = t.panel_width.min(lane.span().max(t.width.min(area.width() - 2.0 * t.pad)));
+            let room = t.input_h + theme::TOKENS.space.md + t.title_h + t.panel_rows_min as f32 * t.row;
+            let h = panel_height(panel).max(room).max(island.tallest).min(area.height() - t.pad);
+            island.tallest = h;
+            let (outcome, rect) = draw_panel(&mut ui, place, bottom, w, h, island, panel);
             (outcome, Drawn { rect, primer: None, feature: None })
         }
         None => {
             island.open = false;
-            let w = line_width(&ui, line).min(area.width() - 2.0 * t.pad);
-            draw_line(&mut ui, area, bottom, w, line, island)
+            island.tallest = 0.0;
+            // At rest in a lane too short for its words, it says only what it is.
+            let short;
+            let line = if line.rest && line_width(&ui, line) > lane.span() {
+                short = Line::rest("Search");
+                &short
+            } else {
+                line
+            };
+            let w = line_width(&ui, line).min(lane.span());
+            draw_line(&mut ui, place, bottom, w, line, island)
         }
+    }
+}
+
+/// Where the island stands: the work column it is drawn in, and the stretch of the dock's line it
+/// centres in.
+#[derive(Clone, Copy)]
+struct Place {
+    area: Rect,
+    lane: egui::Rangef,
+}
+
+impl Place {
+    /// The left edge of a shape `w` wide: centred in the lane, and kept inside the work column when
+    /// it is wider than the lane (an open panel in a narrow window grows over the items).
+    fn left(self, w: f32) -> f32 {
+        let pad = theme::TOKENS.island.pad;
+        let left = self.lane.center() - w / 2.0;
+        let room = (self.area.left() + pad)..=(self.area.right() - pad - w).max(self.area.left() + pad);
+        left.clamp(*room.start(), *room.end()).round()
     }
 }
 
@@ -738,31 +1018,42 @@ fn eased(ui: &Ui, id: &str, want: Pos2) -> Pos2 {
     pos2(x, y)
 }
 
-/// The pill's width for a line: its words and buttons, never under the resting width.
+/// The pill's width for a line: the one width every line keeps, more only when its words and
+/// buttons need it.
 fn line_width(ui: &Ui, line: &Line) -> f32 {
     let t = theme::TOKENS.island;
     let words: f32 = line.words.iter().map(|w| text_width(ui, &w.text, if w.strong { bold_font() } else { text_font() })).sum();
     let lead = if line.icon.is_some() || line.tick.is_some() { 26.0 } else { 0.0 };
     let buttons: f32 = line.buttons.iter().map(|b| button_width(ui, b) + theme::TOKENS.space.md).sum();
     let key = line.key.map_or(0.0, |k| text_width(ui, k, small_font()) + theme::TOKENS.space.lg);
-    (2.0 * t.pad + lead + words + buttons + key).max(if line.rest { t.width } else { 0.0 }).max(t.width * 0.6).ceil()
+    (2.0 * t.pad + lead + words + buttons + key).max(t.width).ceil()
 }
 
 fn button_width(ui: &Ui, b: &Button) -> f32 {
     let h = theme::TOKENS.island.button_h;
     match (b.solid, b.label.is_empty()) {
         (_, true) => h + 8.0,
-        (true, false) => text_width(ui, b.label, bold_font()) + 2.0 * theme::TOKENS.space.lg + if b.icon.is_some() { 18.0 } else { 0.0 },
+        (true, false) => text_width(ui, b.label, pill_font()) + 2.0 * theme::TOKENS.space.lg + if b.icon.is_some() { 16.0 } else { 0.0 },
         (false, false) => text_width(ui, b.label, bold_font()) + 2.0 * theme::TOKENS.space.md,
     }
 }
 
 /// The pill with one line on it.
-fn draw_line(ui: &mut Ui, area: Rect, bottom: f32, w: f32, line: &Line, island: &mut Island) -> (Option<Outcome>, Drawn) {
+fn draw_line(ui: &mut Ui, place: Place, bottom: f32, w: f32, line: &Line, island: &mut Island) -> (Option<Outcome>, Drawn) {
     let t = theme::TOKENS.island;
     let size = eased(ui, "island", pos2(w, t.height));
-    let rect = Rect::from_min_size(pos2((area.center().x - size.x / 2.0).round(), bottom - size.y), vec2(size.x, size.y));
-    let ground = if line.danger { t.danger_ground } else { t.ground };
+    let rect = Rect::from_min_size(pos2(place.left(size.x), bottom - size.y), vec2(size.x, size.y));
+    let id = Id::unique("bios-island-line");
+    // At rest it answers the pointer: a touch wider and taller, standing on the same line, and a
+    // shade lighter, so it reads as something to press (Max, 2026-12-14).
+    let lit = crate::primitives::hover_amount(
+        ui,
+        id,
+        line.rest && size.y <= t.height + 0.5 && ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| rect.contains(p)),
+    );
+    let rect = Rect::from_min_max(rect.min - vec2(t.hover_grow * lit, t.hover_grow / 2.0 * lit), rect.max + vec2(t.hover_grow * lit, 0.0));
+    let size = rect.size();
+    let ground = if line.danger { t.danger_ground } else { theme::mix(t.row_active, t.ground, lit) };
     let painter = ui.painter().clone();
     // While it shrinks back from the panel it keeps the panel's corners, so it closes like a panel
     // and becomes a pill only at a pill's height: a pill's round ends on a tall shape are an oval.
@@ -778,7 +1069,6 @@ fn draw_line(ui: &mut Ui, area: Rect, bottom: f32, w: f32, line: &Line, island: 
     let mut outcome = None;
     // Words and buttons fade in as the pill reaches its size, so nothing is drawn squeezed.
     let ready = ((size.x - (w - 40.0)) / 40.0).clamp(0.0, 1.0);
-    let id = Id::unique("bios-island-line");
     let response = ui.interact(rect, id, Sense::click());
     if line.rest {
         if response.hovered() {
@@ -808,8 +1098,8 @@ fn draw_line(ui: &mut Ui, area: Rect, bottom: f32, w: f32, line: &Line, island: 
     let gap = theme::TOKENS.space.md;
     let mut placed = Vec::new();
     for b in line.buttons.iter().rev() {
-        let bw = button_width(ui, b);
-        let r = Rect::from_min_size(pos2(right - bw, mid - t.button_h / 2.0), vec2(bw, t.button_h));
+        let (bw, bh) = (button_width(ui, b), button_height(b));
+        let r = Rect::from_min_size(pos2(right - bw, mid - bh / 2.0), vec2(bw, bh));
         placed.push((b, r));
         right = r.left() - gap;
     }
@@ -871,10 +1161,10 @@ fn draw_button(painter: &egui::Painter, r: Rect, b: &Button, lit: f32, ready: f3
         let ink = theme::TOKENS.color.ink;
         let mut x = r.left() + theme::TOKENS.space.lg;
         if let Some(glyph) = b.icon {
-            icon::paint(painter, pos2(x + 7.0, r.center().y), 14.0, glyph, fade(ink));
-            x += 18.0;
+            icon::paint(painter, pos2(x + 6.0, r.center().y), 12.0, glyph, fade(ink));
+            x += 16.0;
         }
-        painter.text(pos2(x, r.center().y), Align2::LEFT_CENTER, b.label, bold_font(), fade(ink));
+        painter.text(pos2(x, r.center().y), Align2::LEFT_CENTER, b.label, pill_font(), fade(ink));
     } else {
         painter.text(r.center(), Align2::CENTER_CENTER, b.label, bold_font(), fade(theme::mix(t.ink, t.muted, lit)));
     }
@@ -885,7 +1175,7 @@ fn draw_button(painter: &egui::Painter, r: Rect, b: &Button, lit: f32, ready: f3
 fn panel_height(panel: &Panel<'_>) -> f32 {
     let t = theme::TOKENS.island;
     let mut h = t.input_h + theme::TOKENS.space.md;
-    if panel.bases.is_some() {
+    if panel.bases.is_some() || panel.list.is_some() {
         h += t.title_h + theme::TOKENS.space.lg;
     }
     let mut rows = 0;
@@ -893,19 +1183,26 @@ fn panel_height(panel: &Panel<'_>) -> f32 {
         if rows >= t.rows_max {
             break;
         }
-        h += t.title_h;
-        let n = s.items.len().min(t.rows_max - rows);
+        if !s.title.is_empty() {
+            h += t.title_h;
+        }
+        let n = if entries(s) { 1 } else { s.items.len().min(t.rows_max - rows) };
         rows += n;
         h += n as f32 * t.row;
     }
     h
 }
 
+/// A section of entries to the open plasmid's lists, which stand side by side on one row.
+fn entries(section: &Section) -> bool {
+    !section.items.is_empty() && section.items.iter().all(|i| matches!(i, Item::List { .. }))
+}
+
 /// The panel: the head for bases with Exact | Close, the sections, and the input at the foot.
-fn draw_panel(ui: &mut Ui, area: Rect, bottom: f32, w: f32, h: f32, island: &mut Island, panel: &Panel<'_>) -> (Option<Outcome>, Rect) {
+fn draw_panel(ui: &mut Ui, place: Place, bottom: f32, w: f32, h: f32, island: &mut Island, panel: &Panel<'_>) -> (Option<Outcome>, Rect) {
     let t = theme::TOKENS.island;
     let size = eased(ui, "island", pos2(w, h));
-    let rect = Rect::from_min_size(pos2((area.center().x - size.x / 2.0).round(), bottom - size.y), vec2(size.x, size.y));
+    let rect = Rect::from_min_size(pos2(place.left(size.x), bottom - size.y), vec2(size.x, size.y));
     let painter = ui.painter().clone();
     let radius = t.panel_radius.min(size.y / 2.0);
     crate::primitives::shadow(&painter, rect, radius, theme::TOKENS.shadow.glass);
@@ -938,13 +1235,15 @@ fn draw_panel(ui: &mut Ui, area: Rect, bottom: f32, w: f32, h: f32, island: &mut
         pos2(input.right() - t.pad - hint_w - 2.0 * theme::TOKENS.space.lg, mid + 12.0),
     );
     let font = if panel.bases.is_some() { theme::mono(t.text + 1.0) } else { theme::sans(t.text + 1.0) };
+    let placeholder = panel.list.map_or("Search, or type what to do", |(list, _)| list.filter_hint());
     let id = Id::unique("bios-island-input");
+    let was_empty = island.query.is_empty();
     let edit = egui::TextEdit::singleline(&mut island.query)
         .id(id)
         .frame(egui::Frame::NONE.inner_margin(Margin::ZERO))
         .font(font.clone())
         .text_color(t.ink)
-        .hint_text(egui::RichText::new("Search, or type what to do").font(font).color(t.muted))
+        .hint_text(egui::RichText::new(placeholder).font(font).color(t.muted))
         .align(Align2::LEFT_CENTER);
     let typed = ui.put(field, edit);
     if island.focus {
@@ -963,6 +1262,10 @@ fn draw_panel(ui: &mut Ui, area: Rect, bottom: f32, w: f32, h: f32, island: &mut
         outcome = Some(Outcome::Pick(island.highlight));
     }
     let escaped = ui.input(|i| i.key_pressed(Key::Escape));
+    // In a list, Escape and ⌫ with nothing typed go back to the entries; a press away still folds it.
+    if panel.list.is_some() && (escaped || (was_empty && typed.has_focus() && ui.input(|i| i.key_pressed(Key::Backspace)))) {
+        return (Some(Outcome::Back), rect);
+    }
     let pressed_away = ui.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|at| !rect.contains(at)));
     if escaped || pressed_away {
         island.close();
@@ -982,9 +1285,21 @@ fn draw_panel(ui: &mut Ui, area: Rect, bottom: f32, w: f32, h: f32, island: &mut
             theme::sans_weight(t.small + 1.0, Weight::Semibold),
             t.muted,
         );
+        let fold = Rect::from_center_size(pos2(head.right() - t.button_h / 2.0, head.center().y), vec2(t.button_h, t.button_h));
+        if round_button(ui, &inner, fold, lucide::CHEVRON_DOWN, "bios-island-fold", "Show less").clicked() {
+            outcome = Some(Outcome::Expand(false));
+        }
+        let head = Rect::from_min_max(head.min, pos2(fold.left() - theme::TOKENS.space.md, head.bottom()));
         if let Some(mode) = switch(ui, &inner, head, island.mode) {
             island.mode = mode;
             outcome = Some(Outcome::Mode(mode));
+        }
+        y += t.title_h + theme::TOKENS.space.lg;
+    }
+    if let Some((list, count)) = panel.list {
+        let head = Rect::from_min_size(pos2(left, y + theme::TOKENS.space.xs), vec2(width, t.title_h + theme::TOKENS.space.md));
+        if let Some(asked) = list_head(ui, &inner, head, list, count) {
+            outcome = Some(asked);
         }
         y += t.title_h + theme::TOKENS.space.lg;
     }
@@ -995,14 +1310,35 @@ fn draw_panel(ui: &mut Ui, area: Rect, bottom: f32, w: f32, h: f32, island: &mut
         if rows >= t.rows_max {
             break;
         }
-        inner.text(
-            pos2(left + t.pad - theme::TOKENS.space.md, y + t.title_h / 2.0 + 2.0),
-            Align2::LEFT_CENTER,
-            &section.title,
-            small_font(),
-            t.faint,
-        );
-        y += t.title_h;
+        if !section.title.is_empty() {
+            inner.text(
+                pos2(left + t.pad - theme::TOKENS.space.md, y + t.title_h / 2.0 + 2.0),
+                Align2::LEFT_CENTER,
+                &section.title,
+                small_font(),
+                t.faint,
+            );
+            y += t.title_h;
+        }
+        if entries(section) {
+            let row = Rect::from_min_size(pos2(left, y), vec2(width, t.row));
+            y += t.row;
+            rows += 1;
+            let mut x = row.left() + t.pad - theme::TOKENS.space.md;
+            for item in &section.items {
+                let Item::List { list, count } = item else { continue };
+                let (chip, response) = entry_chip(ui, &inner, pos2(x, row.center().y), *list, *count, index, index == island.highlight);
+                if response.hovered() && hover.is_some() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                    island.highlight = index;
+                }
+                if response.clicked() {
+                    outcome = Some(Outcome::Pick(index));
+                }
+                x = chip.right() + theme::TOKENS.space.md;
+                index += 1;
+            }
+            continue;
+        }
         for item in section.items.iter().take(t.rows_max - rows) {
             let row = Rect::from_min_size(pos2(left, y), vec2(width, t.row));
             y += t.row;
@@ -1029,6 +1365,233 @@ fn draw_panel(ui: &mut Ui, area: Rect, bottom: f32, w: f32, h: f32, island: &mut
         }
     }
     (outcome, rect)
+}
+
+/// A list's head: a back arrow, its name in bold and how many it holds, and at its right end
+/// "Open at side", which sends the list to the Contents panel.
+fn list_head(ui: &Ui, painter: &egui::Painter, head: Rect, list: List, count: usize) -> Option<Outcome> {
+    let t = theme::TOKENS.island;
+    let x = head.left() + t.pad - theme::TOKENS.space.md;
+    let mid = head.center().y;
+    let name = painter.text(pos2(x + 22.0, mid), Align2::LEFT_CENTER, list.title(), bold_font(), t.ink);
+    painter.text(pos2(name.right() + theme::TOKENS.space.md, mid), Align2::LEFT_CENTER, thousands(count), text_font(), t.muted);
+    let back = Rect::from_min_max(pos2(head.left(), head.top()), pos2(name.right() + theme::TOKENS.space.sm, head.bottom()));
+    let response = ui.interact(back, Id::unique("bios-island-back"), Sense::click()).on_hover_text("Back (Esc)");
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        painter.rect_filled(back, CornerRadius::from(t.row_radius), theme::alpha(t.row_active, 0.6));
+        painter.text(pos2(x + 22.0, mid), Align2::LEFT_CENTER, list.title(), bold_font(), t.ink);
+    }
+    icon::paint(painter, pos2(x + 8.0, mid), 16.0, lucide::CHEVRON_LEFT, if response.hovered() { t.ink } else { t.muted });
+    if response.clicked() {
+        return Some(Outcome::Back);
+    }
+
+    const SIDE: &str = "Open at side";
+    let pad = theme::TOKENS.space.lg;
+    let w = pad + 15.0 + theme::TOKENS.space.md + text_width(ui, SIDE, small_font()) + pad;
+    let h = head.height() - theme::TOKENS.space.xs;
+    let side = Rect::from_min_size(pos2(head.right() - w, mid - h / 2.0), vec2(w, h));
+    let response = ui.interact(side, Id::unique("bios-island-side"), Sense::click()).on_hover_text("Keep this list open on the right");
+    let on = response.hovered();
+    if on {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    painter.rect_filled(side, CornerRadius::from(h / 2.0), if on { t.row_active } else { t.hairline });
+    let ink = if on { t.ink } else { t.muted };
+    icon::paint(painter, pos2(side.left() + pad + 7.5, mid), 15.0, lucide::PANEL_RIGHT_CLOSE, ink);
+    painter.text(pos2(side.left() + pad + 15.0 + theme::TOKENS.space.md, mid), Align2::LEFT_CENTER, SIDE, small_font(), ink);
+    response.clicked().then_some(Outcome::Side(list))
+}
+
+/// An entry to one of the open plasmid's lists, standing at `at` (its left end, centred): its name
+/// in bold, how many it holds and an arrow, on a quiet ground that lights with the highlight.
+fn entry_chip(ui: &Ui, painter: &egui::Painter, at: Pos2, list: List, count: usize, index: usize, lit: bool) -> (Rect, egui::Response) {
+    let t = theme::TOKENS.island;
+    let pad = theme::TOKENS.space.lg;
+    let gap = theme::TOKENS.space.sm;
+    let count = thousands(count);
+    let name_w = text_width(ui, list.title(), bold_font());
+    let count_w = text_width(ui, &count, text_font());
+    let w = pad + name_w + gap + count_w + gap + 14.0 + pad * 0.6;
+    let h = t.row - 2.0 * theme::TOKENS.space.sm;
+    let chip = Rect::from_min_size(pos2(at.x, at.y - h / 2.0), vec2(w, h));
+    let response = ui.interact(chip, Id::unique(("bios-island-row", index)), Sense::click());
+    let on = lit || response.hovered();
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    painter.rect_filled(chip, CornerRadius::from(h / 2.0), if on { t.row_active } else { t.hairline });
+    let mut x = chip.left() + pad;
+    painter.text(pos2(x, at.y), Align2::LEFT_CENTER, list.title(), bold_font(), t.ink);
+    x += name_w + gap;
+    painter.text(pos2(x, at.y), Align2::LEFT_CENTER, &count, text_font(), t.muted);
+    x += count_w + gap;
+    icon::paint(painter, pos2(x + 7.0, at.y), 14.0, lucide::CHEVRON_RIGHT, if on { t.ink } else { t.muted });
+    (chip, response)
+}
+
+/// A round button on the island's black: a glyph on the quiet ground, lighter on hover.
+fn round_button(ui: &Ui, painter: &egui::Painter, r: Rect, glyph: &[Node], id: &str, tip: &str) -> egui::Response {
+    let t = theme::TOKENS.island;
+    let response = ui.interact(r, Id::unique(id), Sense::click()).on_hover_text(tip);
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+    }
+    painter.circle_filled(r.center(), r.width() / 2.0, if response.hovered() { t.row_active } else { t.hairline });
+    icon::paint(painter, r.center(), 16.0, glyph, if response.hovered() { t.ink } else { t.muted });
+    response
+}
+
+/// How wide Exact | Close stands.
+fn switch_width(ui: &Ui) -> f32 {
+    let t = theme::TOKENS.island;
+    let font = theme::sans_weight(t.small + 1.0, Weight::Semibold);
+    ["Exact", "Close"].iter().map(|l| text_width(ui, l, font.clone()) + 2.0 * theme::TOKENS.space.lg).sum::<f32>() + 2.0 * theme::TOKENS.space.xs
+}
+
+/// The island while bases are searched: small, so the places can be seen. The field on top, still
+/// taking the keys (⏎ and ⇧⏎ step), with Exact | Close and ˄ for the full list; under it the place
+/// gone to (its strand, where, how it fits, the feature it sits in), which of how many, ‹ ›, and
+/// + Primer and + Feature for what is selected there.
+fn draw_search(ui: &mut Ui, place: Place, bottom: f32, w: f32, island: &mut Island, panel: &Panel<'_>) -> (Option<Outcome>, Drawn) {
+    let t = theme::TOKENS.island;
+    let space = theme::TOKENS.space;
+    let h = t.input_h + t.search_row;
+    let size = eased(ui, "island", pos2(w, h));
+    let rect = Rect::from_min_size(pos2(place.left(size.x), bottom - size.y), vec2(size.x, size.y));
+    let painter = ui.painter().clone();
+    let radius = t.panel_radius.min(size.y / 2.0);
+    crate::primitives::shadow(&painter, rect, radius, theme::TOKENS.shadow.glass);
+    painter.rect_filled(rect, CornerRadius::from(radius), t.ground);
+    let inner = painter.with_clip_rect(rect.shrink(2.0));
+    let mut drawn = Drawn { rect, primer: None, feature: None };
+    let mut outcome = None;
+    let Some(searching) = panel.searching.as_ref() else { return (None, drawn) };
+
+    // The field's line: the bases, Exact | Close, and ˄.
+    let input = Rect::from_min_size(rect.min, vec2(rect.width(), t.input_h));
+    let mid = input.center().y;
+    icon::paint(&inner, pos2(input.left() + t.pad + 8.0, mid), 16.0, lucide::SEARCH, t.muted);
+    let open = Rect::from_center_size(pos2(input.right() - t.pad / 2.0 - t.button_h / 2.0, mid), vec2(t.button_h, t.button_h));
+    if round_button(ui, &inner, open, lucide::CHEVRON_UP, "bios-island-open", "Show every place (↑)").clicked() {
+        outcome = Some(Outcome::Expand(true));
+    }
+    let switch_w = switch_width(ui);
+    let head = Rect::from_min_max(pos2(open.left() - space.md - switch_w, mid - 14.0), pos2(open.left() - space.md, mid + 14.0));
+    if let Some(mode) = switch(ui, &inner, head, island.mode) {
+        island.mode = mode;
+        outcome = Some(Outcome::Mode(mode));
+    }
+    let field = Rect::from_min_max(pos2(input.left() + t.pad + 28.0, mid - 12.0), pos2(head.left() - space.lg, mid + 12.0));
+    let font = theme::mono(t.text + 1.0);
+    let id = Id::unique("bios-island-input");
+    let edit = egui::TextEdit::singleline(&mut island.query)
+        .id(id)
+        .frame(egui::Frame::NONE.inner_margin(Margin::ZERO))
+        .font(font.clone())
+        .text_color(t.ink)
+        .hint_text(egui::RichText::new("Bases, or a name").font(font).color(t.muted))
+        .align(Align2::LEFT_CENTER);
+    // ↑ opens every place, taken before the field, which would move its cursor with it.
+    if ui.memory(|m| m.has_focus(id)) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::ArrowUp)) {
+        outcome = Some(Outcome::Expand(true));
+    }
+    let typed = ui.put(field, edit);
+    if island.focus {
+        typed.request_focus();
+        island.focus = false;
+    }
+    if typed.changed() {
+        outcome = Some(Outcome::Typed);
+    }
+    // ⏎ steps to the next place and ⇧⏎ back, and the field keeps the keys for more bases.
+    if typed.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+        let back = ui.input(|i| i.modifiers.shift);
+        typed.request_focus();
+        if searching.count > 0 {
+            outcome = Some(Outcome::Step(if back { -1 } else { 1 }));
+        }
+    }
+    // Escape folds it and ends the search, leaving the place selected. A press away does not:
+    // the rows are there to be looked at and clicked while it stays.
+    if ui.input(|i| i.key_pressed(Key::Escape)) {
+        island.close();
+        return (Some(Outcome::Closed), drawn);
+    }
+    inner.hline((input.left() + space.md)..=(input.right() - space.md), input.bottom(), Stroke::new(1.0, t.hairline));
+
+    // The place's line.
+    let row = Rect::from_min_max(pos2(rect.left(), input.bottom()), rect.max);
+    let mid = row.center().y;
+    let mut x = row.left() + t.pad;
+    let Some(here) = searching.here.filter(|_| searching.count > 0) else {
+        let said = match island.mode {
+            Mode::Exact => format!("Not in {} exactly. Close finds it with differences.", searching.plasmid),
+            Mode::Close => format!("Nothing in {} is close enough.", searching.plasmid),
+        };
+        inner.text(pos2(x, mid), Align2::LEFT_CENTER, said, text_font(), t.muted);
+        return (outcome, drawn);
+    };
+    // From the right: + Feature, + Primer, ›, ‹, then which of how many.
+    let mut right = row.right() - t.pad / 2.0;
+    let pills = [
+        Button::pill(Press::Feature, "Feature", Some(lucide::PLUS), "Make these bases a feature (⌘⇧F)"),
+        Button::pill(Press::Primer, "Primer", Some(lucide::PLUS), "Make a primer here, keeping the searched bases (⌘⇧P)"),
+    ];
+    for b in &pills {
+        let (bw, bh) = (button_width(ui, b), button_height(b));
+        let r = Rect::from_min_size(pos2(right - bw, mid - bh / 2.0), vec2(bw, bh));
+        let response = ui.interact(r, Id::unique(("bios-island-search", b.press as u8)), Sense::click()).on_hover_text(b.tip);
+        if response.hovered() {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+        }
+        let lit = crate::primitives::hover_amount(ui, response.id, response.hovered());
+        draw_button(&inner, r, b, lit, 1.0);
+        if response.clicked() {
+            outcome = Some(Outcome::Press(b.press));
+        }
+        match b.press {
+            Press::Primer => drawn.primer = Some(r),
+            Press::Feature => drawn.feature = Some(r),
+            _ => {}
+        }
+        right = r.left() - space.md;
+    }
+    right -= space.md;
+    for (glyph, by, tip, id) in
+        [(lucide::ARROW_RIGHT, 1, "Next place (⏎)", "bios-island-next"), (lucide::ARROW_LEFT, -1, "Place before (⇧⏎)", "bios-island-prev")]
+    {
+        let r = Rect::from_min_size(pos2(right - t.button_h, mid - t.button_h / 2.0), vec2(t.button_h, t.button_h));
+        if round_button(ui, &inner, r, glyph, id, tip).clicked() {
+            outcome = Some(Outcome::Step(by));
+        }
+        right = r.left() - space.sm;
+    }
+    let count = format!("{} of {}", searching.index + 1, searching.count);
+    let r = inner.text(pos2(right - space.md, mid), Align2::RIGHT_CENTER, count, bold_font(), t.ink);
+    right = r.left() - space.lg;
+
+    // From the left, cut off before what stands at the right: the strand, where, how it fits, and
+    // the feature it sits in.
+    let words = inner.with_clip_rect(Rect::from_min_max(pos2(x, row.top()), pos2(right, row.bottom())).intersect(rect));
+    icon::paint(&words, pos2(x + 8.0, mid), 16.0, if here.forward { lucide::ARROW_RIGHT } else { lucide::ARROW_LEFT }, t.ink);
+    x += 26.0;
+    let r = words.text(pos2(x, mid), Align2::LEFT_CENTER, range(here.start, here.end), theme::mono_weight(t.text, Weight::Semibold), t.ink);
+    x = r.right() + space.lg;
+    let exact = here.differences == 0;
+    let r = words.text(
+        pos2(x, mid),
+        Align2::LEFT_CENTER,
+        fit_words(here.differences),
+        theme::sans_weight(t.text, Weight::Semibold),
+        if exact { t.exact } else { t.ink },
+    );
+    x = r.right();
+    if let Some(within) = &searching.within {
+        words.text(pos2(x, mid), Align2::LEFT_CENTER, format!(" · in {within}"), text_font(), t.muted);
+    }
+    (outcome, drawn)
 }
 
 /// Exact | Close at the head's right end: the chosen one a white chip.
@@ -1083,6 +1646,14 @@ fn draw_item(ui: &Ui, painter: &egui::Painter, row: Rect, item: &Item) {
     };
     match item {
         Item::Feature { name, detail, .. } => named(lucide::TAGS, t.muted, name, detail),
+        Item::Primer { name, forward, detail, mismatches, .. } => {
+            named(if *forward { lucide::ARROW_RIGHT } else { lucide::ARROW_LEFT }, t.ink, name, detail);
+            if *mismatches > 0 {
+                let said = if *mismatches == 1 { "1 mismatch".to_string() } else { format!("{mismatches} mismatches") };
+                painter.text(pos2(row.right() - t.pad + theme::TOKENS.space.md, mid), Align2::RIGHT_CENTER, said, text_font(), t.differs);
+            }
+        }
+        Item::List { list, count } => named(lucide::CHEVRON_RIGHT, t.muted, list.title(), &thousands(*count)),
         Item::Enzyme { name, detail } => named(lucide::SCISSORS, t.enzyme, name, detail),
         Item::Do { title, detail, .. } => named(lucide::PLAY, t.muted, title, detail),
         Item::Other { name, detail, .. } => named(lucide::DNA, t.muted, name, detail),
@@ -1161,7 +1732,8 @@ pub fn on_top_strand(query: &str, forward: bool) -> String {
 mod tests {
     use bios_core::{Construct, Feature};
 
-    use super::{Ask, Doable, Island, Item, Line, Message, Other, as_bases, cuts_words, feature_around, fit_words, sections};
+    use super::{Ask, Contents, Doable, Island, Item, Line, List, Message, Other, as_bases, cuts_words, feature_around, fit_words, sections};
+    use crate::contents_panel::{OnceRow, listed_features, listed_primers};
     use crate::find_bar::FindMatch;
 
     fn puc19() -> Construct {
@@ -1179,7 +1751,119 @@ mod tests {
             others_title: "Other plasmids in Sample Lab",
             others,
             none_elsewhere: as_bases(query).map(|_| "None of the other plasmids has it exactly."),
+            contents: None,
         }
+    }
+
+    /// pUC19 (which carries M13 fwd and M13 rev) with two more primers on it, as a person adds them: M13 fwd as the plasmid reads, and a
+    /// reverse primer whose own bases (`/sequence`) differ from the plasmid at one of them.
+    fn with_primers() -> Construct {
+        let mut c = puc19();
+        let primer = |name: &str, start: usize, end: usize, strand: bios_core::Strand, notes: Vec<(String, Vec<String>)>| Feature {
+            name: name.into(),
+            kind: "primer_bind".into(),
+            start,
+            end,
+            strand,
+            segments: vec![bios_core::Segment::new(start, end)],
+            notes,
+            start_fuzzy: None,
+            end_fuzzy: None,
+            location_operator: None,
+            location_unsupported: None,
+        };
+        let fwd = c.sequence.find("GTAAAACGACGGCCAGT").unwrap();
+        c.features.push(primer("M13 fwd", fwd, fwd + 16, bios_core::Strand::Forward, Vec::new()));
+        // M13 rev reads CAGGAAACAGCTATGAC on the bottom strand; this one says CAGGAAACAGCTATCAC.
+        let rev = c.sequence.find(&bios_core::seq::revcomp("CAGGAAACAGCTATGAC")).unwrap();
+        let own = vec![("sequence".to_string(), vec!["CAGGAAACAGCTATCAC".to_string()])];
+        c.features.push(primer("M13 rev*", rev, rev + 16, bios_core::Strand::Reverse, own));
+        c
+    }
+
+    fn contents<'a>(list: Option<List>, features: &'a [usize], primers: &'a [usize], once: &'a [OnceRow], entries: bool) -> Contents<'a> {
+        Contents { list, features, primers, once, entries }
+    }
+
+    #[test]
+    fn opened_with_nothing_typed_it_offers_the_plasmids_lists_with_how_many_each_holds() {
+        let c = with_primers();
+        let (features, primers) = (listed_features(&c, false), listed_primers(&c));
+        let once = [OnceRow { name: "EcoRI", start: 395, end: 400 }];
+        let others = [Other { name: "pMINI".into(), detail: "Backbones".into() }];
+        let at_rest = |entries: bool, query: &str| {
+            let given = contents(None, &features, &primers, &once, entries);
+            sections(&Ask { others_title: "Plasmids in Sample Lab", contents: Some(given), ..ask(query, &c, &[], &[], &others) })
+        };
+        let found = at_rest(true, "");
+        assert_eq!(found[0].title, "In pUC19");
+        assert_eq!(
+            found[0].items,
+            vec![
+                Item::List { list: List::Primers, count: 4 },
+                Item::List { list: List::Features, count: features.len() },
+                Item::List { list: List::Enzymes, count: 1 },
+            ]
+        );
+        assert_eq!(found[1].title, "Plasmids in Sample Lab", "the plasmids to open come after");
+        assert_eq!(at_rest(false, "")[0].title, "Plasmids in Sample Lab", "not while the Contents panel lists them");
+        assert!(at_rest(true, "lac").iter().all(|s| !s.items.iter().any(|i| matches!(i, Item::List { .. }))), "typing searches instead");
+    }
+
+    #[test]
+    fn a_list_shows_only_itself_narrowed_by_what_is_typed_and_a_primer_says_where_it_does_not_pair() {
+        let c = with_primers();
+        let (features, primers) = (listed_features(&c, false), listed_primers(&c));
+        let in_list = |list: List, query: &str| {
+            let given = contents(Some(list), &features, &primers, &[], true);
+            let others = [Other { name: "pMINI".into(), detail: "Backbones".into() }];
+            sections(&Ask { contents: Some(given), ..ask(query, &c, &[], &[], &others) })
+        };
+        let found = in_list(List::Primers, "");
+        assert_eq!(found.len(), 1, "nothing else is listed: {found:?}");
+        let said: Vec<(String, bool, usize)> = found[0]
+            .items
+            .iter()
+            .map(|i| match i {
+                Item::Primer { name, forward, mismatches, .. } => (name.clone(), *forward, *mismatches),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        // pUC19's own M13 primers, then the two added, in the order they start.
+        let want = [("M13 fwd", true, 0), ("M13 fwd", true, 0), ("M13 rev", false, 0), ("M13 rev*", false, 1)];
+        assert_eq!(said, want.map(|(n, f, m)| (n.to_string(), f, m)));
+        let Item::Primer { detail, .. } = &found[0].items[0] else { panic!("{found:?}") };
+        assert!(detail.contains("17 bases") && detail.ends_with('°'), "{detail}");
+
+        let narrowed = in_list(List::Primers, "rev");
+        assert_eq!(narrowed[0].items.len(), 2, "M13 rev and M13 rev*");
+        assert_eq!(in_list(List::Primers, "zzz")[0].items, vec![Item::Says("Nothing here is called \"zzz\".".into())]);
+        assert_eq!(in_list(List::Enzymes, "")[0].items, vec![Item::Says("No enzyme in the set cuts it once.".into())]);
+    }
+
+    #[test]
+    fn a_list_longer_than_the_panel_says_how_many_more_there_are() {
+        let c = puc19();
+        let once: Vec<OnceRow> = (0..20).map(|n| OnceRow { name: "EcoRI", start: n * 10, end: n * 10 + 5 }).collect();
+        let given = contents(Some(List::Enzymes), &[], &[], &once, true);
+        let found = sections(&Ask { contents: Some(given), ..ask("", &c, &[], &[], &[]) });
+        let fits = crate::theme::TOKENS.island.rows_max;
+        assert_eq!(found[0].items.len(), fits);
+        assert_eq!(found[0].items[fits - 1], Item::Says(format!("{} more. Type to narrow them.", 20 - (fits - 1))));
+    }
+
+    #[test]
+    fn a_list_closes_with_the_panel_and_back_returns_to_the_entries() {
+        let mut island = Island::default();
+        island.focus();
+        island.browse(List::Primers);
+        island.query = "rev".into();
+        island.back();
+        assert_eq!((island.list, island.query.as_str(), island.is_open()), (None, "", true));
+        island.browse(List::Features);
+        island.close();
+        assert_eq!(island.list, None, "it opens on its entries the next time");
+        assert!(island.query.is_empty());
     }
 
     #[test]

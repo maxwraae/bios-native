@@ -130,14 +130,21 @@ compare `edit` with the picture from before: the rows may differ in their ground
 
 The open plasmid's name stands in the page's top-left corner, Bold at `title`, and under it one
 grey line in `body`: "2,686 bp · circular · Cloning vector pUC19", its length, its shape and the
-file's own sentence. The line stops short of the map's labels and unrolls under the pointer.
+file's own sentence. The line stops short of the map's labels and unrolls under the pointer. A click
+on the name retypes it in place, in a white field with the strong hairline round it, as the
+project's name is in the sidebar: ⏎ or a press away renames the plasmid (`rename_plasmid`), Escape
+leaves it.
 
 The map and the rows share the page, with the divider between them. Dragged, it moves the split
 between 12% and 88% of the height they share (`MAP_FRAC_MIN`, `MAP_FRAC_MAX`); dragged on past
 either end (`SNAP_FRAC`, 6%) it gives the whole page to the other side (`Focus::Map`,
 `Focus::Sequence`) and waits at that edge as a small grip in `hairline_strong`, so it can be seen
 and dragged back out. A double click puts the split back at half. The arithmetic is
-`bios_layout::pane::drag_split`.
+`bios_layout::pane::drag_split`. Its grip (`grip.size`, a round bar) always stands on the line and
+grows and darkens while hovered or dragged (`grip.size_active`); it takes hold `grip.hold` tall, more
+than it is drawn, so it is easy to find. A circular plasmid's map squeezed under `RING_MIN_H` is
+drawn as a line of the whole plasmid, and becomes the ring again, turned and zoomed as it was, at
+`RING_BACK_H` (`FileView::fit_to`); a line chosen in "•••" stays a line.
 
 ## The first screen
 
@@ -256,12 +263,29 @@ the head's hairline as far as every later section stands under its rule (`side_p
 One black pill (`TOKENS.island`, ground #151514) centred at the foot of the work column, at the top of
 the room the dock keeps for it over its band (`dock.island_room`, `dock::island_top`). It is the one dark thing on the white
 page, so anything that happens shows up in the same place. At rest it is search ("Search pUC19, or
-type what to do", ⌘K); ⌘K, ⌘F and ⌘P all open it. Typing grows it upward into a panel
+type what to do", ⌘K); ⌘K, ⌘F and ⌘P all open it. Opened with nothing typed, it offers the open
+plasmid's lists as three chips, "Primers 3 · Features 12 · Enzymes 18" (the enzymes that cut once),
+over the project's plasmids. A chip turns the panel into that list, narrowed by what is typed: a
+primer says which way it reads, where, its length, its Tm and, in `differs`, how many of its own
+bases do not pair; a press goes there. The list's head has a back arrow (Esc and ⌫ go back too) and
+"Open at side", which sends the list to the Contents panel and folds the island; the chips stay
+on offer while that panel is open. A primer, feature or enzyme chosen from a list, on the island or
+in the Contents panel, is selected and walked through on the island: "findprimer · primer 2 of 10 ·
+45–66" with ‹ › (and ⏎ ⇧⏎), until Escape or another selection ends it. Typing grows it upward into a panel
 (`panel_width`, radius `panel_radius`): "In <plasmid>" (features, enzymes with how they cut, and
 for bases the places, each with its strand, where, how it fits, the feature it sits in and a small
 line of the plasmid), "Do" (commands), and the project's other plasmids, the input at the foot.
-Bases get Exact | Close at the top. Otherwise it is one line, changing size briefly
-(`morph_s`): the match being stepped through with ‹ ›, the selection with white + Primer and
+Bases keep it small instead (Max, 2026-12-11: "I can't see anything but the dynamic island"): the
+field stays on top, still taking the keys, with Exact | Close and ˄; under it the place gone to (its
+strand's arrow, where, how it fits, the feature it sits in), "1 of 4", ‹ › (⏎ ⇧⏎) and + Primer,
++ Feature. The place is gone to and selected as the bases are typed, kept clear above the island,
+and every place rides the rows' primer lane as a "searched" ribbon with its arrow, Close's with the
+bases that differ raised. ˄ or ↑ opens every place (Exact | Close and ˅ at its head); choosing one
+folds it back with the field keeping the keys. A press on the rows leaves it up; Escape ends the
+search and leaves the place selected. It keeps still: every line stands at one width (`width`, wider
+only when its words need it), the panel is only a little wider (`panel_width`), an open panel has
+room for at least `panel_rows_min` rows and grows to fit but never shrinks while it is open, and
+any change of shape eases slowly (`morph_s`). Otherwise it is one line: the match being stepped through with ‹ ›, the selection with white + Primer and
 + Feature pills, a notice (`notice_s`), a change with Undo (`undo_s`), an agent's change with Show
 and Undo, a run's progress with Stop, an answer with one action, or a problem on `danger_ground`.
 The places of a live search are marked on the map and the navigator in `sana_blue`.
@@ -328,6 +352,9 @@ notices in the status strip.
 
 ### The dock
 
+At the left end of the dock's band, while a plasmid is open in Edit: Undo and Redo, round glyphs
+like the dock's own, dimmed when there is nothing to take back or bring back.
+
 Under the island: Projects, Edit, Build and Verify. The current one is a grey pill with its icon
 and name; the others are icons alone. It replaces the Edit, Build and Verify group in the
 sidebar's head. Each mode remembers its place per project; with no project yet, the modes are
@@ -335,8 +362,9 @@ dimmed.
 
 ### Contents
 
-The editor's top right holds only a Contents button (icon and word) and a round "•••". Contents
-opens one panel on the right, which stays open: Features, Primers, and the enzymes that cut once.
+The editor's top right holds only a round "•••". The Contents panel is opened from the island
+("Open at side" on one of its lists) and stays open on the right until its × closes it: Features,
+Primers, and the enzymes that cut once.
 "Enzymes ›" drills into the full enzyme view: search; show on the map those that cut once, up to
 two, up to three, any or none; Common, All, Type IIS, Blunt; grouped by how often they cut, each
 with a small line of the plasmid and its cuts; hovering one lights its cuts on the map, a click

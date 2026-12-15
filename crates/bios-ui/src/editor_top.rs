@@ -1,5 +1,6 @@
-//! The editor's top right (the v1 redesign, Max 2026-12-10): only a "Contents" button and a round
-//! "•••". Contents opens the panel on the right, and is dark while it is open. "•••" holds what
+//! The editor's top right (the v1 redesign, Max 2026-12-10): only a round "•••". What is on the
+//! plasmid is opened from the island, which can send a list to the Contents panel on the right
+//! (Max 2026-12-11), so the Contents button that stood here is gone. "•••" holds what
 //! is rarely needed — the map as a line or a circle, what the map shows, undo and redo, export,
 //! help — in a soft white menu. The view trio, the map's shape buttons, Back and Forward, the
 //! scissors and the tags that used to stand here are gone: the divider gives either side the whole
@@ -7,8 +8,8 @@
 
 use egui::{Align2, Area, CornerRadius, CursorIcon, Id, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 
-use crate::primitives::{shadow, text_width};
-use crate::theme::{self, Weight};
+use crate::primitives::shadow;
+use crate::theme;
 use crate::{icon, lucide};
 
 /// What hangs from the top right while it is open. Only one at a time.
@@ -23,67 +24,27 @@ pub enum Popover {
 /// What a press in the top right asks for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Open the Contents panel, or close it.
-    Contents,
     /// Open "•••"'s menu, or close it.
     Menu,
 }
 
-/// Where the two buttons stand, for a popover to hang from.
+/// Where the button stands, for a popover to hang from.
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
-    pub contents: Rect,
     pub dots: Rect,
 }
 
-const LABEL: &str = "Contents";
-
-fn contents_width(ui: &Ui) -> f32 {
-    let t = &theme::TOKENS.contents;
-    let s = &theme::TOKENS.space;
-    s.xl + t.button_text + s.md + text_width(ui, LABEL, theme::sans_weight(t.button_text, Weight::Semibold)) + s.xl
+/// How wide the top right stands, for whoever has to make room for it.
+pub fn width(_ui: &Ui) -> f32 {
+    theme::TOKENS.contents.button_h
 }
 
-/// How wide the two buttons stand together, for whoever has to make room for them.
-pub fn width(ui: &Ui) -> f32 {
-    let t = &theme::TOKENS.contents;
-    contents_width(ui) + t.button_gap + t.button_h
-}
-
-/// Draws the two buttons, right-aligned to `right` and centred on `mid_y`. `open` says the
-/// Contents panel is open, `menu` that "•••"'s menu is.
-pub fn show(ui: &mut Ui, right: f32, mid_y: f32, open: bool, menu: bool) -> (Option<Action>, Placed) {
+/// Draws "•••", right-aligned to `right` and centred on `mid_y`. `menu` says its menu is open.
+pub fn show(ui: &mut Ui, right: f32, mid_y: f32, menu: bool) -> (Option<Action>, Placed) {
     let t = &theme::TOKENS.contents;
     let dots = Rect::from_center_size(pos2(right - t.button_h / 2.0, mid_y), vec2(t.button_h, t.button_h)).round();
-    let w = contents_width(ui);
-    let contents = Rect::from_min_size(pos2(dots.left() - t.button_gap - w, dots.top()), vec2(w, t.button_h));
     let mut action = None;
     let painter = ui.painter().clone();
-
-    let response = ui.interact(contents, ui.scope_id().with("editor-top-contents"), Sense::click()).on_hover_text("What is on this plasmid");
-    let pill = CornerRadius::same((t.button_h / 2.0) as u8);
-    let ink = if open {
-        painter.rect_filled(contents, pill, if response.hovered() { theme::TOKENS.color.accent_hover } else { theme::TOKENS.color.accent });
-        theme::TOKENS.color.on_accent
-    } else {
-        shadow(&painter, contents, t.button_h / 2.0, theme::TOKENS.shadow.one);
-        painter.rect_filled(contents, pill, if response.hovered() { theme::TOKENS.color.row_hover } else { theme::TOKENS.color.float });
-        painter.rect_stroke(contents, pill, Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
-        theme::TOKENS.color.ink
-    };
-    let icon_mid = pos2(contents.left() + theme::TOKENS.space.xl + t.button_text / 2.0, contents.center().y);
-    icon::paint(&painter, icon_mid, t.button_text, lucide::LIST, ink);
-    painter.text(
-        pos2(icon_mid.x + t.button_text / 2.0 + theme::TOKENS.space.md, contents.center().y),
-        Align2::LEFT_CENTER,
-        LABEL,
-        theme::sans_weight(t.button_text, Weight::Semibold),
-        ink,
-    );
-    if response.clicked() {
-        action = Some(Action::Contents);
-    }
-
     let response = ui.interact(dots, ui.scope_id().with("editor-top-dots"), Sense::click()).on_hover_text("More");
     shadow(&painter, dots, t.button_h / 2.0, theme::TOKENS.shadow.one);
     let ground = if menu || response.hovered() { theme::TOKENS.color.row_hover } else { theme::TOKENS.color.float };
@@ -93,12 +54,10 @@ pub fn show(ui: &mut Ui, right: f32, mid_y: f32, open: bool, menu: bool) -> (Opt
     if response.clicked() {
         action = Some(Action::Menu);
     }
-    for r in [&contents, &dots] {
-        if ui.rect_contains_pointer(*r) {
-            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
-        }
+    if response.hovered() {
+        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    (action, Placed { contents, dots })
+    (action, Placed { dots })
 }
 
 /// One line of the menu.

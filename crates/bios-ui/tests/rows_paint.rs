@@ -91,13 +91,13 @@ fn color_of(p: &Painted, base: &str) -> Color32 {
 }
 
 #[test]
-fn the_base_colour_follows_the_style_chosen_and_calm_greys_every_letter() {
+fn the_base_colour_follows_the_style_chosen_and_calm_dark_grey_is_the_default() {
     use bios_ui::theme::{TOKENS, hex};
     use bios_ui::view_tab::{BaseStyle, Layers};
     let c = construct(&"ACGTN".repeat(12));
     let style = |base_style| paint(&c, rows::Options { layers: Layers { base_style, ..Layers::default() }, ..rows::Options::default() });
     let calm = paint(&c, rows::Options::default());
-    assert!(["A", "C", "G", "T", "N"].iter().all(|b| color_of(&calm, b) == TOKENS.rows.muted), "calm is the default");
+    assert!(["A", "C", "G", "T", "N"].iter().all(|b| color_of(&calm, b) == TOKENS.rows.calm), "calm is the default, one grey for every letter");
     let vivid = style(BaseStyle::Vivid);
     assert_eq!(["A", "T", "C", "G", "N"].map(|b| color_of(&vivid, b)), [hex(0xe07a00), hex(0xda1f22), hex(0x045afa), hex(0x00934e), TOKENS.rows.ink]);
     let gc = style(BaseStyle::GcAt);

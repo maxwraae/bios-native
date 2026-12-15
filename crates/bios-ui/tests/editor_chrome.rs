@@ -35,7 +35,7 @@ fn top(batches: Vec<Vec<Event>>) -> Vec<Option<Action>> {
     let mut asked = Vec::new();
     for events in std::iter::once(Vec::new()).chain(batches) {
         let mut action = None;
-        let out = ctx.run_ui(input(events), |ui| action = editor_top::show(ui, RIGHT, MID, false, false).0);
+        let out = ctx.run_ui(input(events), |ui| action = editor_top::show(ui, RIGHT, MID, false).0);
         out.drop_without_applying_deltas();
         asked.push(action);
     }
@@ -43,16 +43,14 @@ fn top(batches: Vec<Vec<Event>>) -> Vec<Option<Action>> {
 }
 
 #[test]
-fn the_top_right_holds_contents_and_the_dots_and_nothing_beside_them() {
+fn the_top_right_holds_only_the_dots() {
     let t = &theme::TOKENS.contents;
     let dots = pos2(RIGHT - t.button_h / 2.0, MID);
     let asked = top(vec![press(dots), release(dots)]);
     assert!(asked.contains(&Some(Action::Menu)), "{asked:?}");
-    // Contents stands the gap to the left of the dots.
+    // Where the Contents button stood answers nothing: the island opens what is on the plasmid.
     let contents = pos2(RIGHT - t.button_h - t.button_gap - 20.0, MID);
-    let asked = top(vec![press(contents), release(contents)]);
-    assert!(asked.contains(&Some(Action::Contents)), "{asked:?}");
-    for miss in [pos2(RIGHT + 10.0, MID), pos2(RIGHT - t.button_h / 2.0, MID + t.button_h), pos2(300.0, MID)] {
+    for miss in [contents, pos2(RIGHT + 10.0, MID), pos2(RIGHT - t.button_h / 2.0, MID + t.button_h), pos2(300.0, MID)] {
         assert!(top(vec![press(miss), release(miss)]).iter().all(Option::is_none), "a press at {miss:?} asked for something");
     }
 }

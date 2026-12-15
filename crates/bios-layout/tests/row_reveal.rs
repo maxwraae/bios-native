@@ -53,3 +53,15 @@ fn a_row_taller_than_the_clear_part_shows_its_top() {
 fn nothing_to_reveal_past_the_last_row() {
     assert_eq!(reveal_offset(&plan(), 25, 0.0, HEIGHT, FOOT), None);
 }
+
+#[test]
+fn a_tall_row_far_away_lands_whole_in_the_clear_part() {
+    // Rows 190 tall, as a plasmid's rows are with primers and a search's ribbons over them, and
+    // only 200 of the view clear above the island searching.
+    let tops: Vec<f64> = (0..=20).map(|i| f64::from(i) * 190.0).collect();
+    let plan = RowPlan { height: 3800.0, tops };
+    let (height, foot) = (390.0, 190.0);
+    let want = reveal_offset(&plan, 3, 0.0, height, foot).expect("it moves");
+    assert!(want <= 570.0 && 760.0 <= want + (height - foot), "row 3 (570..760) shows whole: the view starts at {want}");
+    assert_eq!(want % 190.0, 0.0, "on a row's top: {want}");
+}
