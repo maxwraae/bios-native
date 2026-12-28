@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.maxwraae/bios",
+  "description": "Free open source DNA editor your AI drives: plasmid maps, primers, cloning, digests.",
+  "title": "Bios",
+  "websiteUrl": "https://usebios.bio",
+  "repository": {
+    "url": "https://github.com/maxwraae/bios-native",
+    "source": "github"
+  },
+  "version": "1.2.0",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/maxwraae/bios-native/releases/download/v1.2.0/bios-1.2.0.mcpb",
+      "version": "1.2.0",
+      "fileSha256": "be635c71439cc1a2a80527129eea5479164b498e2b1f67a13f7519a1e17ae5b5",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
