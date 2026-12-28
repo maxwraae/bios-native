@@ -4,7 +4,6 @@ mod analysis;
 mod assembly;
 mod batch;
 mod browse;
-mod build;
 mod compare;
 mod connect;
 mod copy;
@@ -15,23 +14,18 @@ mod files;
 mod gibson;
 mod golden_gate;
 mod history;
-mod job;
-mod join;
 mod notes;
 mod oligos;
 mod pcr;
 mod picture;
-mod plan;
 mod primers;
 mod quantities;
 mod read;
 mod report;
 mod sequence;
-mod share;
 mod show;
 mod structure;
 mod update;
-mod verify;
 mod window;
 
 use bios_core::{Construct, Feature, Strand, genbank_write};
@@ -61,17 +55,11 @@ pub static ALL: &[&[CommandSpec]] = &[
     gibson::COMMANDS,
     digest::COMMANDS,
     golden_gate::COMMANDS,
-    build::COMMANDS,
-    plan::COMMANDS,
-    job::COMMANDS,
     copy::COMMANDS,
     batch::COMMANDS,
     history::COMMANDS,
-    share::COMMANDS,
-    verify::COMMANDS,
     update::COMMANDS,
     report::COMMANDS,
-    join::COMMANDS,
     connect::COMMANDS,
 ];
 
@@ -179,15 +167,13 @@ pub(crate) fn feature_summary(construct: &Construct, index: usize, f: &Feature) 
 
 /// Whether the command acts on Bios itself rather than on a project.
 pub(crate) fn is_app_wide(name: &str) -> bool {
-    update::COMMANDS.iter().chain(window::COMMANDS).chain(report::COMMANDS).chain(join::COMMANDS).chain(connect::COMMANDS).any(|c| c.name == name)
+    update::COMMANDS.iter().chain(window::COMMANDS).chain(report::COMMANDS).chain(connect::COMMANDS).any(|c| c.name == name)
 }
 
 /// Whether MCP offers the command to agents. `connect_agents` is the person's alone: it exists for
 /// someone with no agent connected yet, so an agent that could call it is already connected, and
 /// for that agent it would only rewrite other programs' settings and re-point the very server it
 /// is talking through at whichever copy of Bios answered. The window and `bios-cli connect` run it.
-/// The sign-in ones are the person's too: `sign_up_with_google` waits for them at a browser, and
-/// `check_sign_in` and `sign_out` sign this computer in and out, which is theirs to do.
 pub(crate) fn is_for_agents(name: &str) -> bool {
-    !connect::COMMANDS.iter().any(|c| c.name == name) && !join::PERSONS.contains(&name)
+    !connect::COMMANDS.iter().any(|c| c.name == name)
 }

@@ -141,11 +141,8 @@ impl Connecting {
 }
 
 impl App {
-    /// Done or Cancel on the Connect sheet. Opened from the welcome sheet, it hands on to the
-    /// sign-up for news, which follows the welcome sheet: welcome, sign-up, then the app.
+    /// Done or Cancel on the Connect sheet.
     pub(crate) fn close_connect(&mut self) {
-        if self.connecting.close() {
-            self.signup_after_welcome();
-        }
+        let _ = self.connecting.close();
     }
 }

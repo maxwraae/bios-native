@@ -26,38 +26,60 @@ pub enum Popover {
 pub enum Action {
     /// Open "•••"'s menu, or close it.
     Menu,
+    /// Leave the project for the projects page.
+    Projects,
 }
 
 /// Where the button stands, for a popover to hang from.
 #[derive(Clone, Copy, Debug)]
 pub struct Placed {
     pub dots: Rect,
+    /// The way back to the projects, left of "•••".
+    pub projects: Rect,
 }
+
+/// Air between the two round buttons.
+const GAP: f32 = 6.0;
 
 /// How wide the top right stands, for whoever has to make room for it.
 pub fn width(_ui: &Ui) -> f32 {
-    theme::TOKENS.contents.button_h
+    2.0 * theme::TOKENS.contents.button_h + GAP
 }
 
-/// Draws "•••", right-aligned to `right` and centred on `mid_y`. `menu` says its menu is open.
-pub fn show(ui: &mut Ui, right: f32, mid_y: f32, menu: bool) -> (Option<Action>, Placed) {
+/// Draws one round button of the top right, and says whether it was pressed.
+fn round(ui: &mut Ui, at: Rect, glyph: &'static [crate::icon::Node], tip: &'static str, id: &'static str, lit: bool) -> bool {
     let t = &theme::TOKENS.contents;
-    let dots = Rect::from_center_size(pos2(right - t.button_h / 2.0, mid_y), vec2(t.button_h, t.button_h)).round();
-    let mut action = None;
     let painter = ui.painter().clone();
-    let response = ui.interact(dots, ui.scope_id().with("editor-top-dots"), Sense::click()).on_hover_text("More");
-    shadow(&painter, dots, t.button_h / 2.0, theme::TOKENS.shadow.one);
-    let ground = if menu || response.hovered() { theme::TOKENS.color.row_hover } else { theme::TOKENS.color.float };
-    painter.circle_filled(dots.center(), t.button_h / 2.0, ground);
-    painter.circle_stroke(dots.center(), t.button_h / 2.0 - 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
-    icon::paint(&painter, dots.center(), t.button_text, lucide::MORE_HORIZONTAL, theme::TOKENS.color.ink);
-    if response.clicked() {
-        action = Some(Action::Menu);
-    }
+    let response = ui.interact(at, ui.scope_id().with(id), Sense::click()).on_hover_text(tip);
+    shadow(&painter, at, t.button_h / 2.0, theme::TOKENS.shadow.one);
+    let ground = if lit || response.hovered() { theme::TOKENS.color.row_hover } else { theme::TOKENS.color.float };
+    painter.circle_filled(at.center(), t.button_h / 2.0, ground);
+    painter.circle_stroke(at.center(), t.button_h / 2.0 - 0.5, Stroke::new(1.0, theme::TOKENS.color.hairline));
+    icon::paint(&painter, at.center(), t.button_text, glyph, theme::TOKENS.color.ink);
     if response.hovered() {
         ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
     }
-    (action, Placed { dots })
+    response.clicked()
+}
+
+/// Draws the way back to the projects and "•••", right-aligned to `right` and centred on `mid_y`.
+/// `menu` says the menu is open.
+///
+/// The dock at the foot is the other way out to the projects, and keeps its own place there. This
+/// one is in the corner the hand is already in (Max, 2026-12-15: "it is where I reach the most"),
+/// and carries the dock's own Projects glyph so the two read as the same door.
+pub fn show(ui: &mut Ui, right: f32, mid_y: f32, menu: bool) -> (Option<Action>, Placed) {
+    let t = &theme::TOKENS.contents;
+    let dots = Rect::from_center_size(pos2(right - t.button_h / 2.0, mid_y), vec2(t.button_h, t.button_h)).round();
+    let projects = Rect::from_center_size(pos2(dots.left() - GAP - t.button_h / 2.0, mid_y), vec2(t.button_h, t.button_h)).round();
+    let mut action = None;
+    if round(ui, projects, lucide::PANEL_TOP, "All projects", "editor-top-projects", false) {
+        action = Some(Action::Projects);
+    }
+    if round(ui, dots, lucide::MORE_HORIZONTAL, "More", "editor-top-dots", menu) {
+        action = Some(Action::Menu);
+    }
+    (action, Placed { dots, projects })
 }
 
 /// One line of the menu.

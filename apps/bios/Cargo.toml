@@ -15,7 +15,6 @@ bios-core = { workspace = true }
 bios-engine = { workspace = true }
 bios-layout = { workspace = true }
 bios-project = { workspace = true }
-bios-sync = { workspace = true }
 bios-ui = { workspace = true }
 bios-update = { workspace = true }
 chrono = { workspace = true }

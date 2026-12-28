@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use bios_layout::pane::Focus;
 use bios_ui::settings::Section;
-use bios_ui::sidebar::Place;
 use craft_dialogs::Answer;
 
 use crate::{App, Menus, Then, install_style, menus, rows};
@@ -95,29 +94,12 @@ const SETUPS: &[Setup] = &[
         set: |app, _| shut_side(app, Focus::Sequence),
     },
     Setup { name: "changes", about: "Edit with the Changes column open beside it.", set: |app, _| app.command(menus::TOGGLE_CHANGES) },
-    Setup { name: "build", about: "Build, with a new build started on the open plasmid.", set: build_on_front },
-    Setup {
-        name: "build-front",
-        about: "Build with no build open: its title, one sentence and New build.",
-        set: |app, _| app.go_to_place(Place::Build),
-    },
-    Setup { name: "verify", about: "The Verify place, waiting for sequencing.", set: |app, _| app.go_to_place(Place::Verify) },
     Setup { name: "settings", about: "Settings, open at Appearance.", set: |app, _| app.open_settings(Section::Appearance) },
     // Last: it moves the sample plasmids into folders, and every screen shares the one project.
     Setup {
         name: "sidebar",
         about: "Edit's sidebar with folders: a long name in a long-named folder, an empty folder, and loose plasmids.",
         set: |app, _| into_folders(app),
-    },
-    Setup {
-        name: "builds",
-        about: "Build's list with builds in it: the open one making three children whose names differ only at the end, and one that makes nothing yet.",
-        set: builds_listed,
-    },
-    Setup {
-        name: "verifications",
-        about: "Verify's list with verifications in it: a long-named one with two maps and two alignments, its board open, and an empty one.",
-        set: verifications_listed,
     },
     // These three find the folders the sidebar screen made.
     Setup {
@@ -134,16 +116,6 @@ const SETUPS: &[Setup] = &[
     Setup { name: "search", about: "The Search palette (⌘P): \"lac\" typed, plasmids then features found.", set: |app, _| search_for(app, "lac") },
     Setup { name: "hover", about: "Edit's sidebar with the pointer resting on a plasmid's row.", set: |_, _| {} },
     Setup { name: "new-menu", about: "The sidebar's New pressed: its menu of a plasmid, a folder or files.", set: |app, _| new_menu(app) },
-    Setup {
-        name: "dock-build",
-        about: "Build in a project with no builds yet: what a build is and New build, the dock at the foot with Build lit.",
-        set: |app, _| app.go_to_place(Place::Build),
-    },
-    Setup {
-        name: "dock-verify",
-        about: "Verify with nothing run yet, the dock at the foot with Verify lit.",
-        set: |app, _| app.go_to_place(Place::Verify),
-    },
     Setup {
         name: "project-menu",
         about: "The project's name pressed: the projects opened lately, the open one checked, All projects… and Rename.",
@@ -349,94 +321,6 @@ fn into_folders(app: &mut App) {
     }
     if let Some(id) = named(app, "pMINI") {
         app.run("move_plasmid", serde_json::json!({ "plasmid": id.as_str(), "folder": "Backbones" }));
-    }
-}
-
-/// Two builds in Build's list. The open one, on the open plasmid, has three lines in its table,
-/// so it makes three children whose names are the same until their last few characters, one of
-/// them too long for the column; the other, on a second plasmid, makes nothing yet.
-fn builds_listed(app: &mut App, _: &[PathBuf]) {
-    let front = app.opened.as_ref().map(|o| o.id.clone());
-    if let Some(other) = app.listing.iter().find(|l| Some(&l.id) != front.as_ref()).map(|l| l.id.clone()) {
-        app.start_build_on(&other);
-    }
-    build_on_front_of(app, front.as_ref());
-    let Some(job) = app.build.job_open().map(str::to_string) else {
-        return;
-    };
-    for (name, bases) in [
-        ("GFP-e1-into-pUC19", "ATGGTAGCTGGGATGTTAGGGCTCAGG"),
-        ("GFP-e2-into-pUC19", "GAGAGAGAAGAGAGAAAGAAGAGG"),
-        ("GFP-e1-e2-fusion-codon-optimised-into-pUC19", "ATGGTGGCCGGCATGCTGGGCCTGCGG"),
-    ] {
-        app.run("add_build_line", serde_json::json!({ "job": job.as_str(), "where": "EcoRI..HindIII", "insert": bases, "name": name }));
-    }
-    app.build.show_job(&job);
-}
-
-/// Verify's list with verifications in it: one named too long for the column, holding two maps,
-/// one with two alignments under it, its board open; and one with nothing in it yet.
-fn verifications_listed(app: &mut App, _: &[PathBuf]) {
-    const LONG: &str = "260416 Tn5 plate 3, GFP second round minipreps";
-    let Some(root) = app.session.as_ref().map(|s| s.project().root().to_path_buf()) else {
-        return;
-    };
-    // The reads are written beside the project, as they would come off a sequencer.
-    let Some(reads) = root.parent().map(|p| p.join("reads")) else {
-        return;
-    };
-    if std::fs::create_dir_all(&reads).is_err() {
-        return;
-    }
-    // Read pairs taken from the open plasmid itself, so they map; the second sample's come from
-    // a copy with one base changed, so it is found to differ.
-    let Some(bases) = app.opened.as_ref().map(|o| o.construct.sequence.to_ascii_uppercase()) else {
-        return;
-    };
-    let mut changed = bases.clone();
-    if let Some(was) = changed.get(1200..1201).map(str::to_string) {
-        changed.replace_range(1200..1201, if was == "A" { "G" } else { "A" });
-    }
-    let read = 150;
-    let mut files = Vec::new();
-    for (sample, from) in [("pUC19_P001_A1_S1", &bases), ("pUC19_P001_A2_S2", &changed)] {
-        let len = from.len();
-        let window = |at: usize| -> String { (0..read).filter_map(|i| from.as_bytes().get((at + i) % len).map(|&b| b as char)).collect() };
-        let quality = "I".repeat(read);
-        let mut pairs = [String::new(), String::new()];
-        for (n, at) in (0..len).step_by(40).enumerate() {
-            let two = bios_core::seq::revcomp(&window(at + 250));
-            pairs[0] += &format!("@M1:1:FC:1:1101:{}:100 1:N:0:ACGT\n{}\n+\n{quality}\n", 1000 + n, window(at));
-            pairs[1] += &format!("@M1:1:FC:1:1101:{}:100 2:N:0:ACGT\n{two}\n+\n{quality}\n", 1000 + n);
-        }
-        for (r, text) in pairs.iter().enumerate() {
-            let path = reads.join(format!("{sample}_R{}_001.fastq", r + 1));
-            if std::fs::write(&path, text).is_ok() {
-                files.push(path.display().to_string());
-            }
-        }
-    }
-    app.run("create_verification", serde_json::json!({ "name": LONG }));
-    for plasmid in ["pUC19", "pMINI"] {
-        app.run("add_verification_map", serde_json::json!({ "folder": LONG, "plasmid": plasmid }));
-    }
-    app.run("add_reads", serde_json::json!({ "folder": LONG, "files": files }));
-    app.run("run_verification", serde_json::json!({ "folder": LONG }));
-    app.run("create_verification", serde_json::json!({ "name": "Plate 4" }));
-    app.go_to_place(Place::Verify);
-    app.verify_open(LONG);
-}
-
-/// A build started on the open plasmid, as New build does once it is answered.
-fn build_on_front(app: &mut App, _: &[PathBuf]) {
-    let front = app.opened.as_ref().map(|o| o.id.clone());
-    build_on_front_of(app, front.as_ref());
-}
-
-fn build_on_front_of(app: &mut App, front: Option<&bios_project::ConstructId>) {
-    app.go_to_place(Place::Build);
-    if let Some(front) = front {
-        app.start_build_on(front);
     }
 }
 

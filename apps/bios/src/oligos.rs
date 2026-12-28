@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, Instant};
 
 use bios_core::Construct;
-use bios_core::binders::{Binder, BinderSite, binder_from_bases, binder_from_selection, binders_to_sites};
+use bios_core::binders::{Binder, BinderSite, binder_from_selection, binders_to_sites};
 use bios_core::find_align::{AlignHit, CELL_BUDGET, FIND_LIVE_NT, FIND_MAX_NT, FIND_MIN_NT, alignment_hits, cells_for};
 use bios_project::ConstructId;
 
@@ -235,27 +235,6 @@ impl App {
         let number = self.ed.oligos.next();
         if let Some(binder) = binder_from_selection(&opened.construct.sequence, start, end, number) {
             self.ed.oligos.hold(&opened.id, binder);
-        }
-    }
-
-    /// Holds a build's own oligos against the open plasmid, by name and bases.
-    ///
-    /// This is how the primers that open a parent are shown sitting on it: a plan says what to
-    /// order and never where it lands, so where each one sits is asked of the parent's own
-    /// sequence, which is the question a binder is. A name already held is left alone, so
-    /// pressing the same parent again shows what is there rather than a second copy of it.
-    pub(crate) fn hold_oligos(&mut self, oligos: &[(String, String)]) {
-        let Some(id) = self.opened.as_ref().map(|o| o.id.clone()) else {
-            return;
-        };
-        for (name, bases) in oligos {
-            if self.ed.oligos.binders_of(&id).any(|held| held.name == *name) {
-                continue;
-            }
-            let number = self.ed.oligos.next();
-            if let Some(binder) = binder_from_bases(bases, Some(name), number) {
-                self.ed.oligos.hold(&id, binder);
-            }
         }
     }
 

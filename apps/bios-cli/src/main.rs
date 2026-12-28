@@ -36,7 +36,6 @@ bios-cli connect [--dry-run]              connect every agent on this computer (
 fn main() -> ExitCode {
     bios_update::set_up(bios_update::After::RunningWindow);
     bios_engine::report::set_up();
-    bios_engine::join::set_up();
     bios_ui::picture::set_up();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let agent = args.iter().any(|a| a == "--agent");

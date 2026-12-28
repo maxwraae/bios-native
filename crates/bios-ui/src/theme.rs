@@ -502,6 +502,10 @@ pub struct IslandStyle {
     /// Its height at rest, and as any one line. It stands on the dock's line, between the items
     /// and Undo and Redo (`dock::lane`).
     pub height: f32,
+    /// The row the words move up onto when they and the buttons will not fit side by side in the
+    /// room the dock's line leaves: the island grows this much taller, the buttons stay down on
+    /// the line, and nothing is cut off (Max, 2026-12-16).
+    pub stack_row: f32,
     /// Its width as any one line: at rest, the selection, a notice. Every line keeps it unless its
     /// words need more, so the pill does not swing left and right as what it says changes (Max,
     /// 2026-12-11: "moving left right is not good").
@@ -992,6 +996,7 @@ pub const TOKENS: Tokens = Tokens {
         differs: hex(0xe5484d),
         hover_grow: 10.0,
         height: 44.0,
+        stack_row: 32.0,
         width: 460.0,
         panel_width: 560.0,
         panel_radius: 30.0,

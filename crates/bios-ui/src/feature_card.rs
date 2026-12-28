@@ -207,16 +207,6 @@ fn focus_edge(painter: &egui::Painter, rect: Rect) {
     painter.rect_stroke(rect, r, Stroke::new(1.5, theme::TOKENS.color.accent), StrokeKind::Middle);
 }
 
-/// `.panel-input`: a hairline box at `--radius-sm`, 2px of ink round it while it has the keys.
-pub(crate) fn input_frame(painter: &egui::Painter, rect: Rect, focused: bool) {
-    let r = CornerRadius::same(theme::TOKENS.radius.sm as u8);
-    if focused {
-        painter.rect_stroke(rect, r, Stroke::new(2.0, theme::TOKENS.color.accent), StrokeKind::Middle);
-    } else {
-        painter.rect_stroke(rect, r, Stroke::new(1.0, theme::TOKENS.color.hairline), StrokeKind::Inside);
-    }
-}
-
 fn hint(text: &str, font: &FontId) -> RichText {
     RichText::new(text).font(font.clone()).color(theme::TOKENS.color.muted)
 }

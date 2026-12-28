@@ -8,27 +8,13 @@ use egui::Rect;
 use crate::App;
 
 impl App {
-    /// The plasmids as the palette lists them: each one's name and folder, and whether one of a
-    /// build's orders made it.
+    /// The plasmids as the palette lists them: each one's name and folder.
     pub(crate) fn palette_entries(&self) -> Vec<Entry> {
-        let within = |dir: &str, folder: &str| dir == folder || dir.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'));
-        // An order says what it is on its own record; an order folder written without one still
-        // sits in its build's `orders`.
-        let orders: Vec<String> = self
-            .folder_kinds
-            .iter()
-            .filter_map(|(folder, kind)| match kind.as_str() {
-                "order" => Some(folder.clone()),
-                "job" | "build" => Some(format!("{folder}/orders")),
-                _ => None,
-            })
-            .collect();
         self.listing
             .iter()
             .map(|l| {
                 let dir = l.path.parent().map(crate::label).unwrap_or_default();
-                let from_order = orders.iter().any(|o| within(&dir, o));
-                Entry { name: l.name.clone(), dir, from_order, found: false }
+                Entry { name: l.name.clone(), dir, found: false }
             })
             .collect()
     }
@@ -45,7 +31,7 @@ impl App {
                 self.palette_found = self.found_for(&query).unwrap_or_default().into_iter().filter(|f| f.span.is_some()).collect();
                 self.palette_searched = query;
             }
-            entries.extend(self.palette_found.iter().map(|f| Entry { name: f.title.clone(), dir: f.detail.clone(), from_order: false, found: true }));
+            entries.extend(self.palette_found.iter().map(|f| Entry { name: f.title.clone(), dir: f.detail.clone(), found: true }));
         }
         let project_open = self.session.is_some();
         let Some(palette) = self.quick_open.as_mut() else {
@@ -74,13 +60,7 @@ impl App {
         let Some(id) = self.listing.get(i).map(|l| l.id.clone()) else {
             return;
         };
-        match purpose {
-            Purpose::Open | Purpose::Search => {
-                self.go_to_place(Place::Edit);
-                self.open_construct(&id);
-            }
-            Purpose::BuildFrom => self.start_build_on(&id),
-            Purpose::PutIn => self.put_in_open_build(&id),
-        }
+        self.go_to_place(Place::Edit);
+        self.open_construct(&id);
     }
 }

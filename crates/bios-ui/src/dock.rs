@@ -1,4 +1,4 @@
-//! The dock at the foot of the work column: Projects, Edit, Build and Verify, like the tabs at the
+//! The dock at the foot of the work column: Projects and Edit, like the tabs at the
 //! foot of the Claude app. The one you are in is a soft grey pill with its icon and its name; the
 //! others are icons alone, each opening into a pill with its name on hover. They stand at the band's left end, Undo and
 //! Redo at its right, and the island on the same line between them (`lane`).
@@ -23,7 +23,7 @@ pub enum Item {
 }
 
 impl Item {
-    pub const ALL: [Item; 4] = [Item::Projects, Item::Place(Place::Edit), Item::Place(Place::Build), Item::Place(Place::Verify)];
+    pub const ALL: [Item; 2] = [Item::Projects, Item::Place(Place::Edit)];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -34,28 +34,24 @@ impl Item {
 
     fn glyph(self) -> &'static [Node] {
         match self {
-            Item::Projects => PANEL_TOP,
+            Item::Projects => lucide::PANEL_TOP,
             Item::Place(place) => place.icon(),
         }
     }
 }
-
-/// Lucide `PanelTop` (ISC, as the rest of `lucide.rs`): a window with its title bar, for every
-/// project.
-const PANEL_TOP: &[Node] = &[Node::Rect { x: 3.0, y: 3.0, w: 18.0, h: 18.0, rx: 2.0 }, Node::Path("M3 9h18")];
 
 /// What the dock shows.
 #[derive(Clone, Copy, Debug)]
 pub struct Dock {
     /// The item you are in.
     pub current: Item,
-    /// Edit, Build and Verify can be gone to: there is a project to go into.
+    /// Edit can be gone to: there is a project to go into.
     pub places: bool,
     /// The ground of the column it stands in, which its band is laid in.
     pub ground: Color32,
 }
 
-/// Why Edit, Build and Verify are dimmed on the projects page.
+/// Why Edit is dimmed on the projects page.
 pub const NO_PROJECT: &str = "Open a project first";
 
 /// The band's one line: as tall as the island at rest, which stands on it between the items and
@@ -317,7 +313,6 @@ mod tests {
     #[test]
     fn an_item_goes_there_and_the_one_you_are_in_does_nothing() {
         let edit = Dock { current: Item::Place(Place::Edit), places: true, ground: crate::theme::TOKENS.color.cell };
-        assert_eq!(click(edit, Item::Place(Place::Build)), [Item::Place(Place::Build)]);
         assert_eq!(click(edit, Item::Projects), [Item::Projects]);
         assert!(click(edit, Item::Place(Place::Edit)).is_empty());
     }
@@ -326,9 +321,9 @@ mod tests {
     #[test]
     fn with_no_project_the_places_are_dimmed() {
         let page = Dock { current: Item::Projects, places: false, ground: crate::theme::TOKENS.color.cell };
-        assert!(click(page, Item::Place(Place::Build)).is_empty());
+        assert!(click(page, Item::Place(Place::Edit)).is_empty());
         let page = Dock { current: Item::Projects, places: true, ground: crate::theme::TOKENS.color.cell };
-        assert_eq!(click(page, Item::Place(Place::Verify)), [Item::Place(Place::Verify)]);
+        assert_eq!(click(page, Item::Place(Place::Edit)), [Item::Place(Place::Edit)]);
     }
 
     #[test]
@@ -336,12 +331,12 @@ mod tests {
         let ctx = egui::Context::default();
         let work = Rect::from_min_max(pos2(240.0, 0.0), pos2(1440.0, 900.0));
         ctx.run_ui(egui::RawInput { screen_rect: Some(work), ..Default::default() }, |ui| {
-            let s = slots(ui, work, Item::Place(Place::Build));
-            let (first, last) = (s[0].1, s[3].1);
+            let s = slots(ui, work, Item::Place(Place::Edit));
+            let (first, last) = (s[0].1, s[1].1);
             assert!(first.left() > work.left() && last.right() < work.center().x, "at the left: {first:?} {last:?}");
-            assert!(s[2].1.width() > s[1].1.width(), "the pill holds its name too");
+            assert!(s[1].1.width() > s[0].1.width(), "the pill holds its name too");
             assert!(first.bottom() < work.bottom());
-            let lane = lane(ui, work, Item::Place(Place::Build), true);
+            let lane = lane(ui, work, Item::Place(Place::Edit), true);
             let [(_, undo), _] = history_slots(work);
             assert!(lane.min > last.right() && lane.max < undo.left(), "between the items and Undo: {lane:?}");
             assert!((lane.center() - work.center().x).abs() < 0.5, "centred in the column: {lane:?}");

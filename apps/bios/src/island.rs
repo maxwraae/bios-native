@@ -31,12 +31,6 @@ pub(crate) enum Act {
     Restore(ConstructId),
     /// An agent's change: Show goes to it, Undo takes it back.
     Agent { plasmid: ConstructId, version: u64, span: Option<(usize, usize)> },
-    /// Verify's run: Stop cancels it.
-    Verifying,
-    /// Build's designs being worked out: Stop lets go of them.
-    Designing,
-    /// Open goes to a verification's board.
-    OpenVerification(String),
 }
 
 /// Where somewhere else the island lists leads.
@@ -44,12 +38,18 @@ pub(crate) enum Act {
 pub(crate) enum Elsewhere {
     Plasmid(ConstructId, Option<(usize, usize)>),
     Project(PathBuf),
+    /// A plasmid in a project that is not open: the project's folder, and the plasmid's id in it.
+    InProject(PathBuf, String),
 }
 
 /// What the panel's sections were made for: what is typed, Exact or Close, the plasmid's revision,
 /// the project's stamp, the place, the aligner's answer, whether the search is live, the list the
 /// panel is turned into and whether the Contents panel is open.
 type MadeFor = (String, Mode, u64, u64, Place, u64, bool, Option<island::List>, bool);
+
+/// How many plasmids from other projects the projects page's search offers at once: enough to
+/// find one by name, few enough that the project rows above them are not pushed out of sight.
+const MOST_ELSEWHERE: usize = 20;
 
 /// The island's state in the window beside `bios_ui::island::Island`.
 #[derive(Default)]
@@ -95,14 +95,9 @@ const BY_SHEET: &[(&str, &str, &str)] = &[
     ("create_folder", menus::NEW_FOLDER, "Make a folder"),
     ("import_plasmid", menus::IMPORT, "Import files"),
     ("create_project", menus::NEW_PROJECT, "Make a new project"),
-    ("share_project", menus::SHARE, "Share this project"),
-    ("join_shared_project", menus::JOIN, "Join a shared project"),
-    ("sync_project", menus::SYNC, "Sync with the server"),
     ("connect_agents", menus::CONNECT_AGENT, "Connect an agent"),
     ("check_for_update", menus::CHECK_UPDATES, "Check for updates"),
     ("report_problem", menus::REPORT_PROBLEM, "Report a problem"),
-    ("create_build", menus::PLACE_BUILD, "Go to Build"),
-    ("create_verification", menus::PLACE_VERIFY, "Go to Verify"),
 ];
 
 /// The edits the island offers to take back: those a version is named for, which are the changes
@@ -209,19 +204,6 @@ impl App {
                 None => {}
             }
             self.isle.problem_shown = self.problem.clone();
-        }
-        if let Some(said) = self.verify_progress() {
-            self.isle.island.progress(said, None);
-            self.isle.act = Some(Act::Verifying);
-        } else if let Some((done, total)) = self.build.progress() {
-            let fraction = done as f32 / total.max(1) as f32;
-            self.isle.island.progress(format!("Designing {} of {total}", (done + 1).min(total)), Some(fraction));
-            self.isle.act = Some(Act::Designing);
-        } else if matches!(self.isle.act, Some(Act::Verifying | Act::Designing))
-            && matches!(self.isle.island.message(), Some(Message::Progress { .. }))
-        {
-            self.isle.island.done();
-            self.isle.act = None;
         }
     }
 
@@ -379,20 +361,41 @@ impl App {
     /// the projects page, the projects. The heading, the rows, and where each leads.
     fn island_elsewhere(&self, query: &str) -> (String, Vec<Other>, Vec<Elsewhere>) {
         let Some(session) = &self.session else {
+            // On the projects page the search looks inside every project as well as at their
+            // names: a plasmid is what a person is usually after, and they rarely remember which
+            // project they put it in (Max, 2026-12-15). The names were read when the cards were,
+            // so this costs no second look at the disk.
             let q = query.to_lowercase();
-            let (others, elsewhere): (Vec<Other>, Vec<Elsewhere>) = self
-                .recents
-                .folders()
-                .iter()
-                .filter_map(|root| {
-                    let name = root.file_name()?.to_string_lossy().to_string();
-                    name.to_lowercase().contains(&q).then(|| {
-                        let detail = root.parent().map(|p| p.display().to_string()).unwrap_or_default();
-                        (Other { name, detail }, Elsewhere::Project(root.clone()))
-                    })
-                })
-                .unzip();
-            return ("Projects".to_string(), others, elsewhere);
+            let mut hits: Vec<(Other, Elsewhere)> = Vec::new();
+            for root in self.recents.folders() {
+                let Some(name) = root.file_name().map(|n| n.to_string_lossy().to_string()) else {
+                    continue;
+                };
+                if name.to_lowercase().contains(&q) {
+                    let detail = root.parent().map(|p| p.display().to_string()).unwrap_or_default();
+                    hits.push((Other { name: name.clone(), detail }, Elsewhere::Project(root.clone())));
+                }
+            }
+            // The projects themselves lead, then what is in them, so typing a project's name still
+            // lands on the project.
+            let projects = hits.len();
+            if !q.is_empty() {
+                for root in self.recents.folders() {
+                    let Some(held) = self.page.held.get(&root) else {
+                        continue;
+                    };
+                    let project = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    for (plasmid, id) in held.iter().filter(|(n, _)| n.to_lowercase().contains(&q)) {
+                        if hits.len() - projects >= MOST_ELSEWHERE {
+                            break;
+                        }
+                        hits.push((Other { name: plasmid.clone(), detail: project.clone() }, Elsewhere::InProject(root.clone(), id.clone())));
+                    }
+                }
+            }
+            let title = if hits.len() > projects { "Projects and plasmids" } else { "Projects" };
+            let (others, elsewhere) = hits.into_iter().unzip();
+            return (title.to_string(), others, elsewhere);
         };
         let project = session.project().name().to_string();
         let open = self.opened.as_ref().map(|o| o.id.clone()).filter(|_| self.place == Place::Edit);
@@ -452,8 +455,6 @@ impl App {
     fn island_placeholder(&self) -> String {
         match (&self.session, self.place, &self.opened) {
             (None, ..) => "Search every project".to_string(),
-            (Some(_), Place::Build, _) => "Search builds, or type what to do".to_string(),
-            (Some(_), Place::Verify, _) => "Search runs, or type what to do".to_string(),
             (Some(_), _, Some(opened)) => format!("Search {}, or type what to do", opened.construct.name),
             (Some(session), ..) => format!("Search {}, or type what to do", session.project().name()),
         }
@@ -638,6 +639,12 @@ impl App {
                     self.go_to(&id, span);
                 }
                 Some(Elsewhere::Project(root)) => self.open_project(&root),
+                Some(Elsewhere::InProject(root, id)) => {
+                    self.open_project(&root);
+                    if let Some(id) = bios_project::ConstructId::parse(&id) {
+                        self.go_to(&id, None);
+                    }
+                }
                 None => {}
             },
             Item::Says(_) => {}
@@ -742,18 +749,8 @@ impl App {
                     self.go_to(&plasmid, span);
                 }
             }
-            Press::Stop => match self.isle.act {
-                Some(Act::Verifying) => self.verify_stop(),
-                Some(Act::Designing) => self.build.stop(),
-                _ => {}
-            },
-            Press::Open => {
-                if let Some(Act::OpenVerification(folder)) = self.isle.act.clone() {
-                    self.isle.island.done();
-                    self.go_to_place(Place::Verify);
-                    self.verify_open(&folder);
-                }
-            }
+            // Stop and Open belong to long jobs and their results (Build, Verify), parked in extras/.
+            Press::Stop | Press::Open => {}
         }
     }
 

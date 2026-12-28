@@ -147,7 +147,9 @@ fn check_mcp(cli: &Path, project: &Path, config: &Path) -> Result<(), String> {
         }
     }
 
-    if tools < 100 {
+    // The kernel has 79 commands; the server adds a few of its own. A registry cut in half is
+    // what this floor catches.
+    if tools < 70 {
         return Err(format!("the MCP server offered {tools} tools, which is too few to be the whole registry"));
     }
     // The preamble is what stops an agent computing the maths itself. If it goes missing, an agent
@@ -239,7 +241,7 @@ pub fn run(root: &Path) -> Result<(), String> {
 
     let listed = output("bios-cli commands", Command::new(&cli).arg("commands").env("BIOS_CONFIG_DIR", &config))?;
     let count = listed.lines().filter(|line| !line.trim().is_empty()).count();
-    if count < 100 {
+    if count < 70 {
         return Err(format!("bios-cli lists {count} commands, which is too few to be the whole registry"));
     }
     for name in MUST_HAVE {

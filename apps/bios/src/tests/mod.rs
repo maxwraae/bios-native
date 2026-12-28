@@ -2,7 +2,6 @@
 //! project, run against real project folders in temporary directories.
 
 mod ask;
-mod build;
 mod card;
 mod connect;
 mod edit;
@@ -20,9 +19,7 @@ mod report;
 mod restore;
 mod search;
 mod settings;
-mod share;
 mod shell;
-mod signup;
 mod snapshot;
 mod walk;
 mod window;

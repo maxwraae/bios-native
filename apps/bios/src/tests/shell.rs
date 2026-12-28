@@ -21,16 +21,13 @@ fn app() -> (tempfile::TempDir, App) {
 }
 
 #[test]
-fn the_toggle_puts_the_panel_away_and_going_to_another_place_brings_it_back() {
+fn the_toggle_puts_the_panel_away_and_brings_it_back() {
     let (_dir, mut app) = app();
     assert_eq!((app.place, app.panel_hidden), (Place::Edit, false));
     app.command(menus::TOGGLE_PANEL);
     assert!(app.panel_hidden && app.menu_state().panel_hidden);
-    app.command(menus::PLACE_BUILD);
-    assert_eq!((app.place, app.panel_hidden), (Place::Build, false), "going somewhere shows its panel");
-    assert_eq!(app.menu_state().place, 1);
-    app.command(menus::PLACE_EDIT);
-    assert_eq!(app.place, Place::Edit);
+    app.command(menus::TOGGLE_PANEL);
+    assert!(!app.panel_hidden && !app.menu_state().panel_hidden);
 }
 
 #[test]
@@ -146,9 +143,6 @@ fn nav_frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) -> Ve
             found: None,
             focus_search: false,
             deleted: &app.deleted,
-            folder_kinds: &app.folder_kinds,
-            build_into: None,
-            building: app.place == bios_ui::sidebar::Place::Build,
             rings: None,
         };
         let rect = egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(200.0, 900.0));

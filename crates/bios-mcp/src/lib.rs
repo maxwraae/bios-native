@@ -61,7 +61,7 @@ How to work here:
 - To show the person something, draw_plasmid draws a picture of a plasmid, or of a stretch of one, that you can show them in this conversation; show_in_bios puts it in front of them in the Bios window, at the bases you name. Reach for them whenever a picture would say it faster than words.
 - When a Bios tool fails or answers in a way that looks wrong, say so, and offer to tell the people who make Bios with report_problem: show the person what you will send, and send it only once they agree.
 - Each project keeps notes in NOTES.md at the top of its folder: what it is for, what was decided and why, what is under way, written by the people and agents who worked on it. They come with open_project and what_is_open (read_notes gives them all); read them before working in a project. When you finish something or decide something, add_note what you did and why, in a sentence or a few, so whoever comes next starts from there.
-- \"Update Bios\", \"is Bios up to date\" and the like are about the Bios app itself: check_for_update says whether a newer version is out, and update_bios installs it once the person agrees. Bringing in what other people saved on a shared project is sync_project, and only when they ask about sharing.";
+- \"Update Bios\", \"is Bios up to date\" and the like are about the Bios app itself: check_for_update says whether a newer version is out, and update_bios installs it once the person agrees.";
 
 /// The engine's commands as MCP tools, for one caller in one project, in a folder of projects, or
 /// in the folders the person has opened in Bios.

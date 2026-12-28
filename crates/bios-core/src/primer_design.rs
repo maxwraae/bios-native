@@ -475,21 +475,6 @@ pub fn pair_product(template: &str, circular: bool, pair: &PrimerPair) -> PcrPre
     })
 }
 
-#[cfg(test)]
-mod clamp_wording {
-    use super::CLAMP_WARNING;
-    use crate::primer_quality::primer_flags;
-
-    /// The one place the two modules have to agree. If `primer_quality` rewords the clamp warning
-    /// and this constant stays behind, every reason counts the missing clamp twice.
-    #[test]
-    fn the_clamp_warning_is_worded_as_primer_quality_words_it() {
-        let no_clamp = primer_flags("GCTTTCCAGTCGGGAAACCTGT");
-        assert!(!no_clamp.gc_clamp);
-        assert_eq!(no_clamp.warnings, vec![CLAMP_WARNING.to_string()]);
-    }
-}
-
 /// The change a mutagenic pair installs: `covers` template bases from the position give way to
 /// `to`. A substitution covers as many bases as it installs, an insertion covers none, and a
 /// deletion installs none.
@@ -686,4 +671,19 @@ pub fn design_mutagenesis_primers(
         after_window,
         reason,
     })
+}
+
+#[cfg(test)]
+mod clamp_wording {
+    use super::CLAMP_WARNING;
+    use crate::primer_quality::primer_flags;
+
+    /// The one place the two modules have to agree. If `primer_quality` rewords the clamp warning
+    /// and this constant stays behind, every reason counts the missing clamp twice.
+    #[test]
+    fn the_clamp_warning_is_worded_as_primer_quality_words_it() {
+        let no_clamp = primer_flags("GCTTTCCAGTCGGGAAACCTGT");
+        assert!(!no_clamp.gc_clamp);
+        assert_eq!(no_clamp.warnings, vec![CLAMP_WARNING.to_string()]);
+    }
 }

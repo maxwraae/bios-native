@@ -1,6 +1,6 @@
-//! Moving between Projects, Edit, Build and Verify: the dock at the foot of the work column, the
-//! project's name opening the projects opened lately, and each project remembering where it was
-//! left in every place (the v1 redesign, 2026-12-10).
+//! Moving between Projects and Edit: the dock at the foot of the work column, the project's name
+//! opening the projects opened lately, and each project remembering where it was left (the v1
+//! redesign, 2026-12-10). Build and Verify, the other places, are parked in extras/.
 //!
 //! EACH PLACE REMEMBERS ITS OWN SPOT PER PROJECT. Edit is its tabs and the one in front, kept as
 //! they always were (`session_restore.rs`); Build is the build open; Verify the run open. Coming
@@ -14,7 +14,6 @@ use bios_ui::sidebar::{self, Place};
 use egui::Rect;
 
 use crate::prefs::{self, Modes};
-use crate::verify::Screen;
 use crate::{App, menus};
 
 fn place_name(place: Place) -> String {
@@ -26,14 +25,10 @@ fn key_of(root: &Path) -> String {
 }
 
 impl App {
-    /// Where the open project is now, in every place but Edit.
+    /// Where the open project is now. Build and Verify are parked (extras/), so they are always
+    /// written as nowhere; the fields stay so a settings file an older Bios wrote still reads.
     fn modes_now(&self) -> Modes {
-        let verify = match &self.verify.screen {
-            Screen::Front => None,
-            Screen::Board(folder) => Some(folder.clone()),
-            Screen::Alignment { folder, name, .. } => Some(format!("{folder}::{name}")),
-        };
-        Modes { place: place_name(self.place), build: self.build.job_open().or_else(|| self.build.folder_open()).map(str::to_string), verify }
+        Modes { place: place_name(self.place), build: None, verify: None }
     }
 
     /// Remembers where the open project is in each place, when it changed.
@@ -59,28 +54,6 @@ impl App {
             store.update(|prefs| {
                 prefs.projects.modes.insert(key, now);
             });
-        }
-    }
-
-    /// Puts Build and Verify back where the project at `root` left them. A build or a run that
-    /// is gone since is skipped in silence.
-    pub(crate) fn restore_modes(&mut self, root: &Path) {
-        let key = key_of(root);
-        let Some(saved) = self.prefs.as_ref().and_then(|store| store.get().projects.modes.get(&key).cloned()) else {
-            return;
-        };
-        if let Some(folder) = saved.build.filter(|f| self.folder_kinds.iter().any(|(k, kind)| k == f && (kind == "job" || kind == "build"))) {
-            self.show_build(&folder);
-        }
-        if let Some(run) = saved.verify {
-            // `verify_open` reads every verification first and goes back to the front door when
-            // the one named is not among them.
-            self.verify_open(&run);
-            let folder = run.split_once("::").map_or(run.as_str(), |(f, _)| f);
-            let here = matches!(&self.verify.screen, Screen::Board(f) | Screen::Alignment { folder: f, .. } if f == folder);
-            if !here {
-                self.verify.screen = Screen::Front;
-            }
         }
     }
 
@@ -151,8 +124,7 @@ impl App {
     pub(crate) fn dock(&mut self, ui: &mut egui::Ui, work: Rect) {
         let (current, history) = self.dock_shows();
         let places = self.session.is_some() || self.last_project().is_some();
-        // Every page the dock stands on is white: the editor, Build and its stage, Verify and the
-        // projects page.
+        // Every page the dock stands on is white: the editor and the projects page.
         let ground = bios_ui::theme::TOKENS.color.cell;
         if let Some(item) = dock::show(ui, work, dock::Dock { current, places, ground }) {
             self.dock_pressed(item);

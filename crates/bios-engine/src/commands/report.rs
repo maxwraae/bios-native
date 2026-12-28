@@ -31,7 +31,7 @@ pub const COMMANDS: &[CommandSpec] = &[CommandSpec {
             name: "command",
             kind: Kind::String,
             required: false,
-            description: "The Bios command that went wrong, when one did, such as map_reads.",
+            description: "The Bios command that went wrong, when one did, such as design_gibson.",
         },
         Param {
             name: "error",

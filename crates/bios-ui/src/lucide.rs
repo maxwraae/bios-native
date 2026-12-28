@@ -156,6 +156,10 @@ pub const PALETTE: &[Node] = &[
     Circle { cx: 8.5, cy: 7.5, r: 0.5 },
 ];
 /// Lucide `PanelLeftClose`.
+/// `PanelTop`: a window with its title bar. The dock's Projects, and the way back to them from the
+/// editor's top right.
+pub const PANEL_TOP: &[Node] = &[Rect { x: 3.0, y: 3.0, w: 18.0, h: 18.0, rx: 2.0 }, Path("M3 9h18")];
+
 pub const PANEL_LEFT_CLOSE: &[Node] = &[Rect { x: 3.0, y: 3.0, w: 18.0, h: 18.0, rx: 2.0 }, Path("M9 3v18"), Path("m16 15-3-3 3-3")];
 /// Lucide `PanelLeftOpen`.
 pub const PANEL_LEFT_OPEN: &[Node] = &[Rect { x: 3.0, y: 3.0, w: 18.0, h: 18.0, rx: 2.0 }, Path("M9 3v18"), Path("m14 9 3 3-3 3")];

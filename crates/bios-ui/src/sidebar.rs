@@ -1,6 +1,6 @@
 //! The sidebar's frame and head: one column from the window's left edge, in the rail's ground, with
 //! the window's traffic lights and the panel toggle in its first row, then the project's name,
-//! then the place's own list (the project's folders and plasmids, Build's builds, Verify's runs),
+//! then the project's folders and plasmids,
 //! and at its foot the place's actions as rows (glyph and words).
 //!
 //! Which of Bios you are in is not said here: the dock at the foot of the work column says it
@@ -20,50 +20,40 @@ use crate::session_nav::clip;
 use crate::theme::{self, Weight};
 use crate::{app_layout, lucide};
 
-/// The three places (`MODES` in mode.tsx; Run is gated off there and has no counterpart here).
+/// The one place: the editor. Build and Verify, which stood beside it, are parked in extras/
+/// (extras/README.md); the type stays so a plugin can add a place back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Place {
     #[default]
     Edit,
-    Build,
-    Verify,
 }
 
 impl Place {
-    pub const ALL: [Place; 3] = [Place::Edit, Place::Build, Place::Verify];
+    pub const ALL: [Place; 1] = [Place::Edit];
 
     pub fn label(self) -> &'static str {
         match self {
             Place::Edit => "Edit",
-            Place::Build => "Build",
-            Place::Verify => "Verify",
         }
     }
 
-    /// `--place-edit` / `--place-build` / `--place-verify`.
+    /// `--place-edit`.
     pub fn color(self) -> Color32 {
         match self {
             Place::Edit => theme::TOKENS.color.place_edit,
-            Place::Build => theme::TOKENS.color.place_build,
-            Place::Verify => theme::TOKENS.color.place_verify,
         }
     }
 
-    /// The glyph each place goes by, as the web's strip has them (`layout/PlaceStrip.tsx`).
+    /// The glyph the place goes by, as the web's strip has it (`layout/PlaceStrip.tsx`).
     pub fn icon(self) -> &'static [Node] {
         match self {
             Place::Edit => lucide::PEN_LINE,
-            Place::Build => lucide::BLOCKS,
-            Place::Verify => lucide::CIRCLE_CHECK,
         }
     }
 
-    /// The tooltip, with its chord as the web's keymap has it (keys/commands.ts: `Mod+Alt+1`…).
     pub fn tip(self) -> &'static str {
         match self {
-            Place::Edit => "Edit (⌥⌘1)",
-            Place::Build => "Build (⌥⌘2)",
-            Place::Verify => "Verify (⌥⌘3)",
+            Place::Edit => "Edit",
         }
     }
 }

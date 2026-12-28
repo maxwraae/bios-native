@@ -21,6 +21,10 @@ pub struct Card {
     pub id: String,
     pub name: String,
     pub plasmids: usize,
+    /// Every plasmid in it: its name, and the id to open it by. Read here because the card already
+    /// lists the project to count them, so searching every project's plasmids costs no second look
+    /// at the disk.
+    pub held: Vec<(String, String)>,
     /// When anything in it was last written, in UTC, as RFC 3339.
     pub last_changed: Option<String>,
     /// The construct the card's map draws: the first one put into the project, as the web's card
@@ -145,6 +149,7 @@ pub fn card_led_by(project: &Project, lead: Option<&str>) -> Card {
         id: project.id().to_string(),
         name: project.name().to_string(),
         plasmids: listing.len(),
+        held: listing.iter().map(|(l, _)| (l.name.clone(), l.id.to_string())).collect(),
         last_changed: project.last_changed().map(rfc3339),
         lead,
     }
