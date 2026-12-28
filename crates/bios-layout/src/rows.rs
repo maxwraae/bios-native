@@ -366,7 +366,7 @@ pub fn bands_for(tracks: Tracks) -> Bands {
 /// row's bottom: `row_height` carries the gap below the row, so the band is shifted up by half of
 /// it. Bios `editor/rows/SequenceRows.tsx`, the `.seq-row-band` rect (lines 1335-1350).
 pub fn band_for(row: Row, row_height: f64, metrics: &Metrics) -> Option<(f64, f64, f64, f64)> {
-    (row.index % 2 == 1).then(|| (-metrics.margin_width / 2.0, -track::ROW_GAP / 2.0, metrics.content_width + metrics.margin_width, row_height))
+    (row.index % 2 == 1).then_some((-metrics.margin_width / 2.0, -track::ROW_GAP / 2.0, metrics.content_width + metrics.margin_width, row_height))
 }
 
 /// One distance rule: a vertical line through the duplex on a base's right edge, closing the block
