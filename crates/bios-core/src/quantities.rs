@@ -115,7 +115,7 @@ pub fn dna_weight(bases: Option<&str>, length: u64, double_stranded: bool) -> Op
 /// The picomoles in `ng` nanograms of something of this molar mass. `None` for a mass that is not
 /// a positive number, which would divide by zero.
 pub fn pmol_from_ng(ng: f64, weight: f64) -> Option<f64> {
-    (weight > 0.0 && weight.is_finite()).then(|| ng / weight * 1000.0)
+    (weight > 0.0 && weight.is_finite()).then_some(ng / weight * 1000.0)
 }
 
 /// The nanograms in `pmol` picomoles of something of this molar mass.
@@ -136,13 +136,13 @@ pub fn pmol_from_molecules(molecules: f64) -> f64 {
 /// The micromolar concentration of `pmol` picomoles in `volume_ul` microlitres. `None` for no
 /// volume. Picomoles per microlitre is already micromolar, so this is a division and nothing else.
 pub fn um_from_pmol(pmol: f64, volume_ul: f64) -> Option<f64> {
-    (volume_ul > 0.0 && volume_ul.is_finite()).then(|| pmol / volume_ul)
+    (volume_ul > 0.0 && volume_ul.is_finite()).then_some(pmol / volume_ul)
 }
 
 /// The microlitres that `pmol` picomoles must be dissolved in to come out at `target_um`
 /// micromolar. `None` for a target that is not a positive number.
 pub fn volume_for_um(pmol: f64, target_um: f64) -> Option<f64> {
-    (target_um > 0.0 && target_um.is_finite()).then(|| pmol / target_um)
+    (target_um > 0.0 && target_um.is_finite()).then_some(pmol / target_um)
 }
 
 /// One piece of an assembly, and how much of it to put in the tube.
