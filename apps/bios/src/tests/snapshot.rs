@@ -35,21 +35,14 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
             "edit-map-only",
             "edit-rows-only",
             "changes",
-            "build",
-            "build-front",
-            "verify",
             "settings",
             "sidebar",
-            "builds",
-            "verifications",
             "sidebar-shut",
             "deleted",
             "sidebar-away",
             "search",
             "hover",
             "new-menu",
-            "dock-build",
-            "dock-verify",
             "project-menu",
             "island-rest",
             "island-typing",
@@ -68,23 +61,16 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
         match screen.name {
             "projects" => assert!(app.session.is_none() && app.recents.folders().len() == 1, "the page, with the sample project on it"),
             "projects-empty" => assert!(app.session.is_none() && app.recents.folders().is_empty(), "the page, with nothing on it"),
-            "build-front" => assert!(app.place == Place::Build && app.build.job_open().is_none(), "Build with no build open"),
             "edit" => assert_eq!((app.place, open, app.ed.card.is_some()), (Place::Edit, Some("pUC19"), false)),
             // pUC19's first coding feature.
             "edit-feature" => assert_eq!(app.ed.card.as_ref().map(|card| card.was.name.as_str()), Some("lacZ alpha")),
             "contents" | "contents-enzymes" | "dots-menu" | "edit-map-only" | "edit-rows-only" => editor_state(screen.name, app),
             "changes" => assert!(app.changes_shown),
-            "build" => assert!(app.place == Place::Build && app.build.job_open().is_some(), "a build is open, not the empty place"),
-            "verify" => assert_eq!(app.place, Place::Verify),
             "settings" => assert!(app.settings.is_some()),
             "sidebar" => assert!(
                 app.place == Place::Edit && app.listing.iter().any(|l| l.path.starts_with("AAV GFP constructs for the second round of cloning")),
                 "the sample plasmids sorted into folders"
             ),
-            "builds" => {
-                assert!(app.place == Place::Build && app.build.job_open().is_some() && app.listing.len() > 1, "a build open with lines in its table")
-            }
-            "verifications" => assert_eq!(app.place, Place::Verify),
             "sidebar-shut" => {
                 assert!(
                     app.place == Place::Edit && app.listing.iter().any(|l| l.path.starts_with("AAV GFP constructs for the second round of cloning")),
@@ -96,8 +82,6 @@ fn every_screen_is_in_the_state_it_says_it_shows() {
             "search" => assert!(app.quick_open.as_ref().is_some_and(|p| p.query == "lac")),
             "new-menu" => assert_eq!(app.place, Place::Edit),
             "hover" => assert!(app.place == Place::Edit && screen.pointer.is_some()),
-            "dock-build" => assert!(app.place == Place::Build && app.build.job_open().is_none(), "Build with nothing open"),
-            "dock-verify" => assert_eq!(app.place, Place::Verify),
             "project-menu" => assert!(app.head.menu_open() && app.menu_projects().len() == 2, "the menu open, with two projects"),
             name if name.starts_with("island-") => island_state(name, app),
             other => panic!("{other} is not checked here"),

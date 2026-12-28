@@ -187,27 +187,9 @@ fn the_update_tools_are_listed_without_a_project_parameter() {
     assert!(schema("report_problem").get("project").is_none());
     assert!(schema("read_plasmid").get("project").is_some());
     assert!(tools.iter().all(|t| t["name"] != "connect_agents"), "connecting agents is the person's, not an agent's");
-    assert!(tools.iter().all(|t| t["name"] != "sign_up_with_google"), "Google sign-in needs the person at a browser");
-    assert!(schema("sign_up_for_news").get("project").is_none(), "signing up by email is offered, as the person's agent may be asked to");
-}
-
-/// Google sign-in waits for a person at a browser: an agent cannot start one.
-#[test]
-fn an_agent_cannot_sign_up_with_google() {
-    let (_dir, file, _) = place();
-    let input: String = [
-        json!({"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}),
-        json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "sign_up_with_google", "arguments": {}}}),
-    ]
-    .iter()
-    .map(|l| format!("{l}\n"))
-    .collect();
-    let mut output = Vec::new();
-    bios_mcp::serve(BiosTools::for_agent_in_recents(Recents::at(&file)), std::io::Cursor::new(input), &mut output).unwrap();
-    let replies: Vec<Value> = String::from_utf8(output).unwrap().lines().skip(1).map(|l| serde_json::from_str(l).unwrap()).collect();
-    assert_eq!(replies.len(), 1);
-    assert!(replies[0]["result"].is_null(), "{}", replies[0]);
-    assert!(replies[0]["error"]["message"].as_str().unwrap().contains("sign_up_with_google"), "{}", replies[0]);
+    for parked in ["sign_up_for_news", "sign_up_with_google", "share_project", "create_verification", "plan_cloning", "create_build"] {
+        assert!(tools.iter().all(|t| t["name"] != parked), "{parked} is parked in extras/, not part of the editor");
+    }
 }
 
 /// An agent that is connected has no business re-pointing itself or rewriting other programs'

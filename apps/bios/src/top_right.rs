@@ -35,6 +35,10 @@ impl App {
         let (action, placed) = editor_top::show(ui, band.right() - t.inset, band.center().y, menu_open);
         match action {
             Some(Action::Menu) => self.ed.pane.panel = if menu_open { None } else { Some(Popover::Menu) },
+            Some(Action::Projects) => {
+                self.ed.pane.panel = None;
+                self.leave_project();
+            }
             None => {}
         }
         match self.ed.pane.panel {

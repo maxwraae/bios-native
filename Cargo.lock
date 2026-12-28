@@ -419,13 +419,12 @@ checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
 name = "bios"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bios-core",
  "bios-engine",
  "bios-layout",
  "bios-project",
- "bios-sync",
  "bios-ui",
  "bios-update",
  "chrono",
@@ -447,7 +446,7 @@ dependencies = [
 
 [[package]]
 name = "bios-cli"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bios-engine",
  "bios-mcp",
@@ -460,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "bios-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -471,43 +470,29 @@ dependencies = [
 
 [[package]]
 name = "bios-engine"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bios-core",
- "bios-mapper",
  "bios-project",
- "bios-sync",
  "chrono",
- "flate2",
- "getrandom 0.4.3",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "toml_edit",
  "ureq",
  "uuid",
- "webbrowser",
 ]
 
 [[package]]
 name = "bios-layout"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bios-core",
-]
-
-[[package]]
-name = "bios-mapper"
-version = "1.1.0"
-dependencies = [
- "bios-core",
- "flate2",
 ]
 
 [[package]]
 name = "bios-mcp"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "base64",
  "bios-engine",
@@ -520,7 +505,7 @@ dependencies = [
 
 [[package]]
 name = "bios-project"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bios-core",
  "chrono",
@@ -534,23 +519,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "bios-sync"
-version = "1.1.0"
-dependencies = [
- "bios-core",
- "bios-project",
- "chrono",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "ureq",
- "uuid",
-]
-
-[[package]]
 name = "bios-ui"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bios-core",
  "bios-engine",
@@ -564,7 +534,7 @@ dependencies = [
 
 [[package]]
 name = "bios-update"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bios-engine",
  "bios-project",
@@ -5361,7 +5331,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "craft-xtask",
  "serde_json",

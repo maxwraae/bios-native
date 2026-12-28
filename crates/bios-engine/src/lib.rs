@@ -14,19 +14,10 @@ mod args;
 mod commands;
 pub mod connect;
 pub mod editor;
-pub mod join;
-// Read mapping: Bios's own read mapper behind the `mapper` feature, and without it a stand-in
-// whose commands say read mapping is not in this build.
-#[cfg(feature = "mapper")]
-pub mod mapping;
-#[cfg(not(feature = "mapper"))]
-#[path = "no_mapping.rs"]
-pub mod mapping;
 pub mod picture;
 mod refs;
 pub mod report;
 pub mod update;
-pub mod verify;
 
 /// One of Bios's own facts about a feature, by its key: `id`, `category`, `use`, `description`.
 pub use refs::bios_note;
@@ -114,7 +105,7 @@ impl CommandSpec {
     }
 
     /// Whether MCP offers the command to agents. All but the person's own are: `connect_agents`,
-    /// `sign_up_with_google`, `check_sign_in` and `sign_out`, which the window and `bios-cli` run.
+    /// which the window and `bios-cli` run.
     pub fn for_agents(&self) -> bool {
         commands::is_for_agents(self.name)
     }
@@ -155,21 +146,10 @@ pub fn command(name: &str) -> Option<&'static CommandSpec> {
 pub struct Session {
     project: Project,
     who: Who,
-    server: Option<Server>,
-    /// The read mapper Verify's commands call.
-    mapper: std::sync::Arc<dyn verify::ReadMapper>,
-    /// How the command running now reports progress and learns to stop (`execute_with`).
-    control: std::sync::Mutex<verify::Control>,
     /// What `check_for_update` and `update_bios` ask, in place of the one the program set up.
     updater: Option<std::sync::Arc<dyn update::Updater>>,
     /// Where `report_problem` sends, in place of the one the program set up.
     reporter: Option<std::sync::Arc<dyn report::Reporter>>,
-    /// Where `sign_up_for_news` sends, in place of the one the program set up.
-    joiner: Option<std::sync::Arc<dyn join::Joiner>>,
-    /// Where `sign_up_with_google` opens Google sign-in, in place of the one the program set up.
-    browser: Option<std::sync::Arc<dyn join::Browser>>,
-    /// Where this computer's account is kept, in place of the file in Bios's settings folder.
-    account_file: Option<std::path::PathBuf>,
     /// What `draw_plasmid` draws with, in place of the one the program set up.
     painter: Option<std::sync::Arc<dyn picture::Painter>>,
     /// Where the window writes down what it shows (`what_is_open`), in place of the one in Bios's
@@ -177,13 +157,6 @@ pub struct Session {
     window_file: Option<std::path::PathBuf>,
     /// Where `connect_agents` looks for agents, in place of this computer.
     places: Option<Box<connect::Places>>,
-}
-
-/// The Bios server this session may share projects through.
-pub struct Server {
-    /// What the server goes by in sentences shown to a person, such as its host name.
-    pub name: String,
-    pub gateway: Box<dyn bios_sync::Gateway>,
 }
 
 /// What an edit did, beyond changing the construct.
@@ -197,47 +170,14 @@ pub(crate) struct Applied {
     pub result: Map<String, Value>,
 }
 
-/// The server a person set up for this run of Bios, read through `get` (the environment, in a
-/// real run): `BIOS_SERVER` is its address, and `BIOS_SERVER_TOKEN` or `BIOS_SERVER_KEY` what it
-/// gave them to sign in with. `None` when no address is set: Bios then works on its own, as it
-/// does for anyone who shares nothing.
-pub fn server_from(get: impl Fn(&str) -> Option<String>) -> Option<Server> {
-    let set = |key: &str| get(key).map(|value| value.trim().to_string()).filter(|value| !value.is_empty());
-    let address = set("BIOS_SERVER")?;
-    // The host is what the server goes by in what is shown to a person.
-    let after_scheme = address.split_once("://").map_or(address.as_str(), |(_, rest)| rest);
-    let name = after_scheme.split(['/', ':']).next().unwrap_or(after_scheme).to_string();
-    let gateway = bios_sync::HttpGateway::new(&address, set("BIOS_SERVER_KEY"), set("BIOS_SERVER_TOKEN"));
-    Some(Server { name, gateway: Box::new(gateway) })
-}
-
 impl Session {
-    /// A session on `project` for `who`, sharing through the server set up in the environment
-    /// when there is one.
+    /// A session on `project` for `who`.
     pub fn open(project: Project, who: Who) -> Self {
-        let session = Session::new(project, who);
-        match server_from(|key| std::env::var(key).ok()) {
-            Some(server) => session.with_server(server),
-            None => session,
-        }
+        Session::new(project, who)
     }
 
     pub fn new(project: Project, who: Who) -> Self {
-        Session {
-            project,
-            who,
-            server: None,
-            mapper: verify::default_mapper(),
-            control: std::sync::Mutex::new(verify::Control::default()),
-            updater: None,
-            reporter: None,
-            joiner: None,
-            browser: None,
-            account_file: None,
-            painter: None,
-            window_file: None,
-            places: None,
-        }
+        Session { project, who, updater: None, reporter: None, painter: None, window_file: None, places: None }
     }
 
     /// A session for the commands that act on Bios itself rather than on a project
@@ -264,39 +204,6 @@ impl Session {
 
     pub(crate) fn reporter(&self) -> Option<std::sync::Arc<dyn report::Reporter>> {
         self.reporter.clone().or_else(report::installed)
-    }
-
-    /// The same session, sending sign-ups with `joiner` instead of the one set up for the whole
-    /// program ([`join::set_joiner`]).
-    pub fn with_joiner(mut self, joiner: std::sync::Arc<dyn join::Joiner>) -> Self {
-        self.joiner = Some(joiner);
-        self
-    }
-
-    pub(crate) fn joiner(&self) -> Option<std::sync::Arc<dyn join::Joiner>> {
-        self.joiner.clone().or_else(join::installed)
-    }
-
-    /// The same session, opening pages with `browser` instead of the one set up for the whole
-    /// program ([`join::set_browser`]).
-    pub fn with_browser(mut self, browser: std::sync::Arc<dyn join::Browser>) -> Self {
-        self.browser = Some(browser);
-        self
-    }
-
-    pub(crate) fn browser(&self) -> Option<std::sync::Arc<dyn join::Browser>> {
-        self.browser.clone().or_else(join::installed_browser)
-    }
-
-    /// The same session, keeping this computer's account in `file` instead of the one in Bios's
-    /// settings folder ([`bios_project::account::AccountFile::standard`]).
-    pub fn with_account_file(mut self, file: std::path::PathBuf) -> Self {
-        self.account_file = Some(file);
-        self
-    }
-
-    pub(crate) fn account_file(&self) -> Option<bios_project::account::AccountFile> {
-        self.account_file.clone().map(bios_project::account::AccountFile::at).or_else(bios_project::account::AccountFile::standard)
     }
 
     /// The same session, drawing with `painter` instead of the one set up for the whole program
@@ -334,44 +241,6 @@ impl Session {
 
     pub(crate) fn updater(&self) -> Option<std::sync::Arc<dyn update::Updater>> {
         self.updater.clone().or_else(update::installed)
-    }
-
-    /// The same session, aligning reads with `mapper`.
-    pub fn with_mapper(mut self, mapper: std::sync::Arc<dyn verify::ReadMapper>) -> Self {
-        self.mapper = mapper;
-        self
-    }
-
-    pub(crate) fn mapper(&self) -> std::sync::Arc<dyn verify::ReadMapper> {
-        self.mapper.clone()
-    }
-
-    /// How the command running now reports progress and learns to stop.
-    pub(crate) fn control(&self) -> verify::Control {
-        self.control.lock().map(|c| c.clone()).unwrap_or_default()
-    }
-
-    /// Runs a command as [`Session::execute`] does, reporting through `control` and stopping when
-    /// it is cancelled. For the long ones, such as `run_verification`, run off the window's thread.
-    pub fn execute_with(&self, name: &str, params: &Value, control: verify::Control) -> Result<Value, Failure> {
-        if let Ok(mut slot) = self.control.lock() {
-            *slot = control;
-        }
-        let result = self.execute(name, params);
-        if let Ok(mut slot) = self.control.lock() {
-            *slot = verify::Control::default();
-        }
-        result
-    }
-
-    /// The same session, able to share its project through `server`.
-    pub fn with_server(mut self, server: Server) -> Self {
-        self.server = Some(server);
-        self
-    }
-
-    pub fn server(&self) -> Option<&Server> {
-        self.server.as_ref()
     }
 
     pub fn project(&self) -> &Project {

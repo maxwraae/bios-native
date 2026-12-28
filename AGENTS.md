@@ -83,15 +83,18 @@ Bios is not an ArtCraft repository, so four rules are met differently. Nothing e
 ## What Bios is for
 
 1. **Projects that stay organised and easy to find.** One copy of each construct, in a project,
-   never a pile of renamed files.
-2. **Sharing** a project with other people.
-3. **A good editor.** Bios began as a port of a web app by the same owner, which is now retired.
+   never a pile of renamed files. A project is a workspace and a plasmid a file, as in a code
+   editor, with one editor view.
+2. **A good editor.** Bios began as a port of a web app by the same owner, which is now retired.
    That app is history, not a specification: design what is right for this one.
-4. **Any agent, over MCP.** Bios has no agent of its own and must not grow one. A person's own
+3. **Any agent, over MCP.** Bios has no agent of its own and must not grow one. A person's own
    agent connects and works on their projects with them.
-5. **Lineage and history.** What was built from what; every change kept with who made it; any
+4. **Lineage and history.** What was built from what; every change kept with who made it; any
    change, a person's or an agent's, can be undone.
-6. **Open to reshaping.** The code is laid out so that a person's agent can change their copy.
+5. **Open to reshaping.** The code is laid out so that a person's agent can change their copy,
+   and the command registry is the extension surface. Verification, builds, sharing and the
+   sign-up were taken out of the editor and parked, whole, in `extras/` (see `extras/README.md`),
+   to come back as optional plugins rather than as part of the kernel.
 
 ## The one rule of the design
 
@@ -102,11 +105,7 @@ as an MCP tool, is a bug. To add a capability, add a command; the surfaces follo
 Some commands are the person's alone and are not offered over MCP. `connect_agents` (Help >
 Connect an Agent, `bios-cli connect`) is for someone with no agent connected yet; an agent that
 could call it is already connected, and would only rewrite other programs' settings and re-point
-the server it is talking through. `sign_up_with_google` (Continue with Google on the sign-up)
-opens Google sign-in in the person's browser and waits for them to finish it there, which no
-agent can do. `check_sign_in` and `sign_out` sign this computer in to the person's Bios account
-and out of it, which is theirs to do. An agent may ask `account_status`, which never gives the
-device token.
+the server it is talking through.
 
 ## Crates and layers
 
@@ -118,7 +117,6 @@ new crate is added to the table in `xtask/src/layers.rs`.
 | 0 | `bios-core` | The sequence model, file formats and DNA maths. No I/O beyond parsing. |
 | 1 | `bios-layout` | Where every base, lane and label sits. Numbers only, no drawing. |
 | 2 | `bios-project` | Project homes (a folder now, a server later), identity, the change journal, lineage. |
-| 3 | `bios-sync` | Keeping a project folder in step with the same project on a Bios server, for sharing. Never merges. |
 | 4 | `bios-engine` | The session and the command registry. Every edit is one journaled command. Also `editor`: what a key press does to a construct being edited by hand, with no drawing and no saving. |
 | 5 | `bios-mcp` | The MCP tools, built on the registry. |
 | 5 | `bios-update` | Bios updating itself from its GitHub releases (craft-update): the updater the window and `bios-cli` hand the engine for `check_for_update` and `update_bios`. |
@@ -161,36 +159,13 @@ My Project/
 
 `bios-project` is the only crate that reads or writes inside a project folder.
 
-## A folder that means something
+## Folders are plain folders
 
-Most folders are organisation and know nothing about themselves. A folder a feature made is not:
-a build folder is one backbone opened one way, a verification folder is one submission measured
-against its maps. Such a folder carries a record and a drawer of its own, inside the folder it
-describes, so that renaming or moving it carries them along at no cost:
-
-```text
-<folder>/.bios/folder.json        its type, when it was made, and what that type remembers
-<folder>/.bios/<dir>/<name>.json  one item of that type, too big to ride on the record
-```
-
-`FolderMeta` is `{ v, kind, created_at, data }`, written flat into `folder.json` so the file reads
-the way the Bios web app writes it (`{"v":1,"type":"build","createdAt":...,...}`). The kind is a
-string and `data` is free JSON: `bios-project` knows a folder has a type, never what a build or a
-verification is. A new kind of folder is new commands in `bios-engine` and nothing in this crate.
-
-```rust
-project.write_folder_meta(folder, &FolderMeta::new("verification", data))?;
-let meta = project.folder_meta(folder)?;      // None for an ordinary folder, and for a damaged record
-let typed = project.folder_metas()?;          // every folder that has one
-project.write_folder_file(folder, &item_file_name("runs", name, "run"), &json)?;
-project.folder_file(folder, name)?;           // None when it was never written
-project.folder_files(folder, "runs")?;        // the names in one drawer directory, sorted
-project.remove_folder_file(folder, name)?;
-```
-
-A drawer name is minted, never typed: one directory deep at most, and `item_file_name` turns an
-item's own name into one — a slug kept honest by a digest of the original, so two names that clean
-up alike cannot overwrite each other and writing the same item again replaces its own file.
+A folder in a project is organisation and nothing more: the sidebar lists every folder the same
+way. `bios-project` still reads and writes a typed folder's record (`<folder>/.bios/folder.json`,
+`FolderMeta`, and the drawer beside it), because the parked Build and Verify kept their state
+there and a plugin may again; the editor writes none, and a folder an older Bios typed is shown
+as a plain folder holding its plasmids. See `extras/README.md`.
 
 ## Adding a command
 

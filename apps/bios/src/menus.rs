@@ -32,14 +32,6 @@ pub const NEW_FEATURE: &str = "selection.feature";
 pub const NEW_PRIMER: &str = "selection.primer";
 pub const DUPLICATE: &str = "plasmid.duplicate";
 pub const DELETE: &str = "plasmid.delete";
-pub const SHARE: &str = "share.publish";
-pub const JOIN: &str = "share.join";
-pub const SYNC: &str = "share.sync";
-pub const KEEP_MINE: &str = "share.mine";
-pub const TAKE_THEIRS: &str = "share.theirs";
-pub const PLACE_EDIT: &str = "view.edit";
-pub const PLACE_BUILD: &str = "view.build";
-pub const PLACE_VERIFY: &str = "view.verify";
 pub const TOGGLE_PANEL: &str = "view.panel";
 pub const TOGGLE_CHANGES: &str = "view.changes";
 /// ⌘B: the work column, the open plasmid's map and rows (`layout.toggleWork`).
@@ -59,15 +51,12 @@ pub const ABOUT: &str = "help.about";
 pub const CHECK_UPDATES: &str = "help.updates";
 /// Help > Report a Problem…: the engine's `report_problem`, sent to usebios.bio (native only).
 pub const REPORT_PROBLEM: &str = "help.report";
-/// Help > Sign Up for News…: the sheet that follows the welcome on the first launch, and the
-/// engine's `sign_up_for_news` (native only).
-pub const SIGN_UP: &str = "help.signup";
 /// The Settings window (platform/SettingsModal.tsx).
 pub const SETTINGS: &str = "app.settings";
 /// ⌘P: go to a plasmid by typing its name (explorer/FilePalette.tsx).
 pub const QUICK_OPEN: &str = "project.quick_open";
-/// ⌘/: how the place you are in works (intro/ModeIntro.tsx, `app.intro`); on the projects page,
-/// the welcome sheet.
+/// ⌘/: on the projects page, the welcome sheet (intro/ModeIntro.tsx, `app.intro`). The editor has
+/// no sheet of its own.
 pub const INTRO: &str = "help.intro";
 /// The welcome sheet: how Bios works, open by itself on the first launch.
 pub const WELCOME: &str = "help.welcome";
@@ -78,9 +67,6 @@ pub const DOCS: &str = "help.docs";
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct State {
     pub project: bool,
-    /// Edit, Build and Verify can be gone to: a project is open, or one was opened before, which
-    /// they open from the projects page.
-    pub places: bool,
     pub plasmid: bool,
     /// The open plasmid has a change that can be undone.
     pub undo: bool,
@@ -90,14 +76,6 @@ pub struct State {
     pub unsaved: bool,
     /// Bases of the open plasmid are selected.
     pub selection: bool,
-    /// A Bios server is set up for this run.
-    pub server: bool,
-    /// The project is shared on a server.
-    pub shared: bool,
-    /// The open plasmid changed both here and on the server, and waits for a decision.
-    pub conflict: bool,
-    /// Which place the window is in: 0 Edit, 1 Build, 2 Verify.
-    pub place: u8,
     /// The sidebar is put away.
     pub panel_hidden: bool,
     /// The Changes column is shown.
@@ -118,14 +96,10 @@ impl State {
             REDO => self.redo,
             SAVE | REVERT => self.unsaved,
             NEW_FEATURE | NEW_PRIMER | COPY_REVERSE => self.selection,
-            SHARE | JOIN => self.project && self.server && !self.shared,
-            SYNC => self.shared && self.server,
-            KEEP_MINE | TAKE_THEIRS => self.conflict,
-            PLACE_EDIT | PLACE_BUILD | PLACE_VERIFY => self.places,
             TOGGLE_PANEL | TOGGLE_CHANGES | TOGGLE_WORK => self.project,
             CLOSE_TAB | TO_SIDE => self.plasmid,
             NEW_WINDOW => self.project,
-            INTRO => !self.project || self.place != 0,
+            INTRO => !self.project,
             NEXT_TAB | PREVIOUS_TAB => self.tabs > 1,
             _ => true,
         }
@@ -133,22 +107,12 @@ impl State {
 
     /// A number that changes whenever the menus would.
     pub fn key(self) -> u64 {
-        let flags = [self.project, self.plasmid, self.undo, self.selection, self.redo, self.unsaved, self.server, self.shared, self.conflict]
+        let flags = [self.project, self.plasmid, self.undo, self.selection, self.redo, self.unsaved]
             .iter()
             .chain(&[self.panel_hidden, self.changes, self.work_hidden])
             .enumerate()
             .fold(0, |key, (i, on)| key | u64::from(*on) << i);
-        flags | u64::from(self.place) << 16 | u64::from(self.tabs) << 24
-    }
-
-    /// How an item is drawn: the place you are in is the chosen one of the three.
-    fn kind(self, command: &str) -> ItemKind {
-        match command {
-            PLACE_EDIT => ItemKind::Radio(self.place == 0),
-            PLACE_BUILD => ItemKind::Radio(self.place == 1),
-            PLACE_VERIFY => ItemKind::Radio(self.place == 2),
-            _ => ItemKind::Plain,
-        }
+        flags | u64::from(self.tabs) << 24
     }
 
     /// An item's label where it says what pressing it will do.
@@ -189,12 +153,8 @@ pub(crate) const ITEMS: &[(&str, &str, &str, Option<Chord>)] = &[
     ("Edit", "", "---", None),
     ("Edit", NEW_FEATURE, "New Feature from Selection…", Some(Chord::new(SHIFT_CMD, Key::F))),
     ("Edit", NEW_PRIMER, "New Primer from Selection…", Some(Chord::new(SHIFT_CMD, Key::P))),
-    // The places and the panel, with the web's chords (keys/commands.ts: `mode.edit` Mod+Alt+1…,
-    // `layout.toggleSessions` Mod+Shift+Backslash). Changes is the native column the web has not got.
-    ("View", PLACE_EDIT, "Edit", Some(Chord::new(ALT_CMD, Key::Num1))),
-    ("View", PLACE_BUILD, "Build", Some(Chord::new(ALT_CMD, Key::Num2))),
-    ("View", PLACE_VERIFY, "Verify", Some(Chord::new(ALT_CMD, Key::Num3))),
-    ("View", "", "---", None),
+    // The panel, with the web's chord (keys/commands.ts: `layout.toggleSessions`
+    // Mod+Shift+Backslash). Changes is the native column the web has not got.
     ("View", TOGGLE_PANEL, "Show Panel", Some(Chord::new(SHIFT_CMD, Key::Backslash))),
     ("View", TOGGLE_CHANGES, "Show Changes", Some(Chord::new(SHIFT_CMD, Key::H))),
     ("View", TOGGLE_WORK, "Hide Work Column", Some(Chord::new(Mods::CMD, Key::B))),
@@ -202,13 +162,6 @@ pub(crate) const ITEMS: &[(&str, &str, &str, Option<Chord>)] = &[
     ("Plasmid", MOVE, "Move to Folder…", None),
     ("Plasmid", DUPLICATE, "Duplicate", Some(Chord::new(Mods::CMD, Key::D))),
     ("Plasmid", DELETE, "Delete…", None),
-    ("Share", SHARE, "Share This Project…", None),
-    ("Share", JOIN, "Join a Shared Project…", None),
-    ("Share", "", "---", None),
-    ("Share", SYNC, "Sync Now", Some(Chord::new(Mods::CMD, Key::R))),
-    ("Share", "", "---", None),
-    ("Share", KEEP_MINE, "Settle Conflict: Keep Mine", None),
-    ("Share", TAKE_THEIRS, "Settle Conflict: Take Theirs", None),
     // Two plasmids at once, side by side or in another window (native only). Then the open tabs (keys/commands.ts: `construct.stepPrev` Ctrl+Shift+Tab, `construct.stepNext`
     // Ctrl+Tab, `construct.select1`… Mod+1…). The tabs themselves follow, each under its number.
     ("Window", PREVIOUS_TAB, "Previous Plasmid", Some(Chord::new(Mods { cmd: false, ctrl: true, alt: false, shift: true }, Key::Tab))),
@@ -221,7 +174,6 @@ pub(crate) const ITEMS: &[(&str, &str, &str, Option<Chord>)] = &[
     ("Help", INTRO, "How This Place Works", Some(Chord::new(Mods::CMD, Key::Slash))),
     ("Help", CONNECT_AGENT, "Connect an Agent…", None),
     ("Help", REPORT_PROBLEM, "Report a Problem…", None),
-    ("Help", SIGN_UP, "Sign Up for News…", None),
     ("Help", CHECK_UPDATES, "Check for Updates…", None),
     // Laid out in the app menu on macOS, under Edit elsewhere, by its role.
     ("Edit", SETTINGS, "Settings…", Some(Chord::new(Mods::CMD, Key::Comma))),
@@ -241,17 +193,14 @@ pub fn default_chord(command: &str) -> Option<Chord> {
 /// item's shortcut as `keys` has it.
 pub fn bar(state: State, recent: &[String], tabs: &[String], keys: &Keys) -> MenuBar {
     let mut rows: Vec<Row> = Vec::new();
-    // Sharing needs a Bios server. Without one set up there is nothing in the menu to use, so
-    // it is not shown at all.
-    let sharing = state.server || state.shared;
-    for (menu, command, label, _) in ITEMS.iter().filter(|(menu, ..)| sharing || *menu != "Share") {
+    for (menu, command, label, _) in ITEMS {
         rows.push(Row {
             path: vec![(*menu).to_string()],
             command: CommandRef::new(*command),
             label: state.label(command, label).to_string(),
             shortcut: if command.is_empty() { None } else { keys.chord(command) },
             enabled: state.allows(command),
-            kind: state.kind(command),
+            kind: ItemKind::Plain,
         });
         // The recent folders come straight after Open Folder.
         for (i, name) in recent.iter().enumerate().filter(|_| *command == OPEN_FOLDER) {
@@ -288,11 +237,7 @@ pub fn bar(state: State, recent: &[String], tabs: &[String], keys: &Keys) -> Men
             }
         }
     }
-    let menus: &[&str] = if sharing {
-        &["File", "Edit", "View", "Plasmid", "Share", "Window", "Help"]
-    } else {
-        &["File", "Edit", "View", "Plasmid", "Window", "Help"]
-    };
+    let menus: &[&str] = &["File", "Edit", "View", "Plasmid", "Window", "Help"];
     let mut bar = from_items(menus, &rows);
     bar.tag_menu("File", MenuRole::File);
     bar.tag_menu("Edit", MenuRole::Edit);
@@ -333,30 +278,19 @@ mod tests {
     use super::{ITEMS, State, bar};
 
     #[test]
-    fn the_share_menu_is_shown_only_with_a_server_or_a_shared_project() {
+    fn the_menus_are_the_editors_alone() {
         let titles =
             |state: State| super::bar(state, &[], &[], &crate::keys::Keys::default()).menus.iter().map(|m| m.title.clone()).collect::<Vec<_>>();
-        let project = State { project: true, ..State::default() };
-        assert_eq!(titles(project), ["File", "Edit", "View", "Plasmid", "Window", "Help"]);
-        assert!(titles(State { server: true, ..project }).contains(&"Share".to_string()));
-        assert!(titles(State { shared: true, ..project }).contains(&"Share".to_string()));
-    }
-
-    #[test]
-    fn sharing_waits_for_a_server_and_syncing_for_a_shared_project() {
-        let project = State { project: true, ..State::default() };
-        assert!(!project.allows(super::SHARE) && !project.allows(super::SYNC));
-        let signed_in = State { server: true, ..project };
-        assert!(signed_in.allows(super::SHARE) && signed_in.allows(super::JOIN) && !signed_in.allows(super::SYNC));
-        let shared = State { shared: true, ..signed_in };
-        assert!(shared.allows(super::SYNC) && !shared.allows(super::SHARE) && !shared.allows(super::KEEP_MINE));
-        assert!(State { conflict: true, ..shared }.allows(super::TAKE_THEIRS));
+        assert_eq!(titles(State { project: true, ..State::default() }), ["File", "Edit", "View", "Plasmid", "Window", "Help"]);
+        let labels: Vec<&str> = ITEMS.iter().map(|(_, _, label, _)| *label).collect();
+        for parked in ["Build", "Verify", "Share This Project…", "Sync Now", "Sign Up for News…"] {
+            assert!(!labels.contains(&parked), "{parked} is parked in extras/");
+        }
     }
 
     #[test]
     fn every_item_is_in_the_menus_and_no_shortcut_is_used_twice() {
-        // With a server set up, so that the Share menu is there too.
-        let bar = bar(State { server: true, ..State::default() }, &[], &[], &crate::keys::Keys::default());
+        let bar = bar(State::default(), &[], &[], &crate::keys::Keys::default());
         assert_eq!(bar.items().len(), ITEMS.iter().filter(|(_, _, label, _)| *label != "---").count());
         let chords: Vec<_> = ITEMS.iter().filter_map(|(_, _, _, chord)| *chord).collect();
         for (i, chord) in chords.iter().enumerate() {

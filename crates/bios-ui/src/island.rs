@@ -12,7 +12,9 @@
 use bios_core::Construct;
 use bios_core::enzymes::{COMMON_ENZYMES, enzymes, find_cut_sites};
 use bios_core::seq::revcomp;
-use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Id, Key, Margin, Modifiers, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
+use egui::text::{LayoutJob, TextFormat, TextWrapping};
+use egui::{Align2, Color32, CornerRadius, CursorIcon, FontId, Galley, Id, Key, Margin, Modifiers, Pos2, Rect, Sense, Stroke, Ui, Vec2, pos2, vec2};
+use std::sync::Arc;
 
 use crate::contents_panel::OnceRow;
 use crate::find_bar::{FindMatch, Mode};
@@ -22,9 +24,19 @@ use crate::primitives::text_width;
 use crate::selection_readout::{Selected, numbers, range, thousands};
 use crate::theme::{self, Weight};
 
-/// The fewest bases that read as a sequence to look for rather than a name: the aligner's own
-/// floor, so every query called a sequence is one Close can answer.
-pub const MIN_BASES: usize = bios_core::find_align::FIND_MIN_NT;
+/// The fewest bases that read as a sequence to look for rather than a name.
+///
+/// What tells a sequence from a name is its letters, not its length: `GFP` holds an F and a P and
+/// is a name, `ATG` holds only bases and is a sequence (Max, 2026-12-15). Three is where that
+/// stops being worth saying — two bases are in every plasmid many times over.
+///
+/// This is not the aligner's floor ([`bios_core::find_align::FIND_MIN_NT`]), which is higher
+/// because a fit of three bases says nothing. A query under that floor is found exactly instead,
+/// which is what someone looking for `ATG` or a short site wants anyway.
+pub const MIN_BASES: usize = 3;
+/// The most rows the words take when they stand on their own above the buttons. Past this the
+/// last row ends in an ellipsis: an island taller than this is a wall, not a line.
+const MOST_WORD_ROWS: usize = 3;
 /// How many of each kind a section lists.
 const FEATURES_MAX: usize = 4;
 const ENZYMES_MAX: usize = 3;
@@ -33,7 +45,10 @@ const OTHERS_MAX: usize = 5;
 
 /// The query as bases, when it is one: only A, C, G, T (U read as T) and N, whitespace and digits
 /// ignored, as a pasted sequence has them, and at least [`MIN_BASES`] long. A name such as "lac"
-/// or "EcoRI" is not.
+/// or "EcoRI" is not, because of the letters in it.
+///
+/// A word that happens to be all bases — `CAT`, `TAG` — reads as a sequence, and the island still
+/// lists what is named that beside the places it is found, so neither answer is lost.
 pub fn as_bases(query: &str) -> Option<String> {
     let kept: String = query.chars().filter(|c| !c.is_whitespace() && !c.is_ascii_digit()).collect();
     if kept.len() < MIN_BASES || !kept.chars().all(|c| matches!(c.to_ascii_uppercase(), 'A' | 'C' | 'G' | 'T' | 'U' | 'N')) {
@@ -985,8 +1000,8 @@ pub fn show(ui: &mut Ui, area: Rect, lane: egui::Rangef, island: &mut Island, li
             } else {
                 line
             };
-            let w = line_width(&ui, line).min(lane.span());
-            draw_line(&mut ui, place, bottom, w, line, island)
+            let want = line_size(&ui, line, lane.span());
+            draw_line(&mut ui, place, bottom, want, line, island)
         }
     }
 }
@@ -1018,15 +1033,76 @@ fn eased(ui: &Ui, id: &str, want: Pos2) -> Pos2 {
     pos2(x, y)
 }
 
-/// The pill's width for a line: the one width every line keeps, more only when its words and
-/// buttons need it.
-fn line_width(ui: &Ui, line: &Line) -> f32 {
-    let t = theme::TOKENS.island;
+/// The room an icon or a tick takes before the words.
+fn lead_width(line: &Line) -> f32 {
+    if line.icon.is_some() || line.tick.is_some() { 26.0 } else { 0.0 }
+}
+
+/// What the words themselves take: the icon or tick that leads them, the words, and the shortcut
+/// at the end.
+fn words_width(ui: &Ui, line: &Line) -> f32 {
     let words: f32 = line.words.iter().map(|w| text_width(ui, &w.text, if w.strong { bold_font() } else { text_font() })).sum();
-    let lead = if line.icon.is_some() || line.tick.is_some() { 26.0 } else { 0.0 };
-    let buttons: f32 = line.buttons.iter().map(|b| button_width(ui, b) + theme::TOKENS.space.md).sum();
     let key = line.key.map_or(0.0, |k| text_width(ui, k, small_font()) + theme::TOKENS.space.lg);
-    (2.0 * t.pad + lead + words + buttons + key).max(t.width).ceil()
+    lead_width(line) + words + key
+}
+
+/// The words as one block, bold and quiet runs in order, wrapped to `wrap` and faded as the pill
+/// reaches its size. Only the stacked rows lay the words out this way; on one line they are
+/// painted run by run, as they always have been.
+fn laid_words(ui: &Ui, line: &Line, wrap: f32, fade: impl Fn(Color32) -> Color32) -> Arc<Galley> {
+    let t = theme::TOKENS.island;
+    let mut job = LayoutJob {
+        wrap: TextWrapping { max_width: wrap.max(1.0), max_rows: MOST_WORD_ROWS, overflow_character: Some('…'), ..TextWrapping::default() },
+        ..LayoutJob::default()
+    };
+    for word in &line.words {
+        let font = if word.strong { bold_font() } else { text_font() };
+        let color = if word.quiet { t.muted } else { t.ink };
+        job.append(&word.text, 0.0, TextFormat { font_id: font, color: fade(color), ..TextFormat::default() });
+    }
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
+/// What the buttons take, each with the gap before it.
+fn buttons_width(ui: &Ui, line: &Line) -> f32 {
+    line.buttons.iter().map(|b| button_width(ui, b) + theme::TOKENS.space.md).sum()
+}
+
+/// What a line takes on one row, before it is given the width every line keeps.
+fn line_need(ui: &Ui, line: &Line) -> f32 {
+    2.0 * theme::TOKENS.island.pad + words_width(ui, line) + buttons_width(ui, line)
+}
+
+/// The pill's width for a line on one row: the one width every line keeps, more only when its
+/// words and buttons need it.
+fn line_width(ui: &Ui, line: &Line) -> f32 {
+    line_need(ui, line).max(theme::TOKENS.island.width).ceil()
+}
+
+/// How big the pill wants to be in the room the dock's line leaves it (`dock::lane`).
+///
+/// Where its words and its buttons will not fit side by side — a long selection in a window that
+/// is not wide — the words move up onto a row of their own and the buttons stay down on the line,
+/// the way they stood before. The island grows taller instead of cutting the words off at the
+/// first button (Max, 2026-12-16: "just move it up ... like how the dynamic island also can
+/// change"). A line with no buttons, or none with words, has nothing to lift and keeps one row.
+fn line_size(ui: &Ui, line: &Line, room: f32) -> Vec2 {
+    let t = theme::TOKENS.island;
+    // What it needs side by side, not the width it is given: a line that fits in the room is left
+    // alone even where that room is under the island's own width.
+    let two = !line.buttons.is_empty() && line.words.iter().any(|w| !w.text.is_empty());
+    if line_need(ui, line) <= room || !two {
+        return vec2(line_width(ui, line).min(room), t.height);
+    }
+    let wide = (2.0 * t.pad + words_width(ui, line).max(buttons_width(ui, line))).max(t.width).ceil().min(room);
+    vec2(wide, t.height + word_rows(ui, line, wide) as f32 * t.stack_row)
+}
+
+/// How many rows the words take once they are on their own: one where they fit, more where the
+/// room is narrower still, so a window at its smallest grows the island instead of squeezing it.
+fn word_rows(ui: &Ui, line: &Line, wide: f32) -> usize {
+    let t = theme::TOKENS.island;
+    laid_words(ui, line, wide - 2.0 * t.pad - lead_width(line), |c| c).rows.len().clamp(1, MOST_WORD_ROWS)
 }
 
 fn button_width(ui: &Ui, b: &Button) -> f32 {
@@ -1038,10 +1114,13 @@ fn button_width(ui: &Ui, b: &Button) -> f32 {
     }
 }
 
-/// The pill with one line on it.
-fn draw_line(ui: &mut Ui, place: Place, bottom: f32, w: f32, line: &Line, island: &mut Island) -> (Option<Outcome>, Drawn) {
+/// The pill with one line on it: words and buttons side by side, or — where they will not fit —
+/// the words on a row of their own above them ([`line_size`]).
+fn draw_line(ui: &mut Ui, place: Place, bottom: f32, want: Vec2, line: &Line, island: &mut Island) -> (Option<Outcome>, Drawn) {
     let t = theme::TOKENS.island;
-    let size = eased(ui, "island", pos2(w, t.height));
+    // Two rows: the words lifted above the buttons, which stay where they stood on the line.
+    let stacked = want.y > t.height + 0.5;
+    let size = eased(ui, "island", want.to_pos2());
     let rect = Rect::from_min_size(pos2(place.left(size.x), bottom - size.y), vec2(size.x, size.y));
     let id = Id::unique("bios-island-line");
     // At rest it answers the pointer: a touch wider and taller, standing on the same line, and a
@@ -1068,7 +1147,7 @@ fn draw_line(ui: &mut Ui, place: Place, bottom: f32, w: f32, line: &Line, island
     let mut drawn = Drawn { rect, primer: None, feature: None };
     let mut outcome = None;
     // Words and buttons fade in as the pill reaches its size, so nothing is drawn squeezed.
-    let ready = ((size.x - (w - 40.0)) / 40.0).clamp(0.0, 1.0);
+    let ready = (((size.x - (want.x - 40.0)) / 40.0).min((size.y - (want.y - 20.0)) / 20.0)).clamp(0.0, 1.0);
     let response = ui.interact(rect, id, Sense::click());
     if line.rest {
         if response.hovered() {
@@ -1078,38 +1157,64 @@ fn draw_line(ui: &mut Ui, place: Place, bottom: f32, w: f32, line: &Line, island
             island.focus();
         }
     }
-    let mid = rect.center().y;
+    let words_mid = if stacked { rect.top() + t.stack_row / 2.0 } else { rect.center().y };
+    let buttons_mid = if stacked { rect.bottom() - t.height / 2.0 } else { rect.center().y };
     let mut x = rect.left() + t.pad;
     let fade = |c: Color32| theme::alpha(c, ready * f32::from(c.a()) / 255.0);
     if let Some(glyph) = line.icon {
-        icon::paint(&painter, pos2(x + 8.0, mid), 16.0, glyph, fade(t.muted));
+        icon::paint(&painter, pos2(x + 8.0, words_mid), 16.0, glyph, fade(t.muted));
         x += 26.0;
     } else if let Some(tick) = line.tick {
-        painter.rect_filled(Rect::from_center_size(pos2(x + 2.0, mid), vec2(3.0, 18.0)), CornerRadius::from(theme::TOKENS.radius.hair), fade(tick));
+        painter.rect_filled(
+            Rect::from_center_size(pos2(x + 2.0, words_mid), vec2(3.0, 18.0)),
+            CornerRadius::from(theme::TOKENS.radius.hair),
+            fade(tick),
+        );
         x += 14.0;
     }
-    // The buttons from the right end.
+    // The buttons from the right end, or centred on their own row.
     let mut right = rect.right() - t.pad / 2.0;
     if let Some(key) = line.key {
         right -= t.pad / 2.0;
-        let r = painter.text(pos2(right, mid), Align2::RIGHT_CENTER, key, small_font(), fade(t.muted));
+        let r = painter.text(pos2(right, words_mid), Align2::RIGHT_CENTER, key, small_font(), fade(t.muted));
         right = r.left() - theme::TOKENS.space.lg;
     }
     let gap = theme::TOKENS.space.md;
     let mut placed = Vec::new();
-    for b in line.buttons.iter().rev() {
-        let (bw, bh) = (button_width(ui, b), button_height(b));
-        let r = Rect::from_min_size(pos2(right - bw, mid - bh / 2.0), vec2(bw, bh));
-        placed.push((b, r));
-        right = r.left() - gap;
+    if stacked {
+        // On a row of their own they stand centred, so the shape is balanced however long the
+        // words above them are.
+        let wide: f32 = line.buttons.iter().map(|b| button_width(ui, b)).sum::<f32>() + gap * (line.buttons.len() as f32 - 1.0);
+        let mut at = rect.center().x - wide / 2.0;
+        for b in &line.buttons {
+            let (bw, bh) = (button_width(ui, b), button_height(b));
+            placed.push((b, Rect::from_min_size(pos2(at, buttons_mid - bh / 2.0), vec2(bw, bh))));
+            at += bw + gap;
+        }
+        right = rect.right() - t.pad;
+    } else {
+        for b in line.buttons.iter().rev() {
+            let (bw, bh) = (button_width(ui, b), button_height(b));
+            let r = Rect::from_min_size(pos2(right - bw, buttons_mid - bh / 2.0), vec2(bw, bh));
+            placed.push((b, r));
+            right = r.left() - gap;
+        }
     }
     let words_clip = Rect::from_min_max(pos2(x, rect.top()), pos2(right, rect.bottom()));
     let words_painter = painter.with_clip_rect(words_clip.intersect(rect));
-    for word in &line.words {
-        let font = if word.strong { bold_font() } else { text_font() };
-        let color = if word.quiet { t.muted } else { t.ink };
-        let r = words_painter.text(pos2(x, mid), Align2::LEFT_CENTER, &word.text, font, fade(color));
-        x = r.right();
+    if stacked {
+        // On their own rows the words wrap, so a window too narrow for them grows the island
+        // rather than cutting them off.
+        let galley = laid_words(ui, line, right - x, fade);
+        let rows = galley.rows.len().max(1) as f32 * t.stack_row;
+        words_painter.galley(pos2(x, rect.top() + (rows - galley.size().y) / 2.0), galley, t.ink);
+    } else {
+        for word in &line.words {
+            let font = if word.strong { bold_font() } else { text_font() };
+            let color = if word.quiet { t.muted } else { t.ink };
+            let r = words_painter.text(pos2(x, words_mid), Align2::LEFT_CENTER, &word.text, font, fade(color));
+            x = r.right();
+        }
     }
     for (b, r) in placed {
         let response = ui.interact(r, id.with(b.press as u8), Sense::click());
@@ -1871,11 +1976,18 @@ mod tests {
         assert_eq!(as_bases("CAGCTGGCGAAAG").as_deref(), Some("CAGCTGGCGAAAG"));
         assert_eq!(as_bases("cagc tggc\n12 gaaag").as_deref(), Some("CAGCTGGCGAAAG"), "a pasted sequence's spaces and numbers go");
         assert_eq!(as_bases("acgu ac").as_deref(), Some("ACGTAC"), "RNA reads as DNA");
+        // The letters tell a sequence from a name, not the length (Max, 2026-12-15). These three
+        // hold letters that are not bases, so they are names however long they are.
         assert_eq!(as_bases("eco"), None);
         assert_eq!(as_bases("EcoRI"), None);
         assert_eq!(as_bases("lac promoter"), None);
-        assert_eq!(as_bases("GATC"), None, "too short to be more than a word");
-        assert_eq!(as_bases("CAT"), None);
+        // Short runs of bases were read as words until 2026-12-15, when the floor went from the
+        // aligner's six to three: a site worth looking for is often shorter than six, and Bios
+        // refusing to look for it was the annoyance. Under the aligner's floor they are found
+        // exactly rather than fitted.
+        assert_eq!(as_bases("GATC").as_deref(), Some("GATC"));
+        assert_eq!(as_bases("CAT").as_deref(), Some("CAT"), "a word that is all bases is still a sequence; its names are listed beside it");
+        assert_eq!(as_bases("AT"), None, "two bases are in everything many times over");
     }
 
     #[test]

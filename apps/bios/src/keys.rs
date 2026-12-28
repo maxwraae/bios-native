@@ -40,9 +40,6 @@ pub const ROWS: &[(&str, &str, &str, bool)] = &[
     (menus::TOGGLE_PANEL, "Show or hide the sessions rail", "Layout", false),
     (menus::TOGGLE_CHANGES, "Show or hide Changes", "Layout", false),
     (menus::TOGGLE_WORK, "Show or hide the work column", "Layout", false),
-    (menus::PLACE_EDIT, "Go to Edit", "Modes", false),
-    (menus::PLACE_BUILD, "Go to Build", "Modes", false),
-    (menus::PLACE_VERIFY, "Go to Verify", "Modes", false),
     (menus::SAVE, "Save now", "App", false),
     (menus::INTRO, "How this mode works", "App", false),
     (menus::WELCOME, "How Bios works", "App", false),
@@ -54,7 +51,6 @@ pub const ROWS: &[(&str, &str, &str, bool)] = &[
     (menus::DOCS, "Read the documentation", "App", false),
     (menus::CONNECT_AGENT, "Connect an agent", "App", false),
     (menus::REPORT_PROBLEM, "Report a problem", "App", false),
-    (menus::SIGN_UP, "Sign up for news", "App", false),
     (menus::CHECK_UPDATES, "Check for updates", "App", false),
 ];
 
@@ -168,7 +164,7 @@ mod tests {
     #[test]
     fn every_menu_command_has_a_row_and_every_row_a_command() {
         for (_, command, label, _) in menus::ITEMS.iter().filter(|(_, c, ..)| !c.is_empty()) {
-            let shared = matches!(*command, menus::SHARE | menus::JOIN | menus::SYNC | menus::KEEP_MINE | menus::TAKE_THEIRS | menus::ABOUT);
+            let shared = matches!(*command, menus::ABOUT);
             assert!(shared || ROWS.iter().any(|(c, ..)| c == command), "{label} has no row in Keyboard settings");
         }
         for (command, ..) in ROWS.iter().filter(|(c, ..)| *c != DIGITS) {

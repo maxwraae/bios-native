@@ -9,39 +9,20 @@ rust-version.workspace = true
 [lints]
 workspace = true
 
-[features]
-default = ["mapper"]
-# Bios's own read mapper. Without it the read-mapping commands are still there and say that read
-# mapping is not in this build.
-mapper = ["dep:bios-mapper"]
-
 [dependencies]
 bios-core = { workspace = true }
-bios-mapper = { workspace = true, optional = true }
 bios-project = { workspace = true }
-bios-sync = { workspace = true }
 chrono = { workspace = true }
-# Gzipping the alignments a verification keeps (MIT OR Apache-2.0, already in the tree).
-flate2 = "1"
 serde = { workspace = true }
 serde_json = { workspace = true }
-# A frozen order keeps each parent's fingerprint (MIT OR Apache-2.0, already in the tree).
-sha2 = { workspace = true }
 # The ChatGPT app's and Grok Build's settings are TOML: `connect_agents` puts
 # `[mcp_servers.bios]` into them with every other key, comment and blank line left exactly where
 # it was (MIT OR Apache-2.0, already in the tree: craft-settings keeps the window's config.toml
 # with it).
 toml_edit = "0.25"
-# Sending a problem report to usebios.bio (MIT OR Apache-2.0, already in the tree for sharing).
+# Sending a problem report to usebios.bio (MIT OR Apache-2.0, already in the tree).
 ureq = { workspace = true }
 uuid = { workspace = true }
-# The session a Google sign-in is told apart by: random bytes from the system (MIT OR
-# Apache-2.0, already in the tree for uuid).
-getrandom = "0.4"
-# Opening Google sign-in in the person's browser (MIT OR Apache-2.0, already in the tree for the
-# window's links).
-webbrowser = "1"
 
 [dev-dependencies]
 tempfile = { workspace = true }
-flate2 = "1"

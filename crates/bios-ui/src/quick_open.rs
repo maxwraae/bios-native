@@ -17,9 +17,6 @@ pub const MAX_RESULTS: usize = 100;
 pub struct Entry {
     pub name: String,
     pub dir: String,
-    /// One of a build's orders made it: a child, listed after the rest when the palette asks what
-    /// to build into.
-    pub from_order: bool,
     /// Not a plasmid but a place in one the project-wide search found (a feature, some bases):
     /// `name` is what was found and `dir` where. Listed after the plasmids, in the search's order.
     pub found: bool,
@@ -57,10 +54,8 @@ pub fn rank(entries: &[Entry], query: &str) -> Vec<usize> {
     scored.into_iter().map(|(i, _)| i).collect()
 }
 
-/// [`rank`] for what the palette is asking. Asked what to build into or put in, an empty query
-/// lists the plasmids a build's orders made after everything else: once a project has run a build
-/// they are most of the list, the same few children once per order, and they are seldom what a
-/// build opens. A typed query ranks as it always does.
+/// [`rank`] for what the palette is asking: Search lists what was found inside the plasmids after
+/// the names that match.
 pub fn rank_for(purpose: Purpose, entries: &[Entry], query: &str) -> Vec<usize> {
     if purpose == Purpose::Search {
         // The plasmids whose names match, best first, then what was found inside them, which the
@@ -71,12 +66,7 @@ pub fn rank_for(purpose: Purpose, entries: &[Entry], query: &str) -> Vec<usize> 
         let inside = entries.iter().enumerate().filter(|(_, e)| e.found).map(|(i, _)| i);
         return if query.trim().is_empty() { named.collect() } else { named.chain(inside).collect() };
     }
-    let ranked = rank(entries, query);
-    if purpose == Purpose::Open || !query.trim().is_empty() {
-        return ranked;
-    }
-    let (first, later): (Vec<usize>, Vec<usize>) = ranked.into_iter().partition(|&i| entries.get(i).is_some_and(|e| !e.from_order));
-    first.into_iter().chain(later).collect()
+    rank(entries, query)
 }
 
 /// `localeCompare` for names: by letters ignoring case first, then as written.
@@ -92,10 +82,6 @@ pub enum Purpose {
     /// ⌘P: go to a plasmid, in Edit.
     #[default]
     Open,
-    /// Build's New build: the plasmid the build opens.
-    BuildFrom,
-    /// A build's page: another thing to put into the opening it already has.
-    PutIn,
     /// The sidebar's Search: plasmids by name, then features and bases inside them.
     Search,
 }
@@ -106,8 +92,6 @@ impl Purpose {
     pub fn hint(self) -> &'static str {
         match self {
             Purpose::Open => "Go to plasmid\u{2026}",
-            Purpose::BuildFrom => "Build into which plasmid\u{2026}",
-            Purpose::PutIn => "Put which plasmid in\u{2026}",
             Purpose::Search => "Search plasmids, features and bases\u{2026}",
         }
     }
@@ -320,7 +304,7 @@ mod tests {
     use super::{Entry, Purpose, rank, rank_for};
 
     fn entry(dir: &str, name: &str) -> Entry {
-        Entry { name: name.into(), dir: dir.into(), from_order: false, found: false }
+        Entry { name: name.into(), dir: dir.into(), found: false }
     }
 
     // matchTree.test.ts's quick-open tests, on its sample folder, in its order.
@@ -360,7 +344,7 @@ mod tests {
         let entries: Vec<Entry> = (0..40).map(|i| entry("", &format!("p{i:02}"))).collect();
         let ctx = egui::Context::default();
         let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 900.0));
-        let mut palette = super::QuickOpen::asking(Purpose::BuildFrom);
+        let mut palette = super::QuickOpen::asking(Purpose::Open);
         let mut time = 0.0;
         let mut frame = |palette: &mut super::QuickOpen, events: Vec<egui::Event>| {
             time += 0.1;
@@ -399,18 +383,5 @@ mod tests {
         let flat = vec![entry("", "pUC19"), hit("lacZ alpha", "feature in pUC19"), entry("parts", "lac-bits"), hit("pUC19", "these bases")];
         assert_eq!(names(&flat, rank_for(Purpose::Search, &flat, "lac")), ["lac-bits", "lacZ alpha", "pUC19"]);
         assert_eq!(names(&flat, rank_for(Purpose::Search, &flat, "")), ["pUC19", "lac-bits"], "nothing typed, nothing found");
-    }
-
-    /// Asked what to build into, the project's own plasmids come before the children every order
-    /// made, which once a build has run are most of the list and seldom what a build opens. A
-    /// typed query, and the palette that only goes somewhere, rank as they always did.
-    #[test]
-    fn asked_what_to_build_into_the_children_of_orders_come_last() {
-        let child = |order: &str, name: &str| Entry { from_order: true, ..entry(&format!("Build/orders/{order}/plasmids"), name) };
-        let flat = vec![child("1 Dec order 1", "V2"), child("1 Dec order 2", "V2"), entry("", "pdf1058"), entry("parents", "V2 parent")];
-        assert_eq!(names(&flat, rank_for(Purpose::BuildFrom, &flat, "")), ["pdf1058", "V2 parent", "V2", "V2"]);
-        assert_eq!(names(&flat, rank_for(Purpose::PutIn, &flat, "")), ["pdf1058", "V2 parent", "V2", "V2"]);
-        assert_eq!(rank_for(Purpose::Open, &flat, ""), rank(&flat, ""));
-        assert_eq!(rank_for(Purpose::BuildFrom, &flat, "v2"), rank(&flat, "v2"));
     }
 }

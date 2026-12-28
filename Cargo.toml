@@ -1,9 +1,11 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "apps/*", "xtask"]
+# Parked, optional code that is not part of the editor: see extras/README.md.
+exclude = ["extras"]
 
 [workspace.package]
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 rust-version = "1.95"
@@ -14,11 +16,9 @@ publish = false
 base64 = "0.23"
 bios-core = { path = "crates/bios-core" }
 bios-layout = { path = "crates/bios-layout" }
-bios-mapper = { path = "crates/bios-mapper" }
 bios-mcp = { path = "crates/bios-mcp" }
 bios-engine = { path = "crates/bios-engine" }
 bios-project = { path = "crates/bios-project" }
-bios-sync = { path = "crates/bios-sync" }
 bios-ui = { path = "crates/bios-ui" }
 bios-update = { path = "crates/bios-update" }
 # One rev for every craft-libs crate; mixed revs produce duplicate types.

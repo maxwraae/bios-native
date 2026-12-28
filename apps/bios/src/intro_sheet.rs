@@ -1,10 +1,9 @@
-//! How a place works: its sheet opens by itself the first time Build or Verify is visited, and on
-//! ⌘/ or the ? after that (web: intro/ModeIntro.tsx, intro/seen.ts). Which sheets have been seen
-//! is remembered with the window's settings.
+//! How a place works: a place with a sheet opens it by itself the first time it is visited, and on
+//! ⌘/ after that (web: intro/ModeIntro.tsx, intro/seen.ts). The editor has no sheet; Build and
+//! Verify, which had one, are parked in extras/. The hook stays for a plugin's place.
 //!
 //! The welcome sheet, four things to know, opens from Help > How Bios Works, or ⌘/ on the projects
-//! page. A first launch opens the first screen instead, the sign-up beside a welcome
-//! (`signup.rs`); the sheet opens by itself no longer. Closing it is still remembered as seen.
+//! page. Closing it is remembered as seen.
 
 use bios_ui::intro::{self, Sheet, Welcomed};
 use bios_ui::sidebar::Place;
@@ -14,8 +13,6 @@ use crate::{App, menus};
 
 fn sheet_of(place: Place) -> Option<&'static Sheet> {
     match place {
-        Place::Build => Some(&intro::BUILD),
-        Place::Verify => Some(&intro::VERIFY),
         Place::Edit => None,
     }
 }
@@ -33,8 +30,6 @@ pub(crate) struct Welcome {
 fn seen_key(place: Place) -> &'static str {
     match place {
         Place::Edit => "edit",
-        Place::Build => "build",
-        Place::Verify => "verify",
     }
 }
 
@@ -82,16 +77,13 @@ impl App {
 
     pub(crate) fn welcome_open(&mut self) {
         self.intro = None;
-        // One sheet at a time. A sign-up not answered yet follows the welcome sheet again.
-        self.signups.sheet = None;
         self.welcome = Some(Welcome::default());
     }
 
-    /// Shuts the welcome sheet and remembers it was seen. A sign-up never answered comes next.
+    /// Shuts the welcome sheet and remembers it was seen.
     fn welcome_close(&mut self) {
         self.welcome = None;
         self.welcome_seen();
-        self.signup_arrive();
     }
 
     /// Remembers the welcome sheet was seen, once.
@@ -156,7 +148,7 @@ impl App {
         // The sheet is Help > How This Place Works, ⌘/ from anywhere, and Help in the "•••";
         // `intro::button` stays for whatever opens it next.
         if self.intro.is_some() {
-            let commands = [menus::PLACE_EDIT, menus::PLACE_BUILD, menus::PLACE_VERIFY, menus::NEXT_TAB, menus::INTRO];
+            let commands = [menus::NEXT_TAB, menus::INTRO];
             let rows: Vec<(String, &str)> = commands
                 .iter()
                 .zip(intro::KEY_ROWS)

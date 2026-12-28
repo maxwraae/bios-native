@@ -28,6 +28,9 @@ pub struct Page {
     cards: Vec<(Card, PathBuf)>,
     /// Every card read so far, by folder: what `cards` is arranged from.
     by_root: HashMap<PathBuf, Card>,
+    /// What each project holds, by folder: each plasmid's name and the id to open it by. This is
+    /// what lets the island search every project's plasmids and not only their folder names.
+    pub held: HashMap<PathBuf, Vec<(String, String)>>,
     /// Reads the cards away from the window, so the page never waits on a disk.
     worker: Option<Worker>,
     /// A look at the projects was asked for and has not been sent to the worker yet.
@@ -50,7 +53,7 @@ impl Page {
 
 /// What the worker says: one project's card, or that it has looked at every project it was sent.
 enum Said {
-    Card(PathBuf, Card),
+    Card(PathBuf, Box<Card>, Vec<(String, String)>),
     Gone(PathBuf),
     Done,
 }
@@ -109,7 +112,7 @@ fn look(known: &mut Known, root: &Path, lead: Option<&str>) -> Option<Said> {
         // or counting nothing in it, both read as "this project is empty" (Max, 2026-12-04).
         Err(bios_project::Error::Refused(_)) => {
             known.remove(root);
-            return Some(Said::Card(root.to_path_buf(), refused_card(root)));
+            return Some(Said::Card(root.to_path_buf(), Box::new(refused_card(root)), Vec::new()));
         }
         Err(_) => return known.remove(root).map(|_| Said::Gone(root.to_path_buf())),
     };
@@ -125,10 +128,12 @@ fn look(known: &mut Known, root: &Path, lead: Option<&str>) -> Option<Said> {
     if entry.1.as_ref() == Some(&now) {
         return None;
     }
-    let card = card_of(&home::card_led_by(&entry.0, lead));
+    let read = home::card_led_by(&entry.0, lead);
+    let held = read.held.clone();
+    let card = card_of(&read);
     // Reading may itself have recorded a change made by another program.
     entry.1 = Some(stamp(&entry.0));
-    Some(Said::Card(root.to_path_buf(), card))
+    Some(Said::Card(root.to_path_buf(), Box::new(card), held))
 }
 
 /// Where a folder is, in a word or two: the drive it is on when that is not this computer's own,
@@ -200,10 +205,12 @@ impl App {
         let mut known = std::mem::take(&mut self.page.known_here);
         for (root, lead) in self.looks() {
             match look(&mut known, &root, lead.as_deref()) {
-                Some(Said::Card(root, card)) => {
-                    self.page.by_root.insert(root, card);
+                Some(Said::Card(root, card, held)) => {
+                    self.page.held.insert(root.clone(), held);
+                    self.page.by_root.insert(root, *card);
                 }
                 Some(Said::Gone(root)) => {
+                    self.page.held.remove(&root);
                     self.page.by_root.remove(&root);
                 }
                 Some(Said::Done) | None => {}
@@ -241,10 +248,12 @@ impl App {
         let mut arrived = false;
         while let Ok(said) = worker.receive.try_recv() {
             match said {
-                Said::Card(root, card) => {
-                    self.page.by_root.insert(root, card);
+                Said::Card(root, card, held) => {
+                    self.page.held.insert(root.clone(), held);
+                    self.page.by_root.insert(root, *card);
                 }
                 Said::Gone(root) => {
+                    self.page.held.remove(&root);
                     self.page.by_root.remove(&root);
                 }
                 Said::Done => worker.busy = false,

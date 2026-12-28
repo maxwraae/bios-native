@@ -42,15 +42,31 @@ fn top(batches: Vec<Vec<Event>>) -> Vec<Option<Action>> {
     asked
 }
 
+/// Where the top right draws its buttons, asked of the top right itself rather than worked out
+/// again here, so the test cannot drift from the geometry it is checking.
+fn placed() -> editor_top::Placed {
+    let ctx = egui::Context::default();
+    theme::install_fonts(&ctx);
+    let mut placed = None;
+    let out = ctx.run_ui(input(Vec::new()), |ui| placed = Some(editor_top::show(ui, RIGHT, MID, false).1));
+    out.drop_without_applying_deltas();
+    placed.expect("the top right draws its buttons on every frame")
+}
+
 #[test]
-fn the_top_right_holds_only_the_dots() {
-    let t = &theme::TOKENS.contents;
-    let dots = pos2(RIGHT - t.button_h / 2.0, MID);
+fn the_top_right_holds_the_way_back_to_the_projects_and_the_dots() {
+    let at = placed();
+    let dots = at.dots.center();
     let asked = top(vec![press(dots), release(dots)]);
     assert!(asked.contains(&Some(Action::Menu)), "{asked:?}");
-    // Where the Contents button stood answers nothing: the island opens what is on the plasmid.
-    let contents = pos2(RIGHT - t.button_h - t.button_gap - 20.0, MID);
-    for miss in [contents, pos2(RIGHT + 10.0, MID), pos2(RIGHT - t.button_h / 2.0, MID + t.button_h), pos2(300.0, MID)] {
+    let projects = at.projects.center();
+    let asked = top(vec![press(projects), release(projects)]);
+    assert!(asked.contains(&Some(Action::Projects)), "{asked:?}");
+    // Past the two buttons nothing answers. The Contents pill that once stood here is still gone:
+    // the island opens what is on the plasmid, and what is in the corner now is the way out to the
+    // projects, which is a door, not Contents coming back.
+    let beyond = pos2(at.projects.left() - 20.0, MID);
+    for miss in [beyond, pos2(RIGHT + 10.0, MID), pos2(dots.x, MID + at.dots.height()), pos2(300.0, MID)] {
         assert!(top(vec![press(miss), release(miss)]).iter().all(Option::is_none), "a press at {miss:?} asked for something");
     }
 }
