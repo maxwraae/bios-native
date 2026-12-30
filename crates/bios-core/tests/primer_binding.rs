@@ -33,7 +33,7 @@ fn five_prime_tails_are_not_called_mismatches_and_reverse_bases_remain_in_oligo_
     assert_eq!(check.tail, "TTT");
     assert_eq!(check.annealing_bases, "ACTGACG");
     assert_eq!(check.template_bases, "ACTGACG");
-    assert_eq!(check.mismatch_positions, []);
+    assert_eq!(check.mismatch_positions, Vec::<usize>::new());
     let runs: Vec<(AlignRunKind, i64, i64, &str)> = check.runs.iter().map(|r| (r.kind, r.start_col, r.step, r.bases.as_str())).collect();
     assert_eq!(runs, [(AlignRunKind::Overhang, 11, -1, "TTT"), (AlignRunKind::Match, 8, -1, "ACTGACG")]);
 }
@@ -90,7 +90,7 @@ fn unpaired_3_prime_ends_and_ambiguous_letters_do_not_receive_a_perfect_duplex_t
     let ambiguous = compare_primer_binding(&PrimerBindingInput { bases: "CGNCAGT", ..fixture() });
     assert_eq!(ambiguous.status, BindingStatus::Changed);
     assert_eq!(ambiguous.ambiguous_positions, [2]);
-    assert_eq!(ambiguous.mismatch_positions, []);
+    assert_eq!(ambiguous.mismatch_positions, Vec::<usize>::new());
     assert_eq!(ambiguous.annealing_tm, None);
 }
 

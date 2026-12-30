@@ -31,6 +31,7 @@ pub mod model;
 pub mod parts;
 pub mod pcr;
 pub mod plan;
+pub mod plugins;
 pub mod primer;
 pub mod primer_binding;
 pub mod primer_design;
@@ -43,6 +44,7 @@ pub mod seq;
 pub mod sequencing;
 pub mod snapgene;
 pub mod verify;
+pub mod xlsx;
 pub mod zip_write;
 
 pub use model::{Construct, Feature, Fuzzy, LocationOperator, Segment, Strand};

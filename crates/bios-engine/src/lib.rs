@@ -13,8 +13,10 @@
 mod args;
 mod commands;
 pub mod connect;
+pub mod contract;
 pub mod editor;
 pub mod picture;
+pub mod plugins;
 mod refs;
 pub mod report;
 pub mod update;
@@ -326,6 +328,12 @@ impl Session {
             return Ok(Value::Object(out));
         }
         fail("this plasmid kept changing while the edit was being made; nothing was saved. Try again.")
+    }
+
+    /// The folder this project lives in. A command that hands the caller a file (an order sheet
+    /// to send a supplier) writes it here unless it is given a full path.
+    pub fn project_root(&self) -> &std::path::Path {
+        self.project.root()
     }
 
     /// The construct that `args.plasmid` names.

@@ -1,0 +1,8 @@
+{
+  "name": "ncbi-tools",
+  "version": "1.0.0",
+  "description": "Two read-only tools over NCBI E-utilities (esearch/esummary/efetch): search nucleotide records and fetch a GenBank record.",
+  "homepage": "https://github.com/maxwraae/bios-native/tree/main/plugins/ncbi-tools",
+  "license": "MIT",
+  "mcp": { "command": "python3", "args": ["server.py"], "env": {} }
+}

@@ -2360,6 +2360,7 @@ pub fn run() -> eframe::Result {
     bios_update::set_up(bios_update::After::ThisWindow);
     bios_engine::report::set_up();
     bios_ui::picture::set_up();
+    bios_engine::plugins::load_at_startup();
     let mut args = std::env::args().skip(1);
     let (mut path, mut shot, mut open, mut search, mut after, mut window_menu) = (None, None, None, None, 0.0, false);
     let mut hide_panel = false;

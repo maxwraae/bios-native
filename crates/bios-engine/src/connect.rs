@@ -450,6 +450,8 @@ struct CommandLine {
     /// `add`'s words, the cli's path where [`CLI`] stands.
     add: &'static [&'static str],
     next: &'static str,
+    /// The flag this agent's `mcp add` takes for one `KEY=VALUE` environment pair.
+    env_flag: &'static str,
 }
 
 /// Where the path of `bios-cli` goes among an agent's words.
@@ -461,6 +463,7 @@ const CLAUDE_CODE: CommandLine = CommandLine {
     remove: &["mcp", "remove", "--scope", "user", NAME],
     add: &["mcp", "add", "--scope", "user", NAME, "--", CLI, "mcp"],
     next: "Claude Code: type /mcp and reconnect \"bios\".",
+    env_flag: "-e",
 };
 
 const CODEX: CommandLine = CommandLine {
@@ -469,6 +472,7 @@ const CODEX: CommandLine = CommandLine {
     remove: &["mcp", "remove", NAME],
     add: &["mcp", "add", NAME, "--", CLI, "mcp"],
     next: "Codex: start a new session, or restart the app.",
+    env_flag: "--env",
 };
 
 const GEMINI: CommandLine = CommandLine {
@@ -477,6 +481,7 @@ const GEMINI: CommandLine = CommandLine {
     remove: &["mcp", "remove", "--scope", "user", NAME],
     add: &["mcp", "add", "--scope", "user", NAME, CLI, "mcp"],
     next: "Gemini CLI: start a new session.",
+    env_flag: "-e",
 };
 
 /// xAI's own command line, which keeps its servers in `~/.grok/config.toml` and adds one itself.
@@ -486,6 +491,7 @@ const GROK: CommandLine = CommandLine {
     remove: &["mcp", "remove", NAME],
     add: &["mcp", "add", NAME, "--", CLI, "mcp"],
     next: "Grok Build: start a new session.",
+    env_flag: "-e",
 };
 
 impl CommandLine {
@@ -497,6 +503,132 @@ impl CommandLine {
     fn line(&self, cli: &str) -> String {
         let words: Vec<String> = self.add.iter().map(|w| if *w == CLI { format!("\"{cli}\"") } else { (*w).to_string() }).collect();
         format!("{} {}", self.program, words.join(" "))
+    }
+
+    /// The words that add `spec` to this agent's own server list: the same template as Bios,
+    /// with the server's own name, environment pairs and command.
+    fn add_words_spec(&self, spec: &ServerSpec) -> Vec<String> {
+        let name_at = self.add.iter().position(|w| *w == NAME).unwrap_or(self.add.len());
+        let mut words: Vec<String> = self.add[..name_at].iter().map(|w| (*w).to_string()).collect();
+        for (key, value) in &spec.env {
+            words.push(self.env_flag.to_string());
+            words.push(format!("{key}={value}"));
+        }
+        words.push(spec.name.clone());
+        if self.add.contains(&"--") {
+            words.push("--".into());
+        }
+        words.push(spec.command.clone());
+        words.extend(spec.args.iter().cloned());
+        words
+    }
+
+    /// The words that remove server `name` from this agent.
+    fn remove_words_spec(&self, name: &str) -> Vec<String> {
+        self.remove.iter().map(|w| if *w == NAME { name.to_string() } else { (*w).to_string() }).collect()
+    }
+
+    /// The line a person runs to add `spec` by hand.
+    fn line_spec(&self, spec: &ServerSpec) -> String {
+        let words: Vec<String> = self.add_words_spec(spec).iter().map(|w| if w.contains(' ') { format!("\"{w}\"") } else { w.clone() }).collect();
+        format!("{} {}", self.program, words.join(" "))
+    }
+
+    /// Adds a named server through this agent's own command line.
+    fn add_spec(&self, places: &Places, spec: &ServerSpec, dry_run: bool) -> Agent {
+        let manual = self.line_spec(spec);
+        let Some(program) = places.find(self.program) else {
+            return Agent {
+                agent: self.name.into(),
+                status: Status::NotFound,
+                said: format!("{} is not on this computer.", self.name),
+                next: None,
+                why: None,
+                manual,
+                add_to: None,
+                under: None,
+                program: None,
+                files: Vec::new(),
+            };
+        };
+        let mut agent = Agent {
+            agent: self.name.into(),
+            status: Status::Found,
+            said: format!("{} is on this computer.", self.name),
+            next: None,
+            why: None,
+            manual,
+            add_to: None,
+            under: None,
+            program: Some(program.display().to_string()),
+            files: Vec::new(),
+        };
+        if dry_run {
+            return agent;
+        }
+        let _ = places.run(&program, &self.remove_words_spec(&spec.name));
+        match places.run(&program, &self.add_words_spec(spec)) {
+            Ok(()) => {
+                agent.status = Status::Connected;
+                agent.said = format!("Connected to {} as \"{}\".", self.name, spec.name);
+                agent.next = Some(self.next.into());
+            }
+            Err(why) => {
+                agent.status = Status::Failed;
+                agent.said = format!("Adding {} to {} did not work: {why}. Run this yourself:\n{}", spec.name, self.name, agent.manual);
+                agent.why = Some(why);
+            }
+        }
+        agent
+    }
+
+    /// Removes a named server through this agent's own command line.
+    fn remove_spec(&self, places: &Places, name: &str) -> Agent {
+        let manual = format!("{} {}", self.program, self.remove_words_spec(name).join(" "));
+        let Some(program) = places.find(self.program) else {
+            return Agent {
+                agent: self.name.into(),
+                status: Status::NotFound,
+                said: format!("{} is not on this computer.", self.name),
+                next: None,
+                why: None,
+                manual,
+                add_to: None,
+                under: None,
+                program: None,
+                files: Vec::new(),
+            };
+        };
+        let mut agent = Agent {
+            agent: self.name.into(),
+            status: Status::Found,
+            said: format!("{} did not have \"{name}\".", self.name),
+            next: None,
+            why: None,
+            manual,
+            add_to: None,
+            under: None,
+            program: Some(program.display().to_string()),
+            files: Vec::new(),
+        };
+        match places.run(&program, &self.remove_words_spec(name)) {
+            Ok(()) => {
+                agent.status = Status::Connected;
+                agent.said = format!("Removed \"{name}\" from {}.", self.name);
+                agent.next = Some(self.next.into());
+            }
+            Err(why) => {
+                // The agent's own remove says so when it never had the server; that is not a failure.
+                if why.contains("No ") || why.to_ascii_lowercase().contains("not found") || why.to_ascii_lowercase().contains("does not exist") {
+                    agent.status = Status::Found;
+                } else {
+                    agent.status = Status::Failed;
+                    agent.said = format!("Removing \"{name}\" from {} did not work: {why}. Run this yourself:\n{}", self.name, agent.manual);
+                    agent.why = Some(why);
+                }
+            }
+        }
+        agent
     }
 
     fn connect(&self, places: &Places, cli: &str, dry_run: bool) -> Agent {
@@ -1280,6 +1412,448 @@ impl Serialize for Doc {
             }
         }
     }
+}
+
+/// A named stdio MCP server to write into an agent's settings: a plugin's server, as opposed to
+/// Bios's own `bios`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServerSpec {
+    /// The name the agent knows it by, e.g. `bios-extras`.
+    pub name: String,
+    pub command: String,
+    pub args: Vec<String>,
+    /// `KEY`, `VALUE` pairs, in order.
+    pub env: Vec<(String, String)>,
+}
+
+/// One server entry in the shape an app keeps its servers in.
+fn entry_for(spec: &ServerSpec, shape: Shape) -> Doc {
+    let env = || Doc::Object(spec.env.iter().map(|(k, v)| (k.clone(), Doc::Text(v.clone()))).collect());
+    match shape.entry {
+        Entry::CommandArgs => {
+            let mut fields = vec![
+                ("command".into(), Doc::Text(spec.command.clone())),
+                ("args".into(), Doc::List(spec.args.iter().map(|a| Doc::Text(a.clone())).collect())),
+            ];
+            if !spec.env.is_empty() {
+                fields.push(("env".into(), env()));
+            }
+            Doc::Object(fields)
+        }
+        Entry::Local => {
+            let mut command = vec![Doc::Text(spec.command.clone())];
+            command.extend(spec.args.iter().map(|a| Doc::Text(a.clone())));
+            let mut fields =
+                vec![("type".into(), Doc::Text("local".into())), ("command".into(), Doc::List(command)), ("enabled".into(), Doc::Bool(true))];
+            if !spec.env.is_empty() {
+                fields.push(("environment".into(), env()));
+            }
+            Doc::Object(fields)
+        }
+    }
+}
+
+fn spec_json(spec: &ServerSpec, shape: Shape) -> String {
+    serde_json::to_string(&entry_for(spec, shape)).unwrap_or_default()
+}
+
+/// Puts a named server into the JSON settings file `file`, keeping every other key and server
+/// and replacing an earlier entry of the same name. With `keep_backup`, the file as it was is kept
+/// beside it as `<name>.before-bios` (Bios's own connect does this; a plugin's server does not
+/// overwrite that backup).
+fn put_json_named(file: &Path, spec: &ServerSpec, shape: Shape, keep_backup: bool) -> Result<Put, String> {
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let before = read_settings(&file)?;
+    let mut doc = match before.as_deref().map(str::trim).filter(|text| !text.is_empty()) {
+        None => Doc::Object(Vec::new()),
+        Some(text) => serde_json::from_str(text).map_err(|e| json_problem(text, &e.to_string()))?,
+    };
+    let ours = entry_for(spec, shape);
+    let servers = servers_at(&mut doc, shape.path)?;
+    let theirs: Vec<&Doc> = servers.iter().filter(|(k, _)| *k == spec.name).map(|(_, v)| v).collect();
+    if before.is_some() && theirs.len() == 1 && theirs[0] == &ours {
+        return Ok(Put::Unchanged);
+    }
+    match servers.iter().position(|(k, _)| *k == spec.name) {
+        Some(first) => {
+            servers[first].1 = ours.clone();
+            let mut at = 0;
+            servers.retain(|(k, _)| {
+                at += 1;
+                k != &spec.name || at == first + 1
+            });
+        }
+        None => servers.push((spec.name.clone(), ours.clone())),
+    }
+    let text = serde_json::to_string_pretty(&doc).map_err(|e| format!("could not be written ({e})"))? + "\n";
+    write_settings(&file, &text, before.is_some() && keep_backup)?;
+    let back = std::fs::read_to_string(&file).map_err(|e| format!("could not be read back ({e})"))?;
+    let back: Doc = serde_json::from_str(&back).map_err(|e| format!("did not read back as JSON ({e})"))?;
+    if back.at(shape.path).and_then(|servers| servers.field(&spec.name)) != Some(&ours) {
+        return Err(format!("did not read back with {} in it", spec.name));
+    }
+    Ok(Put::Written)
+}
+
+/// Puts a named server into a JSON settings file, replacing an earlier one of the same name.
+pub fn put_named_server(file: &Path, spec: &ServerSpec, shape: Shape) -> Result<Put, String> {
+    put_json_named(file, spec, shape, false)
+}
+
+/// `[mcp_servers.<name>]` as text, for adding a named server by hand.
+fn toml_snippet_for(spec: &ServerSpec) -> String {
+    let mut servers = toml_edit::Table::new();
+    servers.set_implicit(true);
+    servers.insert(&spec.name, toml_edit::Item::Table(toml_entry_for(spec)));
+    let mut doc = toml_edit::DocumentMut::new();
+    doc.insert("mcp_servers", toml_edit::Item::Table(servers));
+    doc.to_string().trim_end().to_string()
+}
+
+/// One server's TOML table: `command`, `args`, and `env` when non-empty.
+fn toml_entry_for(spec: &ServerSpec) -> toml_edit::Table {
+    let mut table = toml_edit::Table::new();
+    table.insert("command", toml_edit::value(spec.command.as_str()));
+    let mut args = toml_edit::Array::new();
+    for arg in &spec.args {
+        args.push(arg.as_str());
+    }
+    table.insert("args", toml_edit::value(args));
+    if !spec.env.is_empty() {
+        let mut env = toml_edit::Table::new();
+        for (key, value) in &spec.env {
+            env.insert(key, toml_edit::value(value.as_str()));
+        }
+        table.insert("env", toml_edit::Item::Table(env));
+    }
+    table
+}
+
+fn toml_inline_entry_for(spec: &ServerSpec) -> toml_edit::InlineTable {
+    let mut table = toml_edit::InlineTable::new();
+    table.insert("command", spec.command.as_str().into());
+    let mut args = toml_edit::Array::new();
+    for arg in &spec.args {
+        args.push(arg.as_str());
+    }
+    table.insert("args", toml_edit::Value::Array(args));
+    if !spec.env.is_empty() {
+        let mut env = toml_edit::InlineTable::new();
+        for (key, value) in &spec.env {
+            env.insert(key, value.as_str().into());
+        }
+        table.insert("env", toml_edit::Value::InlineTable(env));
+    }
+    table
+}
+
+fn is_spec_toml_entry(entry: Option<&toml_edit::Item>, spec: &ServerSpec) -> bool {
+    let Some(table) = entry.and_then(toml_edit::Item::as_table_like) else {
+        return false;
+    };
+    if table.get("command").and_then(|c| c.as_str()) != Some(spec.command.as_str()) {
+        return false;
+    }
+    let args: Vec<&str> = table.get("args").and_then(|a| a.as_array()).into_iter().flatten().filter_map(toml_edit::Value::as_str).collect();
+    if args != spec.args.iter().map(String::as_str).collect::<Vec<_>>() {
+        return false;
+    }
+    let env_matches = if spec.env.is_empty() {
+        table.get("env").is_none()
+    } else {
+        table.get("env").and_then(toml_edit::Item::as_table_like).is_some_and(|env| {
+            env.len() == spec.env.len() && spec.env.iter().all(|(key, value)| env.get(key).and_then(|v| v.as_str()) == Some(value.as_str()))
+        })
+    };
+    let expected_len = if spec.env.is_empty() { 2 } else { 3 };
+    env_matches && table.len() == expected_len
+}
+
+fn put_toml_named(file: &Path, spec: &ServerSpec, keep_backup: bool) -> Result<Put, String> {
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let before = read_settings(&file)?;
+    let mut doc = match before.as_deref() {
+        None => toml_edit::DocumentMut::new(),
+        Some(text) => text.parse::<toml_edit::DocumentMut>().map_err(|e| format!("is not valid TOML ({e})"))?,
+    };
+    if doc.get("mcp_servers").is_none() {
+        let mut servers = toml_edit::Table::new();
+        servers.set_implicit(true);
+        doc.insert("mcp_servers", toml_edit::Item::Table(servers));
+    }
+    let inline = doc.get("mcp_servers").is_some_and(toml_edit::Item::is_inline_table);
+    let servers = doc.get_mut("mcp_servers").and_then(toml_edit::Item::as_table_like_mut).ok_or("has an \"mcp_servers\" that is not a TOML table")?;
+    if before.is_some() && is_spec_toml_entry(servers.get(&spec.name), spec) {
+        return Ok(Put::Unchanged);
+    }
+    let ours = if inline {
+        toml_edit::Item::Value(toml_edit::Value::InlineTable(toml_inline_entry_for(spec)))
+    } else {
+        toml_edit::Item::Table(toml_entry_for(spec))
+    };
+    servers.insert(&spec.name, ours);
+    let text = doc.to_string();
+    write_settings(&file, &text, before.is_some() && keep_backup)?;
+    let back = std::fs::read_to_string(&file).map_err(|e| format!("could not be read back ({e})"))?;
+    let back = back.parse::<toml_edit::DocumentMut>().map_err(|e| format!("did not read back as TOML ({e})"))?;
+    let written = back.get("mcp_servers").and_then(toml_edit::Item::as_table_like).and_then(|servers| servers.get(&spec.name));
+    if !is_spec_toml_entry(written, spec) {
+        return Err(format!("did not read back with {} in it", spec.name));
+    }
+    Ok(Put::Written)
+}
+
+/// Puts a named server into a TOML settings file, keeping every other key and entry.
+pub fn put_named_toml_server(file: &Path, spec: &ServerSpec) -> Result<Put, String> {
+    put_toml_named(file, spec, false)
+}
+
+/// Takes server `name` out of a JSON settings file. Absent file or absent entry is `Unchanged`.
+pub fn remove_named_server(file: &Path, name: &str, shape: Shape) -> Result<Put, String> {
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let Some(before) = read_settings(&file)? else {
+        return Ok(Put::Unchanged);
+    };
+    if before.trim().is_empty() {
+        return Ok(Put::Unchanged);
+    }
+    let mut doc: Doc = serde_json::from_str(before.trim()).map_err(|e| json_problem(&before, &e.to_string()))?;
+    let mut at = &mut doc;
+    for key in shape.path {
+        let Doc::Object(fields) = at else {
+            return Err("does not hold a JSON object".into());
+        };
+        let Some((_, value)) = fields.iter_mut().rev().find(|(k, _)| k == key) else {
+            return Ok(Put::Unchanged);
+        };
+        if !matches!(value, Doc::Object(_)) {
+            return Err(format!("has a \"{key}\" that is not a JSON object"));
+        }
+        at = value;
+    }
+    let Doc::Object(servers) = at else {
+        return Err("does not hold a JSON object".into());
+    };
+    let before_len = servers.len();
+    servers.retain(|(k, _)| k != name);
+    if servers.len() == before_len {
+        return Ok(Put::Unchanged);
+    }
+    let text = serde_json::to_string_pretty(&doc).map_err(|e| format!("could not be written ({e})"))? + "\n";
+    write_settings(&file, &text, false)?;
+    let back = std::fs::read_to_string(&file).map_err(|e| format!("could not be read back ({e})"))?;
+    let back: Doc = serde_json::from_str(&back).map_err(|e| format!("did not read back as JSON ({e})"))?;
+    if back.at(shape.path).and_then(|servers| servers.field(name)).is_some() {
+        return Err(format!("did not read back without {name}"));
+    }
+    Ok(Put::Written)
+}
+
+/// Takes server `name` out of a TOML settings file. Absent file or absent entry is `Unchanged`.
+pub fn remove_named_toml_server(file: &Path, name: &str) -> Result<Put, String> {
+    let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
+    let Some(before) = read_settings(&file)? else {
+        return Ok(Put::Unchanged);
+    };
+    if before.trim().is_empty() {
+        return Ok(Put::Unchanged);
+    }
+    let mut doc = before.parse::<toml_edit::DocumentMut>().map_err(|e| format!("is not valid TOML ({e})"))?;
+    let Some(servers) = doc.get_mut("mcp_servers").and_then(toml_edit::Item::as_table_like_mut) else {
+        if doc.get("mcp_servers").is_some() {
+            return Err("has an \"mcp_servers\" that is not a TOML table".into());
+        }
+        return Ok(Put::Unchanged);
+    };
+    if servers.remove(name).is_none() {
+        return Ok(Put::Unchanged);
+    }
+    let text = doc.to_string();
+    write_settings(&file, &text, false)?;
+    let back = std::fs::read_to_string(&file).map_err(|e| format!("could not be read back ({e})"))?;
+    let back = back.parse::<toml_edit::DocumentMut>().map_err(|e| format!("did not read back as TOML ({e})"))?;
+    let still = back.get("mcp_servers").and_then(toml_edit::Item::as_table_like).and_then(|servers| servers.get(name)).is_some();
+    if still {
+        return Err(format!("did not read back without {name}"));
+    }
+    Ok(Put::Written)
+}
+
+fn by_hand_lines(spec: &ServerSpec) -> String {
+    let args: Vec<String> = spec.args.iter().map(|a| quoted(a)).collect();
+    if spec.name.is_empty() {
+        return String::new();
+    }
+    format!(
+        "extensions (Goose):\n  {}:\n    type: stdio\n    cmd: {}\n    args: [{}]\n    enabled: true\nmcpServers (Continue):\n  - name: {}\n    command: {}\n    args: [{}]",
+        spec.name,
+        quoted(&spec.command),
+        args.join(", "),
+        spec.name,
+        quoted(&spec.command),
+        args.join(", ")
+    )
+}
+
+fn snippet_for(app: &FileApp, spec: &ServerSpec) -> String {
+    match app.keep {
+        Keep::Json(shape) => format!("\"{}\": {}", spec.name, spec_json(spec, shape)),
+        Keep::Toml => toml_snippet_for(spec),
+        Keep::ByHand(_) => by_hand_lines(spec),
+    }
+}
+
+/// Adds a named server to one file-based app.
+fn file_app_connect_spec(app: &FileApp, places: &Places, spec: &ServerSpec, dry_run: bool) -> Agent {
+    let files = &app.files;
+    let snippet = snippet_for(app, spec);
+    let shown: Vec<String> = files.iter().map(|f| places.shown(f)).collect();
+    let called = capitalised(app.called);
+    let where_to = shown.first().unwrap_or(&app.somewhere).clone();
+    let mut agent = Agent {
+        agent: app.name.into(),
+        status: Status::Found,
+        said: format!("{called} is on this computer."),
+        next: None,
+        why: None,
+        manual: snippet.clone(),
+        add_to: Some(where_to.clone()),
+        under: app.under.map(str::to_string),
+        program: None,
+        files: files.iter().map(|f| f.display().to_string()).collect(),
+    };
+    if files.is_empty() {
+        agent.status = Status::NotFound;
+        agent.said = format!("{called} is not on this computer.");
+        return agent;
+    }
+    if dry_run {
+        return agent;
+    }
+    if let Keep::ByHand(_) = app.keep {
+        agent.status = Status::Manual;
+        agent.said = format!("{called} is on this computer. Add these lines to {where_to} yourself, then {}:\n{snippet}", app.next);
+        agent.next = Some(format!("{}: add these lines to {where_to} yourself, then {}.", app.name, app.next));
+        return agent;
+    }
+    let refused: Vec<(String, String)> = files
+        .iter()
+        .zip(&shown)
+        .filter_map(|(file, shown)| {
+            let result = match app.keep {
+                Keep::Json(shape) => put_json_named(file, spec, shape, false),
+                Keep::Toml => put_toml_named(file, spec, false),
+                Keep::ByHand(_) => Err("is written by hand".to_string()),
+            };
+            match result {
+                Ok(_) => None,
+                Err(why) => Some((shown.clone(), why)),
+            }
+        })
+        .collect();
+    if refused.is_empty() {
+        agent.status = Status::Connected;
+        agent.said = format!("Connected to {} as \"{}\".", app.called, spec.name);
+        agent.next = Some(format!("{}: {}.", app.name, app.next));
+        return agent;
+    }
+    let why: Vec<String> = refused.iter().map(|(file, why)| format!("{file} {why}, so it was left as it is")).collect();
+    let why = why.join("; ");
+    let refused_files: Vec<&str> = refused.iter().map(|(f, _)| f.as_str()).collect();
+    let add_to = refused_files.join(" and in ");
+    agent.status = Status::Failed;
+    agent.said = format!("Adding \"{}\" to {} did not work: {why}. {}:\n{snippet}", spec.name, app.called, app.add_this(&add_to));
+    agent.add_to = Some(add_to);
+    agent.why = Some(why);
+    agent
+}
+
+/// Removes a named server from one file-based app.
+fn file_app_remove_spec(app: &FileApp, places: &Places, name: &str) -> Agent {
+    let files = &app.files;
+    let shown: Vec<String> = files.iter().map(|f| places.shown(f)).collect();
+    let called = capitalised(app.called);
+    let where_to = shown.first().unwrap_or(&app.somewhere).clone();
+    let mut agent = Agent {
+        agent: app.name.into(),
+        status: Status::Found,
+        said: format!("{called} did not have \"{name}\"."),
+        next: None,
+        why: None,
+        manual: format!("Remove \"{name}\" from {}", where_to),
+        add_to: Some(where_to),
+        under: app.under.map(str::to_string),
+        program: None,
+        files: files.iter().map(|f| f.display().to_string()).collect(),
+    };
+    if files.is_empty() {
+        agent.status = Status::NotFound;
+        agent.said = format!("{called} is not on this computer.");
+        return agent;
+    }
+    if let Keep::ByHand(_) = app.keep {
+        agent.status = Status::Manual;
+        agent.said = format!("{called} keeps its settings in YAML Bios does not rewrite: remove \"{name}\" from it yourself, then {}.", app.next);
+        return agent;
+    }
+    let mut changed = false;
+    let mut refused: Vec<(String, String)> = Vec::new();
+    for (file, shown) in files.iter().zip(&shown) {
+        let result = match app.keep {
+            Keep::Json(shape) => remove_named_server(file, name, shape),
+            Keep::Toml => remove_named_toml_server(file, name),
+            Keep::ByHand(_) => Ok(Put::Unchanged),
+        };
+        match result {
+            Ok(Put::Written) => changed = true,
+            Ok(Put::Unchanged) => {}
+            Err(why) => refused.push((shown.clone(), why)),
+        }
+    }
+    if !refused.is_empty() {
+        let why: Vec<String> = refused.iter().map(|(file, why)| format!("{file} {why}, so it was left as it is")).collect();
+        let why = why.join("; ");
+        agent.status = Status::Failed;
+        agent.said = format!("Removing \"{name}\" from {} did not work: {why}.", app.called);
+        agent.why = Some(why);
+        return agent;
+    }
+    if changed {
+        agent.status = Status::Connected;
+        agent.said = format!("Removed \"{name}\" from {}.", app.called);
+        agent.next = Some(format!("{}: {}.", app.name, app.next));
+    }
+    agent
+}
+
+/// Adds a named MCP server (a plugin's) into every agent on this computer that Bios can find,
+/// through the same writers and command lines `connect` uses. Does not need a `bios-cli` beside
+/// Bios: the server's command comes from the plugin manifest.
+pub fn add_server(places: &Places, spec: &ServerSpec, dry_run: bool) -> Vec<Agent> {
+    let mut agents = vec![
+        CLAUDE_CODE.add_spec(places, spec, dry_run),
+        file_app_connect_spec(&claude_app(places), places, spec, dry_run),
+        CODEX.add_spec(places, spec, dry_run),
+        file_app_connect_spec(&chatgpt_app(places), places, spec, dry_run),
+        GEMINI.add_spec(places, spec, dry_run),
+        GROK.add_spec(places, spec, dry_run),
+    ];
+    agents.extend(file_apps(places).iter().map(|app| file_app_connect_spec(app, places, spec, dry_run)));
+    agents
+}
+
+/// Takes the named server out of every agent on this computer that Bios can find.
+pub fn remove_server(places: &Places, name: &str) -> Vec<Agent> {
+    let mut agents = vec![
+        CLAUDE_CODE.remove_spec(places, name),
+        file_app_remove_spec(&claude_app(places), places, name),
+        CODEX.remove_spec(places, name),
+        file_app_remove_spec(&chatgpt_app(places), places, name),
+        GEMINI.remove_spec(places, name),
+        GROK.remove_spec(places, name),
+    ];
+    agents.extend(file_apps(places).iter().map(|app| file_app_remove_spec(app, places, name)));
+    agents
 }
 
 #[cfg(test)]

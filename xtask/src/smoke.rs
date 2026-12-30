@@ -147,7 +147,7 @@ fn check_mcp(cli: &Path, project: &Path, config: &Path) -> Result<(), String> {
         }
     }
 
-    // The kernel has 79 commands; the server adds a few of its own. A registry cut in half is
+    // The kernel has 83 commands; the server adds a few of its own. A registry cut in half is
     // what this floor catches.
     if tools < 70 {
         return Err(format!("the MCP server offered {tools} tools, which is too few to be the whole registry"));

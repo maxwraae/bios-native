@@ -1,0 +1,8 @@
+{
+  "name": "typeiis-extras",
+  "version": "1.0.0",
+  "description": "Adds Type IIS restriction enzymes the built-in table does not resolve, with offsets transcribed from NEB's Type IIS chart.",
+  "homepage": "https://github.com/maxwraae/bios-native/tree/main/plugins/typeiis-extras",
+  "license": "MIT",
+  "data": { "enzymes": ["data/enzymes.tsv"] }
+}

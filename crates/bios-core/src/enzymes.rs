@@ -26,7 +26,8 @@
 //! the sequence therefore matches only a site letter that covers all of it, never a plain base.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, OnceLock};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{LazyLock, Mutex};
 
 use crate::enzymes_data::ENZYME_TABLE;
 use crate::model::Strand;
@@ -63,7 +64,7 @@ pub enum CleavageStatus {
     Methyltransferase,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Enzyme {
     /// Canonical display name, e.g. "EcoRI".
     pub name: &'static str,
@@ -174,28 +175,75 @@ struct Lookup {
 ///   sold today and the one a Golden Gate protocol names, so it has to resolve.
 const EXTRA_ALIASES: &[(&str, &str)] = &[("PaqCI", "AarI")];
 
+fn build_lookup(table: &'static [Enzyme]) -> Lookup {
+    let mut by_name = HashMap::new();
+    let mut alias_index = HashMap::new();
+    for (i, e) in table.iter().enumerate() {
+        let key = e.name.to_uppercase();
+        by_name.insert(key.clone(), i);
+        // A canonical name always wins its own key, even over an alias of an earlier entry.
+        alias_index.insert(key.clone(), key.clone());
+        for alias in e.aliases {
+            alias_index.entry(alias.to_uppercase()).or_insert_with(|| key.clone());
+        }
+    }
+    for (extra, canonical) in EXTRA_ALIASES {
+        let key = canonical.to_uppercase();
+        debug_assert!(by_name.contains_key(&key), "{canonical} is not in the table");
+        alias_index.entry(extra.to_uppercase()).or_insert(key);
+    }
+    let patterns = table.iter().map(|e| compile_site(e.forward_regex)).collect();
+    Lookup { by_name, alias_index, patterns }
+}
+
+/// Plugin enzymes, kept apart from the built-in table, and a generation number that changes
+/// whenever the table the lookups see changes. Installed once at process start by the loader.
+static PLUGIN_TABLE: Mutex<Option<&'static [Enzyme]>> = Mutex::new(None);
+static GENERATION: AtomicU64 = AtomicU64::new(0);
+
+struct LookupCache {
+    generation: u64,
+    lookup: Option<&'static Lookup>,
+}
+
+static CACHE: Mutex<LookupCache> = Mutex::new(LookupCache { generation: 0, lookup: None });
+
 fn lookup() -> &'static Lookup {
-    static LOOKUP: OnceLock<Lookup> = OnceLock::new();
-    LOOKUP.get_or_init(|| {
-        let mut by_name = HashMap::new();
-        let mut alias_index = HashMap::new();
-        for (i, e) in ENZYME_TABLE.iter().enumerate() {
-            let key = e.name.to_uppercase();
-            by_name.insert(key.clone(), i);
-            // A canonical name always wins its own key, even over an alias of an earlier entry.
-            alias_index.insert(key.clone(), key.clone());
-            for alias in e.aliases {
-                alias_index.entry(alias.to_uppercase()).or_insert_with(|| key.clone());
-            }
+    let generation = GENERATION.load(Ordering::Acquire);
+    let mut cache = CACHE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if cache.generation == generation
+        && let Some(found) = cache.lookup
+    {
+        return found;
+    }
+    let built: &'static Lookup = Box::leak(Box::new(build_lookup(enzymes())));
+    cache.generation = generation;
+    cache.lookup = Some(built);
+    built
+}
+
+/// Adds plugin enzymes to what [`enzymes`], [`get_enzyme`] and [`find_cut_sites`] see. An entry
+/// with the same name as one already there (ignoring case) replaces it in place; any other is
+/// appended. Called once at process start with the entries read from plugin files; the entries
+/// are built as `'static` by the plugin loader, so nothing is leaked here beyond the merged list.
+pub fn install_plugin_enzymes(entries: Vec<Enzyme>) {
+    if entries.is_empty() {
+        return;
+    }
+    let mut held = PLUGIN_TABLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current: &[Enzyme] = match *held {
+        Some(installed) => installed,
+        None => ENZYME_TABLE,
+    };
+    let mut merged: Vec<Enzyme> = current.to_vec();
+    for entry in entries {
+        match merged.iter().position(|existing| existing.name.eq_ignore_ascii_case(entry.name)) {
+            Some(at) => merged[at] = entry,
+            None => merged.push(entry),
         }
-        for (extra, canonical) in EXTRA_ALIASES {
-            let key = canonical.to_uppercase();
-            debug_assert!(by_name.contains_key(&key), "{canonical} is not in the table");
-            alias_index.entry(extra.to_uppercase()).or_insert(key);
-        }
-        let patterns = ENZYME_TABLE.iter().map(|e| compile_site(e.forward_regex)).collect();
-        Lookup { by_name, alias_index, patterns }
-    })
+    }
+    *held = Some(Box::leak(merged.into_boxed_slice()));
+    GENERATION.fetch_add(1, Ordering::Release);
 }
 
 impl Lookup {
@@ -211,15 +259,20 @@ fn trim_js(s: &str) -> &str {
     s.trim_matches(|c: char| (c.is_whitespace() && c != '\u{85}') || c == '\u{feff}')
 }
 
-/// All enzymes, in table order. No two canonical names differ only by case, so this is also one
-/// entry per uppercased name.
+/// All enzymes: the built-in table in its order, with plugin enzymes replacing built-ins of the
+/// same name in place and others appended. No two canonical names differ only by case, so this is
+/// also one entry per uppercased name.
 pub fn enzymes() -> &'static [Enzyme] {
-    ENZYME_TABLE
+    let held = PLUGIN_TABLE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    match *held {
+        Some(installed) => installed,
+        None => ENZYME_TABLE,
+    }
 }
 
 /// Resolve an enzyme by canonical name OR any alias, case-insensitively.
 pub fn get_enzyme(name: &str) -> Option<&'static Enzyme> {
-    ENZYME_TABLE.get(lookup().index_of(name)?)
+    enzymes().get(lookup().index_of(name)?)
 }
 
 /// The workhorse cloning enzymes: the default map/search set. Curated (not generated) so the
@@ -408,7 +461,7 @@ pub fn find_cut_sites<S: AsRef<str>>(sequence: &str, enzyme_names: &[S], circula
     let mut seen = HashSet::new();
     for raw_name in enzyme_names {
         let Some(index) = lookup.index_of(raw_name.as_ref()) else { continue };
-        let (Some(enz), Some(Some(pattern))) = (ENZYME_TABLE.get(index), lookup.patterns.get(index)) else { continue };
+        let (Some(enz), Some(Some(pattern))) = (enzymes().get(index), lookup.patterns.get(index)) else { continue };
         let Some(pairs) = cleavage_pairs(enz) else { continue };
         if enz.length > seq.len() {
             continue;
