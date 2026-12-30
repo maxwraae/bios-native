@@ -8,13 +8,13 @@
     "url": "https://github.com/maxwraae/bios-native",
     "source": "github"
   },
-  "version": "1.2.0",
+  "version": "1.3.0",
   "packages": [
     {
       "registryType": "mcpb",
-      "identifier": "https://github.com/maxwraae/bios-native/releases/download/v1.2.0/bios-1.2.0.mcpb",
-      "version": "1.2.0",
-      "fileSha256": "be635c71439cc1a2a80527129eea5479164b498e2b1f67a13f7519a1e17ae5b5",
+      "identifier": "https://github.com/maxwraae/bios-native/releases/download/v1.3.0/bios-1.3.0.mcpb",
+      "version": "1.3.0",
+      "fileSha256": "460de243190068a23398134fe9f39b4c97ca29e08d04f0f34a8fe4d231106db2",
       "transport": {
         "type": "stdio"
       }
