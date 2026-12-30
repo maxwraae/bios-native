@@ -22,7 +22,13 @@ serde_json = { workspace = true }
 toml_edit = "0.25"
 # Sending a problem report to usebios.bio (MIT OR Apache-2.0, already in the tree).
 ureq = { workspace = true }
+# Handing a caller a file it cannot save itself: the order sheet's workbook comes back inside the
+# answer as base64 (MIT OR Apache-2.0, already in the tree through the MCP server).
+base64 = { workspace = true }
 uuid = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+# Reading back the .xlsx a test just wrote, the way a spreadsheet does: through its deflate stream
+# (MIT OR Apache-2.0, already in the tree through bios-core).
+flate2 = "1"

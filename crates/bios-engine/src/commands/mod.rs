@@ -16,8 +16,10 @@ mod golden_gate;
 mod history;
 mod notes;
 mod oligos;
+mod order;
 mod pcr;
 mod picture;
+mod plugins;
 mod primers;
 mod quantities;
 mod read;
@@ -45,6 +47,7 @@ pub static ALL: &[&[CommandSpec]] = &[
     compare::COMMANDS,
     quantities::COMMANDS,
     oligos::COMMANDS,
+    order::COMMANDS,
     sequence::COMMANDS,
     structure::COMMANDS,
     features::COMMANDS,
@@ -61,6 +64,7 @@ pub static ALL: &[&[CommandSpec]] = &[
     update::COMMANDS,
     report::COMMANDS,
     connect::COMMANDS,
+    plugins::COMMANDS,
 ];
 
 pub(crate) const PLASMID: Param = Param {

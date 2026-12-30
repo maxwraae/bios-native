@@ -2,6 +2,31 @@
 //! `build/intake.test.ts` and `build/order.test.ts`, with their numbers.
 
 use bios_core::build::{DesignPieces, IntakeRow, arcs_between, enzyme_options, is_opening, order_across, order_tsv, order_xlsx, parse_insert_text};
+use std::io::Read;
+
+/// The bytes of one file inside a zipped `.xlsx`, read the way a spreadsheet reads it: through the
+/// central directory, then through the entry's own deflate stream.
+fn zip_part(zip: &[u8], wanted: &str) -> Option<String> {
+    let u32_at = |b: &[u8], at: usize| -> u32 { u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]]) };
+    let u16_at = |b: &[u8], at: usize| -> usize { usize::from(u16::from_le_bytes([b[at], b[at + 1]])) };
+    let end = zip.len() - 22;
+    let count = u16_at(zip, end + 10);
+    let mut at = u32_at(zip, end + 16) as usize;
+    for _ in 0..count {
+        let packed = u32_at(zip, at + 20) as usize;
+        let name_len = u16_at(zip, at + 28);
+        let name = String::from_utf8_lossy(&zip[at + 46..at + 46 + name_len]).into_owned();
+        let local = u32_at(zip, at + 42) as usize;
+        if name == wanted {
+            let data_at = local + 30 + u16_at(zip, local + 26) + u16_at(zip, local + 28);
+            let mut text = String::new();
+            flate2::read::DeflateDecoder::new(&zip[data_at..data_at + packed]).read_to_string(&mut text).ok()?;
+            return Some(text);
+        }
+        at += 46 + name_len;
+    }
+    None
+}
 
 // A backbone with a known EcoRI site (GAATTC) planted once and a PstI site (CTGCAG) planted three
 // times, so the ordering rule has something real to sort.
@@ -144,15 +169,20 @@ fn the_xlsx_is_a_workbook_with_one_sheet_holding_the_same_rows() {
     let a = pieces(&[("EGFP", "ATGGTG"), ("x<y", "CCC")]);
     let o = order_across(&[DesignPieces { design: "A", pieces: &a }]);
     let book = order_xlsx(&o.pieces, "To order");
-    let text = String::from_utf8_lossy(&book);
     for part in ["xl/workbook.xml", "[Content_Types].xml", "xl/worksheets/sheet1.xml"] {
-        assert!(text.contains(part), "{part} is missing from the workbook");
+        assert!(zip_part(&book, part).is_some(), "{part} is missing from the workbook");
     }
-    assert!(text.contains(
-        "<row r=\"2\"><c r=\"A2\"><v>1</v></c><c r=\"B2\" t=\"inlineStr\"><is><t>EGFP</t></is></c>\
-<c r=\"C2\"><v>6</v></c><c r=\"D2\" t=\"inlineStr\"><is><t>ATGGTG</t></is></c></row>"
-    ));
-    assert!(text.contains("x&lt;y"), "a name with punctuation is escaped");
+    // The sheet, read back cell by cell: the number of the row, the name, the length as a number,
+    // and the bases as text.
+    let sheet = zip_part(&book, "xl/worksheets/sheet1.xml").unwrap();
+    assert!(
+        sheet.contains(
+            "<row r=\"2\"><c r=\"A2\"><v>1</v></c><c r=\"B2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">EGFP</t></is></c>\
+<c r=\"C2\"><v>6</v></c><c r=\"D2\" t=\"inlineStr\"><is><t xml:space=\"preserve\">ATGGTG</t></is></c></row>"
+        ),
+        "{sheet}"
+    );
+    assert!(sheet.contains("x&lt;y"), "a name with punctuation is escaped");
     // And it is a zip: the local header, the central directory and the end record, in that order.
     assert_eq!(&book[..4], b"PK\x03\x04");
     assert!(book.windows(4).any(|w| w == b"PK\x01\x02"));

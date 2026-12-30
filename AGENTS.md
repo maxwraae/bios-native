@@ -1,3 +1,9 @@
+<!-- start-here -->
+**New here? Read [START-HERE.md](START-HERE.md) first** — build, test, where things live, the frozen
+interface, and how to add a command. The rules below are the house rules every Craft repository
+follows and they apply in full; START-HERE.md is the five minutes before them.
+<!-- /start-here -->
+
 <!-- craft-house-rules:start core source=dde09ea31e2e457f5b4653a6e76f7cdf55944bdf sha256=540e6cea75d12d0710c3dca89658328e81e508ecef102446ca5bb95b7c0b92bb -->
 ## House rules
 

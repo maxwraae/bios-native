@@ -81,7 +81,7 @@ fn the_tail_is_not_counted_as_mismatches_it_is_not_on_the_template_at_all() {
     let site = first(TEMPLATE, &[TAIL, anneal()].concat(), opts());
     // 18 unmatched bases, zero mismatches. A tail base has no partner to mismatch.
     assert_eq!(site.mismatches, 0);
-    assert_eq!(site.mismatch_positions, []);
+    assert_eq!(site.mismatch_positions, Vec::<usize>::new());
 }
 
 #[test]

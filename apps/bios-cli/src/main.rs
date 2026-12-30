@@ -24,11 +24,21 @@ bios-cli mcp [folder]                     serve projects to an agent over MCP (s
 bios-cli update [--check]                 install the newest release of Bios in place of this one
                                           (an open window reopens on it on a Mac, and is reopened
                                           by hand on Windows); --check only says whether there is one
+bios-cli contract [folder]                write CONTRACT.md and commands.json, generated from the
+                                          command registry (default: this folder)
 bios-cli connect [--dry-run]              connect every agent on this computer (Claude Code, the
                                           Claude app, Codex, the ChatGPT app, Gemini CLI, Grok
                                           Build, Cursor, Windsurf, Zed, Cline, opencode; Goose and
                                           Continue are given the lines to add) to this copy of
                                           Bios; --dry-run only says which are there
+bios-cli plugin list                      list the plugin folders Bios reads at startup, what
+                                          loaded, the enzymes and tools they add, what was skipped
+bios-cli plugin add <folder-or-url> [--dry-run]
+                                          install a plugin folder (or clone a git URL) into the
+                                          plugin root and wire its MCP server (bios-<name>) into the
+                                          agents on this computer; --dry-run changes nothing
+bios-cli plugin remove <name> [--delete]  take a plugin's MCP server out of every agent; the
+                                          plugin folder and its enzymes are kept unless --delete
 
   --agent    record the change as made by an agent, not a person
   --home     a folder of projects for `home` to work in";
@@ -37,6 +47,7 @@ fn main() -> ExitCode {
     bios_update::set_up(bios_update::After::RunningWindow);
     bios_engine::report::set_up();
     bios_ui::picture::set_up();
+    bios_engine::plugins::load_at_startup();
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let agent = args.iter().any(|a| a == "--agent");
     args.retain(|a| a != "--agent");
@@ -63,8 +74,19 @@ fn main() -> ExitCode {
         ["mcp", folder] => mcp(Path::new(folder)),
         ["update"] => update("update_bios", agent),
         ["update", "--check"] => update("check_for_update", agent),
+        ["contract"] => contract("."),
+        ["contract", folder] => contract(folder),
         ["connect"] => connect(false),
         ["connect", "--dry-run"] => connect(true),
+        ["plugin", "list"] => plugin_command("list_plugins", "{}"),
+        ["plugin", "add", source] => plugin_command("plugin_add", &serde_json::json!({ "source": source }).to_string()),
+        ["plugin", "add", source, "--dry-run"] | ["plugin", "add", "--dry-run", source] => {
+            plugin_command("plugin_add", &serde_json::json!({ "source": source, "dry_run": true }).to_string())
+        }
+        ["plugin", "remove", name] => plugin_command("plugin_remove", &serde_json::json!({ "name": name }).to_string()),
+        ["plugin", "remove", name, "--delete"] | ["plugin", "remove", "--delete", name] => {
+            plugin_command("plugin_remove", &serde_json::json!({ "name": name, "delete": true }).to_string())
+        }
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);
@@ -77,6 +99,18 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+/// Writes the two generated files that say what Bios promises. `cargo xtask ci` fails when the
+/// checked-in copies no longer match what this produces.
+fn contract(folder: &str) -> Result<(), String> {
+    let dir = Path::new(folder);
+    let markdown = dir.join(bios_engine::contract::MARKDOWN_PATH);
+    let json = dir.join(bios_engine::contract::JSON_PATH);
+    std::fs::write(&markdown, bios_engine::contract::markdown()).map_err(|e| format!("{}: {e}", markdown.display()))?;
+    std::fs::write(&json, bios_engine::contract::commands_json()).map_err(|e| format!("{}: {e}", json.display()))?;
+    println!("Wrote {} and {}, generated from {} commands.", markdown.display(), json.display(), bios_engine::registry().count());
+    Ok(())
 }
 
 fn new(folder: &str, name: Option<&str>) -> Result<(), String> {
@@ -147,6 +181,15 @@ fn connect(dry_run: bool) -> Result<(), String> {
     } else if dry_run {
         println!("\nRun `bios-cli connect` to connect them.");
     }
+    Ok(())
+}
+
+/// Runs one of the plugin commands (app-wide, no project) and prints its answer as JSON.
+fn plugin_command(command: &str, json: &str) -> Result<(), String> {
+    let params: Value = serde_json::from_str(json).map_err(|e| format!("the parameters are not valid JSON: {e}"))?;
+    let who = Who { actor: Actor::Human, source: "cli".into(), session: None };
+    let result = Session::for_app(who).and_then(|s| s.execute(command, &params)).map_err(|e| e.to_string())?;
+    println!("{}", serde_json::to_string_pretty(&result).map_err(|e| e.to_string())?);
     Ok(())
 }
 

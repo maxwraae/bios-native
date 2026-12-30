@@ -1,0 +1,13 @@
+# Type IIS enzymes from NEB's Type IIS Restriction Enzymes chart.
+# Offsets are plus-strand gap coordinates from the leftmost base of the recognition match
+# (site length + the number in NEB's notation, e.g. GTCTC(1/5) -> 6 and 10 on a 5-base site).
+# Source: New England Biolabs, "Type IIS Restriction Enzymes",
+#   https://www.neb.com/en/tools-and-resources/selection-charts/type-iis-restriction-enzymes
+#   (chart read 30 December 2026). Transcribed by hand from that supplier chart; not
+#   independently checked against REBASE or a digest on a gel.
+# Columns: extra columns aliases (separated by ;) and type2s are understood by Bios's reader.
+name	site	top_cut	bottom_cut	aliases	type2s
+BtsIMutI	CAGTG	7	5		true
+BsmAI	GTCTC	6	10		true
+BsrDI	GCAATG	8	6		true
+BspQI	GCTCTTC	8	11		true

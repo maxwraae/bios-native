@@ -1,0 +1,9 @@
+{
+  "name": "my-plugin",
+  "version": "0.1.0",
+  "description": "One line saying what this plugin adds.",
+  "homepage": "https://example.org/my-plugin",
+  "license": "MIT",
+  "data": { "enzymes": [] },
+  "mcp": { "command": "python3", "args": ["server.py"], "env": {} }
+}

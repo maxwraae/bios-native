@@ -14,6 +14,8 @@ workspace = true
 # image loaders).
 flate2 = "1"
 serde = { workspace = true }
+# Plugin enzyme files may be a JSON array of enzyme objects (MIT OR Apache-2.0, already in the tree).
+serde_json = { workspace = true }
 # The zip download's checksums (MIT OR Apache-2.0, already in the tree under flate2).
 crc32fast = "1"
 # Reading a method file (MIT OR Apache-2.0, already in the tree under craft-settings, which reads
@@ -22,4 +24,3 @@ crc32fast = "1"
 rune = { workspace = true }
 
 [dev-dependencies]
-serde_json = { workspace = true }

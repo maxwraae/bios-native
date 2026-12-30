@@ -306,10 +306,6 @@ pub fn order_tsv(pieces: &[OrderPiece]) -> String {
     out
 }
 
-fn xml(text: &str) -> String {
-    text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
-}
-
 /// One sheet of a workbook: the name on its tab, and its rows with the header row first.
 pub struct Tab<'a> {
     pub name: &'a str,
@@ -318,106 +314,40 @@ pub struct Tab<'a> {
     pub widths: &'a [u32],
 }
 
-/// The letter of a column, 0-based: A, B, … Z, AA. A sheet of more than 702 columns is not one
-/// anybody is reading, so the third letter is not written.
-fn column(mut i: usize) -> String {
-    let mut out = String::new();
-    loop {
-        let letter = char::from(b'A' + (i % 26) as u8);
-        out.insert(0, letter);
-        match i / 26 {
-            0 => return out,
-            next => i = next - 1,
-        }
-    }
-}
-
 /// Several sheets as one real `.xlsx`.
 ///
-/// A workbook is a zip of XML, and this writes the four files a spreadsheet needs plus one per
-/// sheet, and nothing else: no styles, no shared strings (inline strings are valid and mean one
-/// file fewer), no theme.
-///
-/// A body cell that is nothing but digits is written as a number, so that lengths and the
-/// numbers on the tubes sort and add up in the spreadsheet rather than sitting there as text.
-/// The header row is always text, and so is anything else — a sequence cannot be all digits.
+/// The file itself is written by [`crate::xlsx`], the crate's one workbook writer: a zip of XML
+/// parts, every cell typed as it is. Here the rows are handed over as they are written in this
+/// module — a table of strings — with a cell in the body that is nothing but digits written as a
+/// number, so that lengths and the numbers on the tubes sort and add up in the spreadsheet rather
+/// than sitting there as text. The first row — the table's own header — is always text, and so is
+/// anything else: a sequence cannot be all digits.
 pub fn workbook(tabs: &[Tab<'_>]) -> Vec<u8> {
-    let mut overrides = String::new();
-    let mut sheets = String::new();
-    let mut book_rels = String::new();
-    // Each sheet's XML is held until the zip is written, since the parts are named by index.
-    let mut parts: Vec<(String, String)> = Vec::new();
-    for (s, tab) in tabs.iter().enumerate() {
-        let n = s + 1;
-        let mut rows = String::new();
-        for (i, cells) in tab.rows.iter().enumerate() {
-            let r = i + 1;
-            rows.push_str(&format!("<row r=\"{r}\">"));
-            for (c, value) in cells.iter().enumerate() {
-                let at = format!("{}{r}", column(c));
-                let number = r > 1 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit());
-                if number {
-                    rows.push_str(&format!("<c r=\"{at}\"><v>{value}</v></c>"));
-                } else {
-                    rows.push_str(&format!("<c r=\"{at}\" t=\"inlineStr\"><is><t>{}</t></is></c>", xml(value)));
-                }
-            }
-            rows.push_str("</row>");
-        }
-        let cols: String = tab
-            .widths
-            .iter()
-            .enumerate()
-            .map(|(c, w)| format!("<col min=\"{}\" max=\"{}\" width=\"{w}\" customWidth=\"1\"/>", c + 1, c + 1))
-            .collect();
-        let cols = if cols.is_empty() { String::new() } else { format!("<cols>{cols}</cols>") };
-        parts.push((
-            format!("xl/worksheets/sheet{n}.xml"),
-            format!(
-                "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\
-{cols}<sheetData>{rows}</sheetData></worksheet>"
-            ),
-        ));
-        overrides.push_str(&format!(
-            "<Override PartName=\"/xl/worksheets/sheet{n}.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>"
-        ));
-        sheets.push_str(&format!("<sheet name=\"{}\" sheetId=\"{n}\" r:id=\"rId{n}\"/>", xml(tab.name)));
-        book_rels.push_str(&format!(
-            "<Relationship Id=\"rId{n}\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet{n}.xml\"/>"
-        ));
+    let rows: Vec<Vec<Vec<crate::xlsx::Cell<'_>>>> =
+        tabs.iter().map(|tab| tab.rows.iter().enumerate().map(|(at, row)| row.iter().map(|value| cell_of(at, value)).collect()).collect()).collect();
+    let sheets: Vec<crate::xlsx::Sheet<'_>> = tabs
+        .iter()
+        .enumerate()
+        .map(|(at, tab)| crate::xlsx::Sheet {
+            name: tab.name,
+            // The table's own first row is its header, so there is nothing above the data.
+            header: &[],
+            rows: rows.get(at).map(Vec::as_slice).unwrap_or(&[]),
+            widths: tab.widths,
+        })
+        .collect();
+    crate::xlsx::book(&sheets).unwrap_or_default()
+}
+
+/// One body cell: digits are a number, and but for that a spreadsheet sorts them as words.
+fn cell_of(row: usize, value: &str) -> crate::xlsx::Cell<'_> {
+    if row > 0 && !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        return value.parse::<f64>().map_or(crate::xlsx::Cell::Text(value), crate::xlsx::Cell::Number);
     }
-    let content_types = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\
-<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\
-<Default Extension=\"xml\" ContentType=\"application/xml\"/>\
-<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\
-{overrides}</Types>"
-    );
-    let rels = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\
-</Relationships>"
-        .to_string();
-    let workbook = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\
-<sheets>{sheets}</sheets></workbook>"
-    );
-    let workbook_rels = format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
-<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\
-{book_rels}</Relationships>"
-    );
-    let mut files: Vec<(&str, &str)> = vec![
-        ("[Content_Types].xml", &content_types),
-        ("_rels/.rels", &rels),
-        ("xl/workbook.xml", &workbook),
-        ("xl/_rels/workbook.xml.rels", &workbook_rels),
-    ];
-    files.extend(parts.iter().map(|(name, text)| (name.as_str(), text.as_str())));
-    zip(&files)
+    if value.is_empty() {
+        return crate::xlsx::Cell::Blank;
+    }
+    crate::xlsx::Cell::Text(value)
 }
 
 /// The same four columns as a real `.xlsx`: one sheet, one row per piece.
@@ -425,66 +355,4 @@ pub fn order_xlsx(pieces: &[OrderPiece], sheet: &str) -> Vec<u8> {
     let mut rows = vec![["#", "name", "length", "sequence"].map(str::to_string).to_vec()];
     rows.extend(pieces.iter().map(|p| vec![p.n.to_string(), p.name.clone(), p.length.to_string(), p.order.clone()]));
     workbook(&[Tab { name: sheet, rows: &rows, widths: &[5, 24, 9, 80] }])
-}
-
-// ── A ZIP OF A FEW SMALL FILES ──────────────────────────────────────────────────────────────
-//
-// Written here rather than taken from a crate, because a workbook of four columns needs exactly
-// this much of the format: entries stored rather than deflated (valid, and a spreadsheet opens
-// them), no directories, no zip64, no extra fields. A compressor would be a dependency, a licence
-// to check and several thousand lines, to save a few kilobytes on a file nobody keeps.
-
-fn crc32(bytes: &[u8]) -> u32 {
-    let mut crc = 0xffff_ffff_u32;
-    for byte in bytes {
-        crc ^= u32::from(*byte);
-        for _ in 0..8 {
-            // The reflected CRC-32 polynomial (0xedb88320), as PKZIP uses it.
-            crc = if crc & 1 == 1 { (crc >> 1) ^ 0xedb8_8320 } else { crc >> 1 };
-        }
-    }
-    !crc
-}
-
-fn zip(files: &[(&str, &str)]) -> Vec<u8> {
-    let mut out: Vec<u8> = Vec::new();
-    let mut directory: Vec<u8> = Vec::new();
-    let mut count: u16 = 0;
-    for (name, text) in files {
-        let bytes = text.as_bytes();
-        let offset = out.len() as u32;
-        let crc = crc32(bytes);
-        let size = bytes.len() as u32;
-        out.extend_from_slice(&[0x50, 0x4b, 0x03, 0x04]);
-        // Version 2.0, no flags, stored, a fixed DOS timestamp (a workbook is not dated by its zip).
-        out.extend_from_slice(&[20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&0u16.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        out.extend_from_slice(bytes);
-
-        directory.extend_from_slice(&[0x50, 0x4b, 0x01, 0x02]);
-        directory.extend_from_slice(&[20, 0, 20, 0, 0, 0, 0, 0, 0, 0, 0x21, 0]);
-        directory.extend_from_slice(&crc.to_le_bytes());
-        directory.extend_from_slice(&size.to_le_bytes());
-        directory.extend_from_slice(&size.to_le_bytes());
-        directory.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        directory.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        directory.extend_from_slice(&offset.to_le_bytes());
-        directory.extend_from_slice(name.as_bytes());
-        count += 1;
-    }
-    let start = out.len() as u32;
-    let size = directory.len() as u32;
-    out.extend_from_slice(&directory);
-    out.extend_from_slice(&[0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0]);
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&count.to_le_bytes());
-    out.extend_from_slice(&size.to_le_bytes());
-    out.extend_from_slice(&start.to_le_bytes());
-    out.extend_from_slice(&0u16.to_le_bytes());
-    out
 }
