@@ -35,8 +35,11 @@ impl Scratch {
         let cursor = home.join(".cursor");
         std::fs::create_dir_all(&cursor).unwrap();
         std::fs::write(cursor.join("mcp.json"), r#"{"mcpServers":{"other":{"command":"other-cmd"}},"theme":"dark"}"#).unwrap();
-        std::fs::create_dir_all(home.join(".config/zed")).unwrap();
-        std::fs::write(home.join(".config/zed/settings.json"), "{}").unwrap();
+        // Zed keeps its settings in a different place on each system, and Bios looks there, so the
+        // made-up computer has to have the folder its own system uses (see `connect::Places`).
+        let made_up = if cfg!(windows) { home.join("AppData/Roaming") } else { home.join(".config") };
+        std::fs::create_dir_all(made_up.join("Zed")).unwrap();
+        std::fs::write(made_up.join("Zed/settings.json"), "{}").unwrap();
         Scratch { _dir: dir, home, plugins, config, tmp, bin }
     }
 
@@ -46,6 +49,11 @@ impl Scratch {
             .args(args)
             .env_clear()
             .env("HOME", &self.home)
+            // On Windows the agents find their settings through these, so the scratch computer
+            // sets them too, or the Windows half of the check would be looking at a real folder.
+            .env("APPDATA", self.home.join("AppData/Roaming"))
+            .env("LOCALAPPDATA", self.home.join("AppData/Local"))
+            .env("USERPROFILE", &self.home)
             .env("TMPDIR", &self.tmp)
             .env("PATH", &self.bin)
             .env("BIOS_CONFIG_DIR", &self.config)
@@ -78,7 +86,7 @@ fn plugin_add_list_remove_end_to_end() {
     let source = s._dir.path().join("source-plugin");
     write_plugin(&source, "demo-tools", true);
     let cursor_file = s.home.join(".cursor/mcp.json");
-    let zed_file = s.home.join(".config/zed/settings.json");
+    let zed_file = if cfg!(windows) { s.home.join("AppData/Roaming/Zed/settings.json") } else { s.home.join(".config/zed/settings.json") };
     let before = std::fs::read_to_string(&cursor_file).unwrap();
     eprintln!("BEFORE cursor mcp.json:\n{before}");
 
